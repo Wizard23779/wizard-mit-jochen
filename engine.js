@@ -11,15 +11,31 @@ const NAMES = {
 const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb'];
 const SPECIAL_LABEL = { drache:'Drache', fee:'Fee', bombe:'Bombe', werwolf:'Werwolf', jongleur:'Jongleur', wolke:'Wolke', gestaltenwandler:'Gestaltenwandler', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb' };
 const BOT_NAMES = ['Jochen','Kalle','Uwe','Horst','Manni'];
+const JUBILAEUM = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler'];
+const MODES = {
+  basis: { label:'Basis', specials: [] },
+  jubilaeum: { label:'Jubiläum', specials: JUBILAEUM },
+  dennis: { label:"Dennis' Deck", specials: SPECIALS },
+  custom: { label:'Eigene Auswahl', specials: null },
+};
+function normalizeMode(opts = {}) {
+  const mode = MODES[opts.mode] ? opts.mode : 'dennis';
+  let specials;
+  if (mode === 'custom') {
+    const wanted = Array.isArray(opts.specials) ? opts.specials : SPECIALS;
+    specials = SPECIALS.filter(s => wanted.includes(s));
+  } else specials = [...MODES[mode].specials];
+  return { mode, modeLabel: MODES[mode].label, specials, deckSize: 60 + specials.length };
+}
 
-function buildDeck() {
+function buildDeck(specials = SPECIALS) {
   const deck = [];
   for (const suit of SUITS) {
     for (let v = 1; v <= 13; v++) deck.push({ id: `${suit}-${String(v).padStart(2,'0')}`, kind:'suit', suit, value:v, name:NAMES[suit][v-1] });
     deck.push({ id:`${suit}-narr`, kind:'narr', suit, value:0, name:'Narr' });
     deck.push({ id:`${suit}-zauberer`, kind:'zauberer', suit, value:99, name:'Zauberer' });
   }
-  for (const s of SPECIALS) deck.push({ id:`sonder-${s}`, kind:'special', special:s, suit:null,
+  for (const s of specials) deck.push({ id:`sonder-${s}`, kind:'special', special:s, suit:null,
     value: s==='jongleur'?7.5 : s==='wolke'?9.5 : s==='bannkreis'?3 : s==='dieb'?7 : 0, name:SPECIAL_LABEL[s] });
   return deck;
 }
@@ -35,11 +51,12 @@ function shuffle(a, rng) { for (let i=a.length-1;i>0;i--){ const j=Math.floor(rn
 let tableSeq = 0;
 function createTable(opts = {}) {
   const playerCount = Math.min(6, Math.max(3, opts.playerCount || 4));
-  const fullRounds = {3:24,4:18,5:14,6:12}[playerCount];
+  const { mode, modeLabel, specials, deckSize } = normalizeMode(opts);
+  const fullRounds = Math.floor(deckSize / playerCount);
   const totalRounds = opts.rounds && opts.rounds < fullRounds ? opts.rounds : fullRounds;
   const t = {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
-    playerCount, totalRounds, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
+    playerCount, totalRounds, mode, modeLabel, specials, deckSize, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], pending:null, version:0,
     players: Array.from({length:playerCount}, (_,i)=>({
@@ -75,7 +92,7 @@ function nextRound(t, rng = Math.random) {
   t.round++; t.dealer = (t.dealer + 1) % t.playerCount;
   t.leader = (t.dealer + 1) % t.playerCount; t.current = t.leader;
   t.trick = []; t.pot = 0; t.werwolfDone = false; t.lastTrick = null; t.pending = null; t.trumpViaFarbwechsel = false;
-  const deck = shuffle(buildDeck().map(c=>c.id), rng);
+  const deck = shuffle(buildDeck(t.specials).map(c=>c.id), rng);
   for (const p of t.players) { p.hand = []; p.bid = null; p.tricks = 0; p.newCardId = null; }
   for (let i=0;i<t.round;i++) for (const p of t.players) p.hand.push(deck.pop());
   t.deck = deck;
@@ -394,6 +411,7 @@ function viewFor(t, seat) {
   const forehead = t.round===1 && (t.phase==='bidding'||t.phase==='trumpChoice');
   return {
     id:t.id, phase:t.phase, round:t.round, totalRounds:t.totalRounds, playerCount:t.playerCount,
+    mode:t.mode, modeLabel:t.modeLabel, specials:t.specials, deckSize:t.deckSize,
     dealer:t.dealer, leader:t.leader, current:t.current, trump:t.trump, trumpCard:t.trumpCard,
     pot:t.pot, version:t.version, mySeat:seat, forbiddenBid: seat===t.current?forbiddenBid(t):null,
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null,
@@ -409,6 +427,6 @@ function viewFor(t, seat) {
     })),
   };
 }
-module.exports = { SUITS, SUIT_LABEL, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
+module.exports = { SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, collectTrick, wolkeAdjust,
   jongleurPass, botStep, viewFor, trickResult };

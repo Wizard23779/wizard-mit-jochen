@@ -64,7 +64,7 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         const hostToken = token();
         const t = E.createTable({ hostName: (b.name||'Dennis').slice(0,20), hostToken,
-          playerCount: b.playerCount, rounds: b.rounds });
+          playerCount: b.playerCount, rounds: b.rounds, mode: b.mode, specials: b.specials });
         tables.set(t.id, t); touch(t);
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
       }

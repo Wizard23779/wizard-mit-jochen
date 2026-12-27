@@ -3,6 +3,14 @@ const $ = s => document.querySelector(s);
 const app = $('#app');
 let CARDS = {};
 const SUIT_LABEL = { rot:'Rot', blau:'Blau', gruen:'Grün', gelb:'Gelb' };
+const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb'];
+const SPECIAL_LABEL = { drache:'Drache', fee:'Fee', bombe:'Bombe', werwolf:'Werwolf', jongleur:'Jongleur', wolke:'Wolke', gestaltenwandler:'Gestaltenwandler', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb' };
+const MODES = {
+  basis: { label:'Basis', desc:'60 Karten · nur Zauberer & Narr', specials:[] },
+  jubilaeum: { label:'Jubiläum', desc:'67 Karten · 7 Sonderkarten', specials:SPECIALS.slice(0,7) },
+  dennis: { label:"Dennis' Deck", desc:'72 Karten · alle 12 Sonderkarten', specials:SPECIALS },
+  custom: { label:'Eigene Auswahl', desc:'Sonderkarten selbst an-/abwählen', specials:null },
+};
 let tableId = new URLSearchParams(location.search).get('t');
 let token = tableId ? localStorage.getItem('wiz-token-' + tableId) : null;
 let state = null, pollTimer = null, shownEvents = new Set(), toastQueue = [], toastBusy = false;
@@ -24,10 +32,20 @@ async function api(path, opts) {
 }
 const post = (path, body) => api(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
 function showErr(e) { const el = $('#err'); if (el) el.textContent = e.message; else alert(e.message); }
+function modeText(s) {
+  if (!s || !s.mode) return '';
+  const list = (s.specials || []).map(x => SPECIAL_LABEL[x]).join(', ');
+  return `${s.modeLabel} · ${s.deckSize} Karten${list ? ' · ' + list : ' · keine Sonderkarten'}`;
+}
 
 // ---------- Startseite ----------
 function home() {
   clearInterval(pollTimer);
+  app.className = 'home';
+  let mode = localStorage.getItem('wiz-mode') || 'dennis';
+  if (!MODES[mode]) mode = 'dennis';
+  let custom = [];
+  try { custom = JSON.parse(localStorage.getItem('wiz-custom') || 'null') || [...SPECIALS]; } catch { custom = [...SPECIALS]; }
   app.innerHTML = `
     <h1>Wizard mit Jochen</h1>
     <div class="sub">Dunkles Stichspiel mit Dennis' Sonderkarten</div>
@@ -35,23 +53,59 @@ function home() {
     <div class="panel">
       <label>Dein Name</label>
       <input id="name" value="${esc(localStorage.getItem('wiz-name') || 'Dennis')}" maxlength="20">
-      <label>Spielerzahl (Bots füllen auf)</label>
-      <select id="pcount">${[3,4,5,6].map(n=>`<option ${n===4?'selected':''}>${n}</option>`).join('')}</select>
-      <label>Spieldauer</label>
-      <select id="rounds">
-        <option value="0">Volles Spiel (Runden nach Spielerzahl)</option>
-        <option value="8">Kurz: 8 Runden</option>
-        <option value="12">Mittel: 12 Runden</option>
-      </select>
+      <div class="row2">
+        <div><label>Spielerzahl</label>
+          <select id="pcount">${[3,4,5,6].map(n=>`<option ${n===4?'selected':''}>${n}</option>`).join('')}</select></div>
+        <div><label>Spieldauer</label><select id="rounds"></select></div>
+      </div>
+      <label>Kartenset / Spielmodus</label>
+      <div class="mode-grid">${Object.entries(MODES).map(([k,m])=>`
+        <button type="button" class="mode-btn ${k===mode?'sel':''}" data-mode="${k}">
+          <b>${m.label}</b><span>${m.desc}</span></button>`).join('')}
+      </div>
+      <div id="custom-box" class="${mode==='custom'?'':'hidden'}">
+        <div class="custom-grid">${SPECIALS.map(s=>`
+          <label class="chk"><input type="checkbox" data-special="${s}" ${custom.includes(s)?'checked':''}> ${SPECIAL_LABEL[s]}</label>`).join('')}
+        </div>
+        <div class="hint" id="custom-info"></div>
+      </div>
       <button class="btn" id="create">Tisch decken</button>
       <div class="err" id="err"></div>
     </div>
     <button class="btn secondary" id="rules">Regeln angucken</button>`;
+  const deckSize = () => mode === 'custom'
+    ? 60 + document.querySelectorAll('[data-special]:checked').length
+    : 60 + MODES[mode].specials.length;
+  const refreshRounds = () => {
+    const pc = +$('#pcount').value, full = Math.floor(deckSize() / pc);
+    const cur = $('#rounds').value;
+    $('#rounds').innerHTML =
+      `<option value="0">Voll: ${full} Runden</option>` +
+      [8,12].filter(n => n < full).map(n=>`<option value="${n}">${n===8?'Kurz':'Mittel'}: ${n} Runden</option>`).join('');
+    if ([...$('#rounds').options].some(o => o.value === cur)) $('#rounds').value = cur;
+    const ci = $('#custom-info');
+    if (ci) ci.textContent = `${deckSize()} Karten im Deck · volles Spiel: ${full} Runden bei ${pc} Spielern`;
+  };
+  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+    mode = b.dataset.mode; localStorage.setItem('wiz-mode', mode);
+    document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('sel', x.dataset.mode === mode));
+    $('#custom-box').classList.toggle('hidden', mode !== 'custom');
+    refreshRounds();
+  });
+  document.querySelectorAll('[data-special]').forEach(c => c.onchange = () => {
+    custom = [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special);
+    localStorage.setItem('wiz-custom', JSON.stringify(custom));
+    refreshRounds();
+  });
+  $('#pcount').onchange = refreshRounds;
+  refreshRounds();
   $('#create').onclick = async () => {
     try {
       const name = $('#name').value.trim() || 'Dennis';
       localStorage.setItem('wiz-name', name);
-      const d = await post('/api/tables', { name, playerCount:+$('#pcount').value, rounds:+$('#rounds').value });
+      const specials = mode === 'custom'
+        ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
+      const d = await post('/api/tables', { name, playerCount:+$('#pcount').value, rounds:+$('#rounds').value, mode, specials });
       tableId = d.tableId; token = d.token;
       localStorage.setItem('wiz-token-' + tableId, token);
       history.replaceState(null, '', '/?t=' + tableId);
@@ -65,6 +119,7 @@ function showRules() {
   <p style="text-align:left">Ansagen, wie viele Stiche du machst. Richtig: 20 Punkte + 10 pro Stich. Falsch: −10 pro Stich daneben.</p>
   <p style="text-align:left"><b>+1/−1-Regel:</b> Die Ansagen dürfen nicht genau aufgehen, der Letzte muss ausweichen. <b>Runde 1:</b> kein Trumpf, Karte an der Stirn – du siehst nur die anderen.</p>
   <p style="text-align:left"><b>Sonderkarten:</b> Drache schlägt alles, Fee verliert gegen alles, Bombe sprengt den Stich, Werwolf tauscht mit der Trumpfkarte, Jongleur 7½ (danach Karte nach links geben), Wolke 9½ (Ansage ±1), Gestaltenwandler als Zauberer oder Narr, Bannkreis ist die 3 in Trumpf und zerstört alle Sonderkarten und Zauberer, Umkehr lässt den ersten Narren alles gewinnen, Farbwechsel ändert den Trumpf, Nebel lässt den Stich liegen (nächster Gewinner bekommt beide), Dieb ist die 7 in Trumpf und tauscht eine Karte mit einem Mitspieler.</p>
+  <p style="text-align:left"><b>Spielmodi:</b> Basis = nur Zauberer &amp; Narr, Jubiläum = 7 Original-Sonderkarten, Dennis' Deck = alle 12, oder eigene Auswahl.</p>
   <button class="btn" onclick="closeModal()">Alles klar</button>`);
 }
 function modal(html) { const m = $('#modal'); m.innerHTML = `<div class="modal-box">${html}</div>`; m.classList.remove('hidden'); }
@@ -116,7 +171,7 @@ function shareBlock() {
       <button id="copy-link">Link kopieren</button>
     </div>
     <img id="qr" src="/api/qr?text=${encodeURIComponent(link)}" alt="QR-Code" onerror="this.style.display='none'">
-    <div style="word-break:break-all;font-size:14px;color:#b8a888">${esc(link)}</div></div>`;
+    <div style="word-break:break-all;font-size:13px;color:#b8a888">${esc(link)}</div></div>`;
 }
 function bindShare() {
   document.querySelectorAll('[data-share]').forEach(b => b.onclick = () => window.open(b.dataset.share, '_blank'));
@@ -131,18 +186,24 @@ function dots(p) {
   let h = '';
   for (let i = 0; i < p.bid; i++) h += `<span class="dot ${i < p.tricks ? 'made' : ''}"></span>`;
   for (let i = p.bid; i < p.tricks; i++) h += `<span class="dot over"></span>`;
-  return `<div class="dots">${h}</div>`;
+  return `<span class="dots">${h}</span>`;
 }
-function playerBox(p) {
+function badge(p) {
   const turn = state.current === p.seat && ['bidding','playing'].includes(state.phase);
-  return `<div class="player ${turn?'turn':''}">
-    <div class="pname">${esc(p.name)} <span class="pscore">${p.score}</span></div>
-    <div class="pbid">${p.bid===null?'Ansage –':'Ansage '+p.bid} · Karten ${p.handCount}</div>
-    ${dots(p)}
-    ${state.dealer===p.seat?'<span class="chip">🂠 GEBER</span>':''}
-    ${state.leader===p.seat && state.phase!=='lobby'?'<span class="chip">▶ START</span>':''}
-    ${p.isBot?'<span class="chip">BOT</span>':''}
+  const chips = [
+    state.dealer===p.seat ? '<span class="chip">🂠 GEBER</span>' : '',
+    state.leader===p.seat && state.phase!=='lobby' ? '<span class="chip">▶ START</span>' : '',
+    p.isBot ? '<span class="chip">BOT</span>' : '',
+  ].join('');
+  return `<div class="badge ${turn?'turn':''}">
+    <div class="bname">${esc(p.name)} <span class="bscore">${p.score}</span></div>
+    <div class="bbid">${p.bid===null?'Ansage –':'Ansage '+p.bid} ${dots(p)}</div>
+    ${chips ? `<div class="bchips">${chips}</div>` : ''}
   </div>`;
+}
+function playerBox(p) { // Lobby-Kacheln
+  return `<div class="player"><div class="pname">${esc(p.name)}${p.isBot?' <span class="chip">BOT</span>':''}</div>
+    <div class="pbid">${p.claimed ? (p.isBot ? 'Bot' : 'Mensch') : 'frei – Bot füllt auf'}</div></div>`;
 }
 function render() {
   if (!state) return;
@@ -151,9 +212,10 @@ function render() {
   renderGame();
 }
 function renderJoin() {
+  app.className = 'home';
   const seats = state.players.map(p => p.name).join(' · ');
   app.innerHTML = `<h1>Der Wizard-Tisch</h1>
-    <div class="sub">${state.playerCount} Spieler, ${state.totalRounds} Runden.<br>Am Tisch: ${esc(seats)}</div>
+    <div class="sub">${state.playerCount} Spieler, ${state.totalRounds} Runden<br>${esc(modeText(state))}<br>Am Tisch: ${esc(seats)}</div>
     <img class="card-back-hero" src="/cards/rueckseite.webp" alt="">
     <div class="panel"><label>Dein Name</label>
       <input id="name" value="${esc(localStorage.getItem('wiz-name') || '')}" placeholder="Name eingeben" maxlength="20">
@@ -172,9 +234,10 @@ function renderJoin() {
   };
 }
 function renderLobby() {
+  app.className = 'home';
   const humans = state.players.filter(p=>p.claimed && !p.isBot).length;
   app.innerHTML = `<h1>Der Wizard-Tisch</h1>
-    <div class="sub">${humans} von ${state.playerCount} Plätzen mit Menschen besetzt · ${state.totalRounds} Runden</div>
+    <div class="sub">${humans} von ${state.playerCount} Plätzen mit Menschen besetzt · ${state.totalRounds} Runden<br>${esc(modeText(state))}</div>
     <div class="players">${state.players.map(playerBox).join('')}</div>
     ${shareBlock()}
     ${state.mySeat===0
@@ -199,64 +262,83 @@ function statusText() {
     default: return '';
   }
 }
+// Sitzpositionen relativ zum eigenen Platz (0 = ich, unten). [x%, y%, Seite]
+const SEATS = {
+  3: { 0:[50,86,'bottom'], 1:[18,24,'left'], 2:[82,24,'right'] },
+  4: { 0:[50,86,'bottom'], 1:[17,48,'left'], 2:[50,15,'top'], 3:[83,48,'right'] },
+  5: { 0:[50,86,'bottom'], 1:[17,55,'left'], 2:[24,17,'left'], 3:[76,17,'right'], 4:[83,55,'right'] },
+  6: { 0:[50,86,'bottom'], 1:[17,62,'left'], 2:[17,26,'left'], 3:[50,14,'top'], 4:[83,26,'right'], 5:[83,62,'right'] },
+};
 function renderGame() {
+  app.className = 'game';
   const me = state.players[state.mySeat];
+  const n = state.playerCount;
   const bidsSum = state.players.reduce((s,p)=>s+(p.bid||0),0);
   const forehead = state.round===1 && ['bidding','trumpChoice'].includes(state.phase);
+  const playOf = seat => state.trick.find(x => x.seat === seat);
   let html = `<div class="topbar">
-    <div class="roundbox">Runde ${state.round}/${state.totalRounds}<br>
-      <span class="ansagen ${bidsSum>state.round?'over':''}">Ansagen ${bidsSum} von ${state.round}</span></div>
+    <div class="roundbox">R${state.round}/${state.totalRounds} · <span class="ansagen ${bidsSum>state.round?'over':''}">Ansagen ${bidsSum} von ${state.round}</span></div>
     <div class="trumpbox">${state.trumpCard?`<img src="${cardImg(state.trumpCard)}" alt="">`:''}
       <span>${state.trump?'Trumpf '+SUIT_LABEL[state.trump]:'Kein Trumpf'}</span></div>
     <button class="iconbtn" id="scores" title="Punkte">🏆</button>
     <button class="iconbtn" id="lasttrick" title="Letzter Stich">🂡</button>
     <button class="iconbtn" id="rules" title="Regeln">📖</button>
   </div>
-  <div class="players">${state.players.filter(p=>p.seat!==state.mySeat).map(playerBox).join('')}</div>
   <div class="table">`;
-  if (forehead) {
-    html += `<div style="color:#e6c877;margin-bottom:8px">Stirn-Karten: Deine Karte klebt an der Stirn – du siehst nur die anderen.</div>
-      <div class="forehead">${state.players.filter(p=>p.seat!==state.mySeat).map(p=>
-        `<div class="slot">${p.hand.map(id=>`<img src="${cardImg(id)}" alt="">`).join('')}<div class="who">${esc(p.name)}: ${p.hand.map(cardLabel).join(', ')}</div></div>`).join('')}
-      </div>`;
-  } else if (state.trick.length) {
-    html += `<div class="trick">${state.trick.map(play=>`
-      <div class="slot ${state.lastTrick && state.phase==='trickEnd' && state.lastTrick.winner===play.seat?'winner':''}">
-        <img src="${cardImg(play.cardId)}" alt="">
-        <div class="who">${esc(state.players[play.seat].name)}${play.choice&&SUIT_LABEL[play.choice]?' · '+SUIT_LABEL[play.choice]:''}${play.choice==='zauberer'?' · Zauberer':play.choice==='narr'?' · Narr':''}</div>
-      </div>`).join('')}</div>`;
-  } else {
-    html += `<div style="color:#b8a888;padding:14px 0">${state.pot?`🌫 Nebel-Pott: ${state.pot} Stich(e) liegen im Nebel`:'Der Tisch ist leer.'}</div>`;
+  if (state.pot) html += `<div class="pot">🌫 Nebel-Pott: ${state.pot}</div>`;
+  if (forehead) html += `<div class="forehead-hint">Stirn-Karten – deine klebt an der Stirn</div>`;
+  for (const p of state.players) {
+    const rel = (p.seat - state.mySeat + n) % n;
+    const [x, y, side] = SEATS[n][rel];
+    const play = playOf(p.seat);
+    let cardHtml = '';
+    if (play) {
+      const winner = state.phase==='trickEnd' && state.lastTrick && state.lastTrick.winner===p.seat;
+      const choice = play.choice && SUIT_LABEL[play.choice] ? SUIT_LABEL[play.choice]
+        : play.choice==='zauberer' ? 'Zauberer' : play.choice==='narr' ? 'Narr' : '';
+      cardHtml = `<div class="seat-card ${winner?'winner':''}"><img src="${cardImg(play.cardId)}" alt="">
+        ${choice?`<div class="choice-tag">${choice}</div>`:''}${winner?'<div class="crown">👑</div>':''}</div>`;
+    } else if (forehead && p.seat !== state.mySeat && p.hand.length) {
+      cardHtml = `<div class="seat-card"><img src="${cardImg(p.hand[0])}" alt="">
+        <div class="choice-tag">${esc(cardLabel(p.hand[0]))}</div></div>`;
+    }
+    html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}${cardHtml}</div>`;
   }
-  html += `</div><div class="status">${esc(statusText())}</div><div class="err" id="err"></div>`;
-  // Aktionen
+  if (state.phase==='roundEnd' || state.phase==='gameEnd')
+    html += `<div class="table-overlay">${scoreTable()}</div>`;
+  html += `</div>
+  <div class="status">${esc(statusText())}<span class="err" id="err"></span></div>
+  <div class="actions">`;
+  // Aktionen – fester Bereich, immer sichtbar
   if (state.phase==='trumpChoice' && state.pending.seat===state.mySeat) {
     html += `<div class="choice-row">${Object.keys(SUIT_LABEL).map(s=>`<button class="suit-${s}" data-trump="${s}">Trumpf ${SUIT_LABEL[s]}</button>`).join('')}</div>`;
-  }
-  if (state.phase==='bidding' && state.current===state.mySeat) {
-    html += `<div class="bidrow">${Array.from({length:state.round+1},(_,n)=>
-      `<button class="bidbtn" data-bid="${n}" ${n===state.forbiddenBid?'disabled title="Geht genau auf – verboten"':''}>${n}</button>`).join('')}</div>`;
-  }
-  if (state.phase==='wolkeChoice' && state.pending.seat===state.mySeat) {
+  } else if (state.phase==='bidding' && state.current===state.mySeat) {
+    html += `<div class="bidrow">${Array.from({length:state.round+1},(_,v)=>
+      `<button class="bidbtn" data-bid="${v}" ${v===state.forbiddenBid?'disabled title="Geht genau auf – verboten"':''}>${v}</button>`).join('')}</div>`;
+  } else if (state.phase==='wolkeChoice' && state.pending.seat===state.mySeat) {
     html += `<div class="choice-row"><button class="suit-gruen" id="wolke-plus">Ansage +1</button>
       <button class="suit-rot" id="wolke-minus">Ansage −1</button></div>`;
-  }
-  if (state.phase==='diebChoice' && state.pending.seat===state.mySeat) {
-    html += `<div class="panel">Erst Mitspieler wählen, dann die Karte antippen, die du abgibst.
-      <div class="choice-row">${state.players.filter(p=>p.seat!==state.mySeat&&p.handCount>0).map(p=>
+  } else if (state.phase==='diebChoice' && state.pending.seat===state.mySeat) {
+    html += `<div class="dieb-row"><span>Mit wem tauschen? Dann Karte antippen:</span><div class="choice-row">${
+      state.players.filter(p=>p.seat!==state.mySeat&&p.handCount>0).map(p=>
         `<button class="suit-blau" data-dieb-target="${p.seat}">${esc(p.name)}</button>`).join('')}</div></div>`;
+  } else if (state.phase==='trickEnd') {
+    html += `<button class="btn secondary slim" id="collect">Weiter</button>`;
+  } else if (state.phase==='roundEnd') {
+    html += `<button class="btn slim" id="next">Nächste Runde</button>`;
+  } else if (state.phase==='gameEnd') {
+    html += `<button class="btn slim" id="again">Neuer Tisch</button>`;
   }
-  if (state.phase==='trickEnd') html += `<button class="btn secondary" id="collect">Weiter</button>`;
-  if (state.phase==='roundEnd') html += scoreTable() + `<button class="btn" id="next">Nächste Runde</button>`;
-  if (state.phase==='gameEnd') html += scoreTable() + `<button class="btn" id="again">Neuer Tisch</button>`;
-  // Eigene Hand
-  html += `<div class="mybar">${esc(me.name)} · Ansage ${me.bid??'–'} · ${me.score} Pkt ${dots(me)}</div>`;
+  html += `</div>`;
+  // Eigene Hand (Fächer, überlappt bei vielen Karten)
   if (forehead) {
-    html += `<div style="text-align:center;margin-top:10px"><img src="/cards/rueckseite.webp" style="width:84px;border-radius:9px;border:2px solid #8a713f">
-      <div style="color:#e6c877">Deine Stirn-Karte</div></div>`;
+    html += `<div class="hand forehead-own"><div class="hcard static"><img src="/cards/rueckseite.webp" alt=""></div>
+      <div class="hint">Deine Stirn-Karte</div></div>`;
   } else {
-    html += `<div class="hand">${me.hand.map(id=>`
-      <button class="hcard ${state.legal.includes(id)?'legal':''}" data-card="${id}">
+    const count = me.hand.length;
+    const step = count > 1 ? Math.min(58, (Math.min(innerWidth, 560) - 72) / (count - 1)) : 58;
+    html += `<div class="hand">${me.hand.map((id,i)=>`
+      <button class="hcard ${state.legal.includes(id)?'legal':''}" data-card="${id}" style="${i?`margin-left:${(step-56).toFixed(1)}px`:''}">
         <img src="${cardImg(id)}" alt="${esc(cardLabel(id))}">
         ${me.newCardId===id?'<span class="newbadge">NEU</span>':''}
       </button>`).join('')}</div>`;

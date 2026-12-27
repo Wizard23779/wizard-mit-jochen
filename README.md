@@ -4,6 +4,11 @@ Eigenständige Web-App außerhalb von Muse, damit Mehrspieler über einen
 Einladungslink auf mehreren Handys sauber läuft. Dunkler Wizard-Stil,
 Dennis' 72 Karten, alle Hausregeln (Bannkreis, Umkehr, Farbwechsel, Nebel,
 Dieb, +1/−1-Regel, Stirn-Karten in Runde 1).
+Spielmodi beim Tisch decken: Basis (60 Karten, nur Zauberer & Narr),
+Jubiläum (67, 7 Sonderkarten), Dennis' Deck (72, alle 12) oder eigene
+Auswahl der Sonderkarten; Rundenzahl passt sich der Deckgröße an.
+Tischansicht wie am echten Kartentisch (oben/rechts/unten/links),
+Spielansicht ohne Scrollen.
 
 ## Lokal starten
 

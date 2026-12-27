@@ -120,4 +120,48 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(v.players[1].hand.length, 1, 'fremde Stirn-Karte sichtbar');
   console.log('OK Stirn-Karten Runde 1');
 }
+
+// 5) Spielmodi: Basis (60, keine Sonderkarten), Jubiläum (67), eigene Auswahl
+{
+  const basis = E.createTable({ playerCount:4, mode:'basis', hostToken:'h' });
+  assert.strictEqual(basis.deckSize, 60); assert.strictEqual(basis.totalRounds, 15);
+  assert.deepStrictEqual(basis.specials, []);
+  const deck = E.buildDeck(basis.specials);
+  assert.strictEqual(deck.length, 60);
+  assert.ok(deck.every(c => c.kind !== 'special'), 'Basis ohne Sonderkarten');
+  assert.strictEqual(deck.filter(c=>c.kind==='zauberer').length, 4);
+  assert.strictEqual(deck.filter(c=>c.kind==='narr').length, 4);
+  const jub = E.createTable({ playerCount:4, mode:'jubilaeum', hostToken:'h' });
+  assert.strictEqual(jub.deckSize, 67); assert.strictEqual(jub.totalRounds, 16);
+  assert.ok(!jub.specials.includes('bannkreis') && jub.specials.includes('drache'));
+  const custom = E.createTable({ playerCount:3, mode:'custom', specials:['nebel','dieb','gibtsnicht'], hostToken:'h' });
+  assert.deepStrictEqual(custom.specials, ['nebel','dieb']);
+  assert.strictEqual(custom.deckSize, 62); assert.strictEqual(custom.totalRounds, 20);
+  const v = E.viewFor(custom, 0);
+  assert.strictEqual(v.mode, 'custom'); assert.strictEqual(v.deckSize, 62);
+  console.log('OK Spielmodi Basis/Jubiläum/eigene Auswahl + Rundenzahlen');
+}
+{ // Komplette Basis-Partie läuft durch (3 Spieler, 20 Runden bei 60 Karten)
+  const t = E.createTable({ playerCount:3, mode:'basis', hostToken:'h' });
+  const r = rng(99); E.startGame(t, r);
+  let guard = 0;
+  while (t.phase !== 'gameEnd' && guard++ < 20000) {
+    if (E.botStep(t, r)) continue;
+    if (t.phase === 'trumpChoice') E.chooseTrump(t, t.pending.seat, 'blau', r);
+    else if (t.phase === 'bidding') {
+      let n = 0; if (n === E.forbiddenBid(t)) n = 1;
+      E.bid(t, t.current, n);
+    } else if (t.phase === 'playing') {
+      const id = E.legalCards(t, t.current)[0];
+      assert.ok(!id.startsWith('sonder-'), 'keine Sonderkarte im Basis-Spiel');
+      E.playCard(t, t.current, id, null, r);
+    } else if (t.phase === 'trickEnd') E.collectTrick(t, r);
+    else if (t.phase === 'roundEnd') E.nextRound(t, r);
+    else throw new Error('Phase hängt: ' + t.phase);
+  }
+  assert.strictEqual(t.phase, 'gameEnd');
+  assert.strictEqual(t.history.length, 20);
+  console.log('OK komplette Basis-Partie 3 Spieler, 20 Runden');
+}
+
 console.log('Alle Engine-Tests bestanden.');
