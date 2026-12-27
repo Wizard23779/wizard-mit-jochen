@@ -48,7 +48,7 @@ const server = require('../server');
   assert.strictEqual(gv.players[1].hand.length, 1);
   assert.strictEqual(gv.players[0].hand.length, 0, 'fremde Hand geheim');
   // Statische Dateien + PWA
-  for (const p of ['/', '/manifest.webmanifest', '/sw.js', '/cards/rueckseite.webp', '/cards.json']) {
+  for (const p of ['/', '/manifest.webmanifest', '/sw.js', '/cards/rueckseite-shadowtrick.webp', '/cards/rot-magier.webp', '/cards/rot-gaukler.webp', '/cards/sonder-gestaltenwandler-v2.webp', '/cards.json']) {
     const r = await fetch(base + p); assert.ok(r.ok, p);
   }
   console.log('OK HTTP: Lobby, Beitritt 2. Mensch, Start, Ansagen, Hände geheim, PWA-Dateien');

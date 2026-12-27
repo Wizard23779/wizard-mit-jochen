@@ -32,8 +32,8 @@ function buildDeck(specials = SPECIALS) {
   const deck = [];
   for (const suit of SUITS) {
     for (let v = 1; v <= 13; v++) deck.push({ id: `${suit}-${String(v).padStart(2,'0')}`, kind:'suit', suit, value:v, name:NAMES[suit][v-1] });
-    deck.push({ id:`${suit}-narr`, kind:'narr', suit, value:0, name:'Narr' });
-    deck.push({ id:`${suit}-zauberer`, kind:'zauberer', suit, value:99, name:'Zauberer' });
+    deck.push({ id:`${suit}-narr`, kind:'narr', suit, value:0, name:'Gaukler' });
+    deck.push({ id:`${suit}-zauberer`, kind:'zauberer', suit, value:99, name:'Magier' });
   }
   for (const s of specials) deck.push({ id:`sonder-${s}`, kind:'special', special:s, suit:null,
     value: s==='jongleur'?7.5 : s==='wolke'?9.5 : s==='bannkreis'?3 : s==='dieb'?7 : 0, name:SPECIAL_LABEL[s] });
@@ -222,7 +222,7 @@ function playCard(t, seat, cardId, choice, rng = Math.random) {
   if ((c.special==='jongleur' || c.special==='wolke' || c.special==='farbwechsel') && !SUITS.includes(choice))
     throw new Error('Bitte eine Farbe wählen.');
   if (c.special==='gestaltenwandler' && !['zauberer','narr'].includes(choice))
-    throw new Error('Bitte Zauberer oder Narr wählen.');
+    throw new Error('Bitte Magier oder Gaukler wählen.');
   p.hand = p.hand.filter(id => id !== cardId);
   p.newCardId = null;
   t.trick.push({ seat, cardId, choice: choice || null });
@@ -237,8 +237,8 @@ function playCard(t, seat, cardId, choice, rng = Math.random) {
   }
   else if (c.special === 'bombe') emit(t, `Bombe! ${p.name} sprengt den Stich – niemand bekommt ihn.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen – wer den nächsten gewinnt, bekommt beide.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'umkehr') emit(t, `Umkehr! Der erste Narr gewinnt jetzt alles.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'gestaltenwandler') emit(t, `Gestaltenwandler! ${p.name} spielt ihn als ${choice==='zauberer'?'Zauberer':'Narr'}.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'umkehr') emit(t, `Umkehr! Der erste Gaukler gewinnt jetzt alles.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'gestaltenwandler') emit(t, `Gestaltenwandler! ${p.name} spielt ihn als ${choice==='zauberer'?'Magier':'Gaukler'}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'jongleur') emit(t, `Jongleur! ${p.name} spielt 7½ in ${SUIT_LABEL[choice]}. Danach gibt jeder eine Karte nach links.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'wolke') emit(t, `Wolke! ${p.name} spielt 9½ in ${SUIT_LABEL[choice]} und darf danach die Ansage ändern.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'dieb') {

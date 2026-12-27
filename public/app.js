@@ -6,7 +6,7 @@ const SUIT_LABEL = { rot:'Rot', blau:'Blau', gruen:'Grün', gelb:'Gelb' };
 const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb'];
 const SPECIAL_LABEL = { drache:'Drache', fee:'Fee', bombe:'Bombe', werwolf:'Werwolf', jongleur:'Jongleur', wolke:'Wolke', gestaltenwandler:'Gestaltenwandler', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb' };
 const MODES = {
-  basis: { label:'Basis', desc:'60 Karten · nur Zauberer & Narr', specials:[] },
+  basis: { label:'Basis', desc:'60 Karten · nur Magier & Gaukler', specials:[] },
   jubilaeum: { label:'Jubiläum', desc:'67 Karten · 7 Sonderkarten', specials:SPECIALS.slice(0,7) },
   dennis: { label:'Großes Deck', desc:'72 Karten · alle 12 Sonderkarten', specials:SPECIALS },
   custom: { label:'Eigene Auswahl', desc:'Sonderkarten selbst an-/abwählen', specials:null },
@@ -17,12 +17,22 @@ let state = null, pollTimer = null, shownEvents = new Set(), toastQueue = [], to
 let lastVersion = -1, eventsReady = false;
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const cardImg = id => `/cards/${id}.webp`;
+const cardImg = id => `/cards/${id.replace(/-narr$/,'-gaukler').replace(/-zauberer$/,'-magier').replace(/^sonder-gestaltenwandler$/,'sonder-gestaltenwandler-v2')}.webp`;
 function cardLabel(id) {
   const c = CARDS[id]; if (!c) return id;
   if (c.kind === 'suit') return `${SUIT_LABEL[c.suit]} ${c.value} (${c.name})`;
   if (c.kind === 'narr' || c.kind === 'zauberer') return `${c.name} ${SUIT_LABEL[c.suit]}`;
   return c.name;
+}
+function tableLabel(id, play) {
+  const c = CARDS[id]; if (!c || c.kind === 'suit') return '';
+  let label = (c.kind === 'narr' || c.kind === 'zauberer') ? `${c.name} ${SUIT_LABEL[c.suit]}` : c.name;
+  if (play && play.choice) {
+    if (SUIT_LABEL[play.choice]) label += ` ${SUIT_LABEL[play.choice]}`;
+    else if (play.choice==='zauberer') label += ' als Magier';
+    else if (play.choice==='narr') label += ' als Gaukler';
+  }
+  return label;
 }
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -341,13 +351,13 @@ function renderGame() {
     let cardHtml = '';
     if (play) {
       const winner = state.phase==='trickEnd' && state.lastTrick && state.lastTrick.winner===p.seat;
-      const choice = play.choice && SUIT_LABEL[play.choice] ? SUIT_LABEL[play.choice]
-        : play.choice==='zauberer' ? 'Zauberer' : play.choice==='narr' ? 'Narr' : '';
+      const tag = tableLabel(play.cardId, play);
       cardHtml = `<div class="seat-card ${winner?'winner':''}"><img src="${cardImg(play.cardId)}" alt="">
-        ${choice?`<div class="choice-tag">${choice}</div>`:''}${winner?'<div class="crown">👑</div>':''}</div>`;
+        ${tag?`<div class="choice-tag">${esc(tag)}</div>`:''}${winner?'<div class="crown">👑</div>':''}</div>`;
     } else if (forehead && p.seat !== state.mySeat && p.hand.length) {
+      const tag = tableLabel(p.hand[0]);
       cardHtml = `<div class="seat-card"><img src="${cardImg(p.hand[0])}" alt="">
-        <div class="choice-tag">${esc(cardLabel(p.hand[0]))}</div></div>`;
+        ${tag?`<div class="choice-tag">${esc(tag)}</div>`:''}</div>`;
     }
     html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}${cardHtml}</div>`;
   }
@@ -379,7 +389,7 @@ function renderGame() {
   html += `</div>`;
   // Eigene Hand (Fächer, überlappt bei vielen Karten)
   if (forehead) {
-    html += `<div class="hand forehead-own"><div class="hcard static"><img src="/cards/rueckseite.webp" alt=""></div></div>`;
+    html += `<div class="hand forehead-own"><div class="hcard static"><img src="/cards/rueckseite-shadowtrick.webp" alt=""></div></div>`;
   } else {
     const count = me.hand.length;
     const cardW = innerHeight <= 760 ? 78 : 86;
@@ -445,8 +455,8 @@ function cardZoom(id) {
     extra = `<p>Farbe wählen:</p><div class="choice-row">${Object.keys(SUIT_LABEL).map(s=>
       `<button class="suit-${s}" data-play-choice="${s}">${SUIT_LABEL[s]}</button>`).join('')}</div>`;
   } else if (canPlay && c.special==='gestaltenwandler') {
-    extra = `<div class="choice-row"><button class="suit-blau" data-play-choice="zauberer">Als Zauberer</button>
-      <button class="suit-rot" data-play-choice="narr">Als Narr</button></div>`;
+    extra = `<div class="choice-row"><button class="suit-blau" data-play-choice="zauberer">Als Magier</button>
+      <button class="suit-rot" data-play-choice="narr">Als Gaukler</button></div>`;
   } else if (canPlay) extra = `<button class="btn" id="play-this">Diese Karte spielen</button>`;
   else if (jongleur) extra = `<button class="btn" id="pass-this">Diese Karte nach links geben</button>`;
   else if (dieb) extra = `<button class="btn" id="dieb-this">${diebTarget===null?'Erst oben Mitspieler wählen':'Diese Karte abgeben & tauschen'}</button>`;
@@ -474,7 +484,7 @@ function showIntro() {
   el.innerHTML = `<div class="intro-bg"></div><div class="intro-shade"></div>
     <div class="intro-fog fog-a"></div><div class="intro-fog fog-b"></div>${sparks}
     <div class="intro-center">
-      <div class="intro-ring"><img class="intro-logo" src="/cards/rueckseite.webp" alt=""></div>
+      <div class="intro-ring"><img class="intro-logo" src="/cards/rueckseite-shadowtrick.webp" alt=""></div>
       <div class="intro-title">SHADOWTRICK</div>
       <div class="intro-sub">Das dunkle Stichspiel</div>
     </div>
