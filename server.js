@@ -33,27 +33,51 @@ function seatOf(t, tok) {
   const p = t.players.find(p => p.token && p.token === tok);
   return p ? p.seat : null;
 }
-// Bot-Takt: ruhiges Tempo, Ansagen abwarten
+// Bot-Takt: ruhiges Tempo, Ansagen abwarten.
+// Wichtig: Jeder Timer muss sich beim Feuern selbst löschen (t._timer = null),
+// sonst blockiert der abgelaufene Timer jeden weiteren Bot-Schritt und das
+// Spiel hängt (z. B. Bot sagt in Runde 2 nicht an). Zusätzlich startet das
+// Client-Polling den Takt bei Bedarf neu (siehe GET unten).
+const BOT_MS = +process.env.SHADOWTRICK_BOT_MS || 2600; // nur für Tests verkürzbar
+const FAST = BOT_MS < 2600;
 function schedule(t) {
   if (t._timer) return;
+  const arm = (fn, ms, kind) => { t._timerKind = kind; t._timer = setTimeout(fn, ms); };
   const step = () => {
-    t._timer = null;
+    t._timer = null; t._timerKind = null;
     try {
       if (t.phase === 'trickEnd') {
-        t._timer = setTimeout(() => { try { E.collectTrick(t); } catch {} schedule(t); }, 6000);
+        arm(() => {
+          t._timer = null; t._timerKind = null;
+          try { E.collectTrick(t); } catch {}
+          schedule(t);
+        }, FAST ? BOT_MS : 6000, 'collect');
         return;
       }
       const before = t.eventSeq;
       if (E.botStep(t)) {
+        t._botErrors = 0;
         const ev = t.events[t.events.length-1];
-        const wait = (t.eventSeq > before && ev && ev.duration > 2600) ? ev.duration : 2600;
-        t._timer = setTimeout(step, wait);
+        const wait = FAST ? BOT_MS
+          : (t.eventSeq > before && ev && ev.duration > BOT_MS) ? ev.duration : BOT_MS;
+        arm(step, wait, 'step');
       }
-    } catch (e) { console.error('bot', e.message); }
+    } catch (e) {
+      console.error('bot', e.message);
+      if ((t._botErrors = (t._botErrors || 0) + 1) <= 5) arm(step, BOT_MS, 'step');
+    }
   };
-  t._timer = setTimeout(step, 900);
+  arm(step, FAST ? BOT_MS : 900, 'step');
 }
-function touch(t) { t.lastSeen = Date.now(); schedule(t); }
+function touch(t) {
+  t.lastSeen = Date.now();
+  // Stich wurde von Hand eingesammelt: alten Einsammel-Timer verwerfen,
+  // damit die Bots nicht erst nach dessen Ablauf weiterziehen.
+  if (t._timer && t._timerKind === 'collect' && t.phase !== 'trickEnd') {
+    clearTimeout(t._timer); t._timer = null; t._timerKind = null;
+  }
+  schedule(t);
+}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -72,6 +96,7 @@ const server = http.createServer(async (req, res) => {
       if (parts[1] === 'tables' && !t) return json(res, 404, { error: 'Tisch nicht gefunden. Link prüfen oder neuen Tisch decken.' });
       if (req.method === 'GET' && parts.length === 3) {
         const seat = seatOf(t, url.searchParams.get('token'));
+        t.lastSeen = Date.now(); schedule(t); // Polling belebt den Bot-Takt wieder
         return json(res, 200, E.viewFor(t, seat));
       }
       if (req.method === 'POST' && parts[3] === 'join') {

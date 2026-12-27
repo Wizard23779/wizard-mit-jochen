@@ -2,6 +2,7 @@
 // HTTP-Test: zwei Menschen treten derselben Lobby bei, Ansagen über die API.
 const assert = require('assert');
 process.env.PORT = '0';
+process.env.SHADOWTRICK_BOT_MS = '120'; // Bot-Takt für den Test beschleunigen
 const server = require('../server');
 (async () => {
   await new Promise(r => server.listen(0, r));
@@ -51,5 +52,54 @@ const server = require('../server');
     const r = await fetch(base + p); assert.ok(r.ok, p);
   }
   console.log('OK HTTP: Lobby, Beitritt 2. Mensch, Start, Ansagen, Hände geheim, PWA-Dateien');
+
+  // Regression: Spiel hing in Runde 2, Bot sagte nicht an (abgelaufener
+  // Einsammel-Timer blockierte den Bot-Takt). 1 Mensch + 3 Bots, Runde 1
+  // komplett spielen, Stich automatisch einsammeln lassen, nächste Runde:
+  // der Bot als Starter muss ohne menschliches Zutun ansagen.
+  const h2 = await post('/api/tables', { name:'Solo', playerCount:4, rounds:8, mode:'basis' });
+  await post(`/api/tables/${h2.tableId}/action`, { token:h2.token, type:'start' });
+  const waitFor = async (pred, what, timeout = 20000) => {
+    const t0 = Date.now();
+    for (;;) {
+      const s = await get(`/api/tables/${h2.tableId}?token=${h2.token}`);
+      if (pred(s)) return s;
+      if (Date.now() - t0 > timeout)
+        throw new Error(`Timeout: ${what} (Phase ${s.phase}, Runde ${s.round}, dran ${s.current}, Ansagen ${s.players.map(p=>p.bid)})`);
+      await new Promise(r => setTimeout(r, 150));
+    }
+  };
+  // Runde 1: ansagen, wenn der Mensch dran ist (Bots laufen per Timer)
+  let s = await waitFor(x => x.phase === 'bidding' && x.current === 0 || x.phase === 'playing', 'Mensch ansagen Runde 1');
+  if (s.phase === 'bidding') {
+    let n = 0; if (n === s.forbiddenBid) n = 1;
+    await post(`/api/tables/${h2.tableId}/action`, { token:h2.token, type:'bid', n });
+  }
+  // Stich spielen: Mensch legt, wenn dran; NICHT von Hand einsammeln
+  for (let i = 0; i < 40; i++) {
+    s = await get(`/api/tables/${h2.tableId}?token=${h2.token}`);
+    if (s.phase === 'roundEnd') break;
+    if (s.phase === 'playing' && s.current === 0)
+      await post(`/api/tables/${h2.tableId}/action`, { token:h2.token, type:'play', cardId:s.legal[0] });
+    else await new Promise(r => setTimeout(r, 150));
+  }
+  s = await waitFor(x => x.phase === 'roundEnd', 'Runde 1 endet (Auto-Einsammeln)');
+  await post(`/api/tables/${h2.tableId}/action`, { token:h2.token, type:'nextRound' });
+  // Runde 2: Starter ist ein Bot (Geber wandert) – er muss von selbst ansagen
+  s = await waitFor(x => x.round === 2 && x.players.some(p => p.isBot && p.bid !== null),
+    'Bot sagt in Runde 2 von selbst an');
+  // Und es muss weiterlaufen bis alle angesagt haben / gespielt wird
+  for (let i = 0; i < 60; i++) {
+    s = await get(`/api/tables/${h2.tableId}?token=${h2.token}`);
+    if (s.phase === 'playing') break;
+    if (s.phase === 'bidding' && s.current === 0) {
+      let n = 0; if (n === s.forbiddenBid) n = 1;
+      await post(`/api/tables/${h2.tableId}/action`, { token:h2.token, type:'bid', n });
+    } else if (s.phase === 'trumpChoice' && s.pending.seat === 0)
+      await post(`/api/tables/${h2.tableId}/action`, { token:h2.token, type:'chooseTrump', suit:'rot' });
+    else await new Promise(r => setTimeout(r, 150));
+  }
+  assert.strictEqual(s.phase, 'playing', 'Runde 2 läuft weiter bis zum Spielen');
+  console.log('OK HTTP Regression: Bot sagt nach Rundenwechsel von selbst an, kein Hänger');
   server.close(); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -180,6 +180,7 @@ function bindQuit() {
 
 // ---------- Ansichten ----------
 function inviteLink() { return location.origin + '/?t=' + tableId; }
+let qrShown = false; // QR erst auf Knopfdruck, sonst füllt er das ganze Bild
 function shareBlock() {
   const link = inviteLink();
   const text = encodeURIComponent('Spiel mit mir Shadowtrick! Einfach Link öffnen, Name eingeben, Platz nehmen: ' + link);
@@ -191,10 +192,18 @@ function shareBlock() {
       <button data-share="mailto:?subject=${encodeURIComponent('Shadowtrick – Das dunkle Stichspiel')}&body=${text}">E-Mail</button>
       <button id="copy-link">Link kopieren</button>
     </div>
-    <img id="qr" src="/api/qr?text=${encodeURIComponent(link)}" alt="QR-Code" onerror="this.style.display='none'">
+    <button id="qr-toggle" class="qr-toggle">${qrShown ? 'QR-Code ausblenden' : 'QR-Code anzeigen'}</button>
+    <img id="qr" class="${qrShown ? '' : 'hidden'}" ${qrShown ? `src="/api/qr?text=${encodeURIComponent(link)}"` : ''} data-src="/api/qr?text=${encodeURIComponent(link)}" alt="QR-Code" onerror="this.style.display='none'">
     <div style="word-break:break-all;font-size:13px;color:#b8a888">${esc(link)}</div></div>`;
 }
 function bindShare() {
+  const qt = $('#qr-toggle'), qr = $('#qr');
+  if (qt && qr) qt.onclick = () => {
+    qrShown = !qrShown;
+    if (qrShown && !qr.src) qr.src = qr.dataset.src;
+    qr.classList.toggle('hidden', !qrShown);
+    qt.textContent = qrShown ? 'QR-Code ausblenden' : 'QR-Code anzeigen';
+  };
   document.querySelectorAll('[data-share]').forEach(b => b.onclick = () => window.open(b.dataset.share, '_blank'));
   const cp = $('#copy-link'); if (cp) cp.onclick = async () => { await navigator.clipboard.writeText(inviteLink()); cp.textContent = 'Kopiert!'; };
   const nat = $('#share-native'); if (nat) nat.onclick = async () => {
@@ -287,11 +296,13 @@ function statusText() {
   }
 }
 // Sitzpositionen relativ zum eigenen Platz (0 = ich, unten). [x%, y%, Seite]
+// Oben/unten werden per CSS an der Tischkante verankert (side-top/bottom),
+// damit Badge + Karte nie in die Topbar bzw. Statuszeile ragen.
 const SEATS = {
-  3: { 0:[50,86,'bottom'], 1:[18,24,'left'], 2:[82,24,'right'] },
-  4: { 0:[50,86,'bottom'], 1:[17,48,'left'], 2:[50,15,'top'], 3:[83,48,'right'] },
-  5: { 0:[50,86,'bottom'], 1:[17,55,'left'], 2:[24,17,'left'], 3:[76,17,'right'], 4:[83,55,'right'] },
-  6: { 0:[50,86,'bottom'], 1:[17,62,'left'], 2:[17,26,'left'], 3:[50,14,'top'], 4:[83,26,'right'], 5:[83,62,'right'] },
+  3: { 0:[50,100,'bottom'], 1:[18,26,'left'], 2:[82,26,'right'] },
+  4: { 0:[50,100,'bottom'], 1:[17,48,'left'], 2:[50,0,'top'], 3:[83,48,'right'] },
+  5: { 0:[50,100,'bottom'], 1:[17,58,'left'], 2:[24,0,'top'], 3:[76,0,'top'], 4:[83,58,'right'] },
+  6: { 0:[50,100,'bottom'], 1:[17,64,'left'], 2:[17,28,'left'], 3:[50,0,'top'], 4:[83,28,'right'], 5:[83,64,'right'] },
 };
 function renderGame() {
   app.className = 'game'; document.body.className = '';
@@ -373,9 +384,16 @@ function renderGame() {
 }
 function scoreTable() {
   const rows = [...state.players].sort((a,b)=>b.score-a.score);
+  const last = state.history && state.history.length ? state.history[state.history.length-1] : null;
+  const roundPts = {};
+  if (last) for (const r of last.rows) roundPts[r.seat] = r.points;
+  const cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : 'zero';
+  const fmt = v => v > 0 ? '+' + v : String(v);
   return `<div class="panel"><h3 style="color:#d8b96a;margin:4px 0">Punkte</h3>
-    <table class="scores"><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Punkte</th></tr>
-    ${rows.map(p=>`<tr><td>${esc(p.name)}</td><td>${p.bid??'–'}</td><td>${p.tricks}</td><td><b>${p.score}</b></td></tr>`).join('')}
+    <table class="scores"><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th>${last?'<th>Runde</th>':''}<th>Punkte</th></tr>
+    ${rows.map(p=>`<tr><td>${esc(p.name)}</td><td>${p.bid??'–'}</td><td>${p.tricks}</td>${
+      last?`<td class="${cls(roundPts[p.seat] ?? 0)}">${fmt(roundPts[p.seat] ?? 0)}</td>`:''}
+      <td class="${cls(p.score)}"><b>${p.score}</b></td></tr>`).join('')}
     </table></div>`;
 }
 let diebTarget = null;
