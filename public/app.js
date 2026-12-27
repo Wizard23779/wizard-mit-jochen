@@ -164,11 +164,11 @@ function leaveGame(ask = true) {
     shownEvents.clear(); toastQueue = []; toastBusy = false;
     $('#toast').classList.add('hidden'); closeModal();
     history.replaceState(null, '', '/');
-    home();
+    home(); showIntro(); // Beenden führt zurück aufs Intro, Tippen geht ins Hauptmenü
   };
   if (!ask) return go();
   modal(`<h3>Spiel wirklich beenden?</h3>
-    <p>Du verlässt den Tisch und landest im Hauptmenü.</p>
+    <p>Du verlässt den Tisch.</p>
     <button class="btn danger" id="quit-yes">Ja, beenden</button>
     <button class="btn secondary" onclick="closeModal()">Weiter spielen</button>`);
   $('#quit-yes').onclick = go;
@@ -322,7 +322,6 @@ function renderGame() {
   </div>
   <div class="table">`;
   if (state.pot) html += `<div class="pot">🌫 Nebel-Pott: ${state.pot}</div>`;
-  if (forehead) html += `<div class="forehead-hint">Stirn-Karten – deine klebt an der Stirn</div>`;
   for (const p of state.players) {
     const rel = (p.seat - state.mySeat + n) % n;
     const [x, y, side] = SEATS[n][rel];
@@ -368,8 +367,7 @@ function renderGame() {
   html += `</div>`;
   // Eigene Hand (Fächer, überlappt bei vielen Karten)
   if (forehead) {
-    html += `<div class="hand forehead-own"><div class="hcard static"><img src="/cards/rueckseite.webp" alt=""></div>
-      <div class="hint">Deine Stirn-Karte</div></div>`;
+    html += `<div class="hand forehead-own"><div class="hcard static"><img src="/cards/rueckseite.webp" alt=""></div></div>`;
   } else {
     const count = me.hand.length;
     const step = count > 1 ? Math.min(68, (Math.min(innerWidth, 560) - 82) / (count - 1)) : 68;
