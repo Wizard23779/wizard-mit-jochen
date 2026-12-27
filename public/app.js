@@ -41,16 +41,15 @@ function modeText(s) {
 // ---------- Startseite ----------
 function home() {
   clearInterval(pollTimer);
-  app.className = 'home';
+  app.className = 'home'; document.body.className = 'menu-bg';
   let mode = localStorage.getItem('wiz-mode') || 'dennis';
   if (!MODES[mode]) mode = 'dennis';
   let custom = [];
   try { custom = JSON.parse(localStorage.getItem('wiz-custom') || 'null') || [...SPECIALS]; } catch { custom = [...SPECIALS]; }
   app.innerHTML = `
-    <h1>Wizard mit Jochen</h1>
-    <div class="sub">Dunkles Stichspiel mit Dennis' Sonderkarten</div>
-    <img class="card-back-hero" src="/cards/rueckseite.webp" alt="">
-    <div class="panel">
+    <div class="game-title"><h1>WIZARD</h1><div class="game-subtitle">mit Jochen</div>
+    <div class="sub">Dunkles Stichspiel mit Dennis' Sonderkarten</div></div>
+    <div class="panel menu-panel">
       <label>Dein Name</label>
       <input id="name" value="${esc(localStorage.getItem('wiz-name') || 'Dennis')}" maxlength="20">
       <div class="row2">
@@ -72,7 +71,7 @@ function home() {
       <button class="btn" id="create">Tisch decken</button>
       <div class="err" id="err"></div>
     </div>
-    <button class="btn secondary" id="rules">Regeln angucken</button>`;
+    <button class="btn secondary menu-rules" id="rules">Regeln angucken</button>`;
   const deckSize = () => mode === 'custom'
     ? 60 + document.querySelectorAll('[data-special]:checked').length
     : 60 + MODES[mode].specials.length;
@@ -212,12 +211,11 @@ function render() {
   renderGame();
 }
 function renderJoin() {
-  app.className = 'home';
+  app.className = 'home'; document.body.className = 'menu-bg';
   const seats = state.players.map(p => p.name).join(' · ');
-  app.innerHTML = `<h1>Der Wizard-Tisch</h1>
-    <div class="sub">${state.playerCount} Spieler, ${state.totalRounds} Runden<br>${esc(modeText(state))}<br>Am Tisch: ${esc(seats)}</div>
-    <img class="card-back-hero" src="/cards/rueckseite.webp" alt="">
-    <div class="panel"><label>Dein Name</label>
+  app.innerHTML = `<div class="game-title small"><h1>Der Wizard-Tisch</h1>
+    <div class="sub">${state.playerCount} Spieler, ${state.totalRounds} Runden<br>${esc(modeText(state))}<br>Am Tisch: ${esc(seats)}</div></div>
+    <div class="panel menu-panel"><label>Dein Name</label>
       <input id="name" value="${esc(localStorage.getItem('wiz-name') || '')}" placeholder="Name eingeben" maxlength="20">
       <button class="btn" id="join">Platz nehmen</button>
       <div class="err" id="err"></div></div>
@@ -234,10 +232,10 @@ function renderJoin() {
   };
 }
 function renderLobby() {
-  app.className = 'home';
+  app.className = 'home'; document.body.className = 'menu-bg';
   const humans = state.players.filter(p=>p.claimed && !p.isBot).length;
-  app.innerHTML = `<h1>Der Wizard-Tisch</h1>
-    <div class="sub">${humans} von ${state.playerCount} Plätzen mit Menschen besetzt · ${state.totalRounds} Runden<br>${esc(modeText(state))}</div>
+  app.innerHTML = `<div class="game-title small"><h1>Der Wizard-Tisch</h1>
+    <div class="sub">${humans} von ${state.playerCount} Plätzen mit Menschen besetzt · ${state.totalRounds} Runden<br>${esc(modeText(state))}</div></div>
     <div class="players">${state.players.map(playerBox).join('')}</div>
     ${shareBlock()}
     ${state.mySeat===0
@@ -270,16 +268,16 @@ const SEATS = {
   6: { 0:[50,86,'bottom'], 1:[17,62,'left'], 2:[17,26,'left'], 3:[50,14,'top'], 4:[83,26,'right'], 5:[83,62,'right'] },
 };
 function renderGame() {
-  app.className = 'game';
+  app.className = 'game'; document.body.className = '';
   const me = state.players[state.mySeat];
   const n = state.playerCount;
   const bidsSum = state.players.reduce((s,p)=>s+(p.bid||0),0);
   const forehead = state.round===1 && ['bidding','trumpChoice'].includes(state.phase);
   const playOf = seat => state.trick.find(x => x.seat === seat);
   let html = `<div class="topbar">
-    <div class="roundbox">R${state.round}/${state.totalRounds} · <span class="ansagen ${bidsSum>state.round?'over':''}">Ansagen ${bidsSum} von ${state.round}</span></div>
+    <div class="roundbox">R${state.round}/${state.totalRounds} · <span class="ansagen ${bidsSum>state.round?'over':''}">Ansagen ${bidsSum}/${state.round}</span></div>
     <div class="trumpbox">${state.trumpCard?`<img src="${cardImg(state.trumpCard)}" alt="">`:''}
-      <span>${state.trump?'Trumpf '+SUIT_LABEL[state.trump]:'Kein Trumpf'}</span></div>
+      <span>${state.trump?SUIT_LABEL[state.trump]:'Kein Trumpf'}</span></div>
     <button class="iconbtn" id="scores" title="Punkte">🏆</button>
     <button class="iconbtn" id="lasttrick" title="Letzter Stich">🂡</button>
     <button class="iconbtn" id="rules" title="Regeln">📖</button>
@@ -336,9 +334,9 @@ function renderGame() {
       <div class="hint">Deine Stirn-Karte</div></div>`;
   } else {
     const count = me.hand.length;
-    const step = count > 1 ? Math.min(58, (Math.min(innerWidth, 560) - 72) / (count - 1)) : 58;
+    const step = count > 1 ? Math.min(68, (Math.min(innerWidth, 560) - 82) / (count - 1)) : 68;
     html += `<div class="hand">${me.hand.map((id,i)=>`
-      <button class="hcard ${state.legal.includes(id)?'legal':''}" data-card="${id}" style="${i?`margin-left:${(step-56).toFixed(1)}px`:''}">
+      <button class="hcard ${state.legal.includes(id)?'legal':''}" data-card="${id}" style="${i?`margin-left:${(step-66).toFixed(1)}px`:''}">
         <img src="${cardImg(id)}" alt="${esc(cardLabel(id))}">
         ${me.newCardId===id?'<span class="newbadge">NEU</span>':''}
       </button>`).join('')}</div>`;
@@ -406,9 +404,36 @@ function cardZoom(id) {
   };
 }
 
+// ---------- Intro (nur Startseite, nicht bei Einladungslink) ----------
+function showIntro() {
+  const el = $('#intro');
+  if (!el) return;
+  let sparks = '';
+  for (let i = 0; i < 26; i++) {
+    const x = Math.random()*100, d = 2.2 + Math.random()*2.6, delay = Math.random()*1.6, s = 2 + Math.random()*3;
+    sparks += `<span class="spark" style="left:${x}%;width:${s}px;height:${s}px;animation-duration:${d}s;animation-delay:${delay}s"></span>`;
+  }
+  el.innerHTML = `<div class="intro-bg"></div><div class="intro-shade"></div>${sparks}
+    <div class="intro-center">
+      <img class="intro-logo" src="/cards/rueckseite.webp" alt="">
+      <div class="intro-title">WIZARD</div>
+      <div class="intro-sub">mit Jochen</div>
+    </div>
+    <div class="intro-skip">Antippen zum Überspringen</div>`;
+  el.classList.remove('hidden');
+  let gone = false;
+  const dismiss = () => {
+    if (gone) return; gone = true;
+    el.classList.add('intro-out');
+    setTimeout(() => { el.classList.add('hidden'); el.innerHTML = ''; }, 550);
+  };
+  el.onclick = dismiss;
+  setTimeout(dismiss, 2500);
+}
+
 // ---------- Start ----------
 (async () => {
   CARDS = await api('/cards.json').catch(()=>({}));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
-  if (tableId) startPolling(); else home();
+  if (tableId) startPolling(); else { home(); showIntro(); }
 })();

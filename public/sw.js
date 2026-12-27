@@ -1,6 +1,6 @@
-const CACHE='wizard-v1';
-self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['/','/index.html','/app.js','/style.css','/cards.json','/manifest.webmanifest','/icon-192.png','/icon-512.png','/cards/rueckseite.webp'])).then(()=>self.skipWaiting()))});
-self.addEventListener('activate',e=>e.waitUntil(clients.claim()));
+const CACHE='wizard-v2';
+self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['/','/index.html','/app.js','/style.css','/cards.json','/manifest.webmanifest','/icon-192.png','/icon-512.png','/cards/rueckseite.webp','/menu-bg.webp'])).then(()=>self.skipWaiting()))});
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>clients.claim())));
 self.addEventListener('fetch',e=>{
   const u=new URL(e.request.url);
   if(u.pathname.startsWith('/api/'))return; // Spielstand immer frisch vom Server
