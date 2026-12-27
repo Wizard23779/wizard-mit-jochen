@@ -502,6 +502,20 @@ function showIntro() {
 // ---------- Start ----------
 (async () => {
   CARDS = await api('/cards.json').catch(()=>({}));
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
+  if ('serviceWorker' in navigator) {
+    // Neuer Service Worker aktiv -> einmal neu laden, damit die frische Version läuft.
+    // Nicht bei Erstinstallation (kein alter Controller) und nicht mitten im Spiel (?t=).
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloading || !hadController) return;
+      if (new URLSearchParams(location.search).has('t')) return;
+      reloading = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('/sw.js')
+      .then(reg => reg.update()) // aktiv nach neuer Version schauen
+      .catch(()=>{});
+  }
   if (tableId) startPolling(); else { home(); showIntro(); }
 })();
