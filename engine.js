@@ -557,21 +557,75 @@ function bidUtility(mu, n, tricksLeft) {
   }
   return u;
 }
+// Runde 1 (Stirn-Karten): Gewinnwahrscheinlichkeit des Ansagers, wenn die
+// eigene Karte jede noch ungesehene Karte sein kann (Verteilung statt
+// Wissen – kein Cheating) und die fremden Stirn-Karten bekannt sind.
+// Farb-/Gestaltwahlen werden je Spieler so angenommen, dass er selbst
+// gewinnen will (Rückwärtsinduktion in Spielreihenfolge).
+function round1WinProb(t, seat) {
+  const visible = {};
+  const known = new Set();
+  for (const o of t.players) {
+    if (o.seat === seat || !o.hand.length) continue;
+    visible[o.seat] = o.hand[0]; known.add(o.hand[0]);
+  }
+  if (t.trumpCard) known.add(t.trumpCard);
+  const order = Array.from({ length: t.playerCount }, (_, i) => (t.leader + i) % t.playerCount);
+  const options = id => {
+    const c = CARDS[id];
+    if (['jongleur','wolke','farbwechsel'].includes(c.special)) return SUITS;
+    if (c.special === 'gestaltenwandler') return ['zauberer','narr'];
+    return [null];
+  };
+  const outcome = (plays, idx = 0) => {
+    if (idx >= plays.length) {
+      let trump = t.trump;
+      for (const pl of plays) if (CARDS[pl.cardId].special === 'farbwechsel') trump = pl.choice;
+      return trickResult(Object.assign({}, t, { trump, trick: plays })).winner;
+    }
+    let best = null, bestScore = -1;
+    for (const choice of options(plays[idx].cardId)) {
+      plays[idx].choice = choice;
+      const w = outcome(plays, idx + 1);
+      const score = w === plays[idx].seat ? 1 : 0;
+      if (score > bestScore) { bestScore = score; best = w; if (score === 1) break; }
+    }
+    plays[idx].choice = null;
+    return best;
+  };
+  let wins = 0, total = 0;
+  for (const cand of buildDeck(t.specials)) {
+    // Werwolf kann beim Ansagen nicht mehr auf der Hand sein (Tausch vorher).
+    if (known.has(cand.id) || cand.special === 'werwolf') continue;
+    const plays = order.map(s => ({ seat: s, cardId: s === seat ? cand.id : visible[s], choice: null }));
+    if (outcome(plays) === seat) wins++;
+    total++;
+  }
+  return total ? wins / total : 0;
+}
 function botBid(t, seat, rng) {
   const p = t.players[seat];
-  let est;
   if (t.round === 1) {
-    // Stirn-Karte: eigene Karte unbekannt. Nur fremde Stirn-Karten zählen.
-    est = 1 / t.playerCount;
-    for (const o of t.players) {
-      if (o.seat === seat || !o.hand.length) continue;
-      const c = CARDS[o.hand[0]];
-      if (c.kind==='zauberer' || c.special==='drache') est -= 0.22;
-      else if (c.kind==='suit' && c.value>=11) est -= 0.1;
-      else if (c.kind==='narr' || c.special==='fee') est += 0.08;
-    }
-    est = Math.max(0.02, est);
-  } else {
+    // Hauskonvention (Dennis): In Runde 1 sagt man standardmäßig 1 an –
+    // die eigene Stirn-Karte ist unbekannt und der Ausspieler gewinnt
+    // den Stich überdurchschnittlich oft. Ausnahme: An anderen Stirnen
+    // liegen sichtbar gute Karten (Magier/Drache/Gestaltenwandler oder
+    // zwei hohe 12/13), die den Stich wahrscheinlich holen, bzw. die
+    // aus den sichtbaren Karten gerechnete Gewinnchance ist unter 10 %
+    // (z. B. Ausspieler hat eine 13). Dann 0. Eine einzelne 12 gegen
+    // den Ausspieler reicht nicht: Der gewinnt dann immer noch in
+    // knapp 60 % der Fälle. +1/−1-Regel für den letzten Ansager geht vor.
+    const forbidden = forbiddenBid(t);
+    if (forbidden === 1) return 0;
+    if (forbidden === 0) return 1;
+    const visible = t.players.filter(o => o.seat !== seat && o.hand.length).map(o => CARDS[o.hand[0]]);
+    const strongVisible = visible.some(c => c.kind === 'zauberer' || c.special === 'drache' || c.special === 'gestaltenwandler');
+    const highCount = visible.filter(c => c.kind === 'suit' && c.value >= 12).length;
+    if (strongVisible || highCount >= 2) return 0;
+    return round1WinProb(t, seat) < 0.10 ? 0 : 1;
+  }
+  let est;
+  {
     est = estimateHand(t, p.hand, t.trump, seenCards(t, seat));
     // Konkurrenzdruck: Haben die bisherigen Ansager schon viel angesagt,
     // wird es enger; haben sie wenig angesagt, bleibt mehr übrig.
@@ -839,4 +893,4 @@ function viewFor(t, seat) {
 }
 module.exports = { SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
-  jongleurPass, botStep, botBid, botPlay, estimateHand, viewFor, trickResult, ACTION_DELAY };
+  jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY };

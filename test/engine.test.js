@@ -442,6 +442,43 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(fw.cardId,'sonder-farbwechsel'); assert.strictEqual(fw.choice,'blau','Farbwechsel auf eigene Stärke');
   console.log('OK Bot-Entscheidungen: ducken, billig gewinnen, Bannkreis, Bombe, Farbwechsel');
 }
+{ // Bot-Ansage Runde 1 (Stirn-Karten, Hauskonvention Dennis): standardmäßig 1,
+  // außer sichtbar gute Karten an anderen Stirnen oder +1/−1 verbietet die 1.
+  function bidScen(hands, seat, bids = [null,null,null,null], leader = 0) {
+    const t = E.createTable({ playerCount: hands.length, hostToken: 'h' });
+    t.phase = 'bidding'; t.round = 1; t.trump = null; t.trumpCard = null;
+    t.leader = leader; t.current = seat; t.playedCards = [];
+    t.players.forEach((p,i)=>{ p.claimed=true; p.isBot=true; p.hand=[...hands[i]]; p.bid=bids[i]; });
+    return t;
+  }
+  const r = rng(11);
+  // Konkrete Lage Dennis: Jochen (0) spielt aus, Kalle Rot 12, Dennis Gaukler.
+  // Eigene Karte darf nicht einfließen: mit Magier wie mit Pilz Ansage 1.
+  let t = bidScen([['gruen-zauberer'],['rot-12'],['blau-05'],['gelb-narr']], 0);
+  assert.strictEqual(E.botBid(t, 0, r), 1, 'Runde 1: Ausspieler sagt standardmäßig 1 an (Rot 12 sichtbar reicht nicht für 0)');
+  t = bidScen([['gruen-01'],['rot-12'],['blau-05'],['gelb-narr']], 0);
+  assert.strictEqual(E.botBid(t, 0, r), 1, 'Runde 1: eigene verdeckte Karte wird nicht gewusst (kein Cheating)');
+  assert.ok(E.round1WinProb(t, 0) > 0.6, 'Ausspieler gewinnt diese Lage in über 60 % der Fälle');
+  // Sichtbar gute Karten: Magier / Drache / zwei hohe Karten -> 0
+  t = bidScen([['gruen-01'],['blau-zauberer'],['blau-05'],['gelb-narr']], 0);
+  assert.strictEqual(E.botBid(t, 0, r), 0, 'Magier an fremder Stirn -> 0');
+  assert.ok(E.round1WinProb(t, 0) < 0.1, 'gegen sichtbaren Magier Gewinnchance unter 10 %');
+  t = bidScen([['gruen-01'],['sonder-drache'],['blau-05'],['gelb-narr']], 0);
+  assert.strictEqual(E.botBid(t, 0, r), 0, 'Drache an fremder Stirn -> 0');
+  t = bidScen([['gruen-01'],['rot-13'],['blau-13'],['gelb-narr']], 0);
+  assert.strictEqual(E.botBid(t, 0, r), 0, 'zwei 13er an fremden Stirnen -> 0');
+  // Nicht-Ausspieler: Ausspieler hat die 13 -> 0; schwache Stirnen -> 1
+  t = bidScen([['rot-13'],['gruen-01'],['blau-03'],['gelb-narr']], 1);
+  assert.strictEqual(E.botBid(t, 1, r), 0, 'Ausspieler mit 13 sichtbar -> 0');
+  t = bidScen([['rot-02'],['gruen-01'],['blau-03'],['gelb-narr']], 1);
+  assert.strictEqual(E.botBid(t, 1, r), 1, 'schwache Stirn-Karten -> standardmäßig 1');
+  // +1/−1-Regel letzter Ansager: 1 verboten -> 0, 0 verboten -> 1 (auch gegen Magier)
+  t = bidScen([['rot-02'],['blau-03'],['gelb-04'],['gruen-01']], 3, [0,0,0,null]);
+  assert.strictEqual(E.botBid(t, 3, r), 0, 'letzter Ansager: 1 geht genau auf -> 0');
+  t = bidScen([['rot-zauberer'],['blau-03'],['gelb-04'],['gruen-01']], 3, [1,0,0,null]);
+  assert.strictEqual(E.botBid(t, 3, r), 1, 'letzter Ansager: 0 geht genau auf -> 1');
+  console.log('OK Bot-Ansage Runde 1: Standard 1, Ausnahme gute Stirn-Karten, +1/-1');
+}
 { // Bot-Simulation: alle Modi/Spielerzahlen ohne Hänger + neue Bots schlagen alte
   function playBotGame(seed, playerCount, mode, styles) {
     const t=E.createTable({playerCount,mode,hostToken:'h'});
