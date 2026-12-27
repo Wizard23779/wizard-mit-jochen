@@ -58,7 +58,7 @@ function createTable(opts = {}) {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
     playerCount, totalRounds, mode, modeLabel, specials, deckSize, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
-    lastTrick:null, events:[], eventSeq:0, history:[], pending:null, version:0,
+    lastTrick:null, events:[], eventSeq:0, history:[], pending:null, version:0, paused:false, pausedBy:null,
     players: Array.from({length:playerCount}, (_,i)=>({
       seat:i, name: i===0 ? (opts.hostName||'Spieler 1') : `Spieler ${i+1}`,
       isBot:false, claimed:i===0, token: i===0 ? opts.hostToken : null,
@@ -414,7 +414,7 @@ function viewFor(t, seat) {
     id:t.id, phase:t.phase, round:t.round, totalRounds:t.totalRounds, playerCount:t.playerCount,
     mode:t.mode, modeLabel:t.modeLabel, specials:t.specials, deckSize:t.deckSize,
     dealer:t.dealer, leader:t.leader, current:t.current, trump:t.trump, trumpCard:t.trumpCard,
-    pot:t.pot, version:t.version, mySeat:seat, forbiddenBid: seat===t.current?forbiddenBid(t):null,
+    pot:t.pot, version:t.version, mySeat:seat, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null,
       choices: t.pending.choices ? Object.keys(t.pending.choices).map(Number) : undefined } : null,
     trick: t.trick, lastTrick:t.lastTrick, events:t.events, history:t.history,

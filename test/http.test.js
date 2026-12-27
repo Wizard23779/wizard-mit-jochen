@@ -101,5 +101,33 @@ const server = require('../server');
   }
   assert.strictEqual(s.phase, 'playing', 'Runde 2 läuft weiter bis zum Spielen');
   console.log('OK HTTP Regression: Bot sagt nach Rundenwechsel von selbst an, kein Hänger');
+
+  // Pause: Bots frieren ein, Aktionen blockiert, Weiter lässt sie wieder ziehen
+  const h3 = await post('/api/tables', { name:'Pause', playerCount:4, rounds:8, mode:'basis' });
+  await post(`/api/tables/${h3.tableId}/action`, { token:h3.token, type:'start' });
+  let ps = await post(`/api/tables/${h3.tableId}/action`, { token:h3.token, type:'pause', paused:true });
+  assert.strictEqual(ps.paused, true, 'Pause aktiv');
+  const frozen = JSON.stringify({ phase:ps.phase, current:ps.current, bids:ps.players.map(p=>p.bid), trick:ps.trick });
+  await new Promise(r => setTimeout(r, 900)); // mehrere Bot-Takte
+  ps = await get(`/api/tables/${h3.tableId}?token=${h3.token}`);
+  assert.strictEqual(JSON.stringify({ phase:ps.phase, current:ps.current, bids:ps.players.map(p=>p.bid), trick:ps.trick }),
+    frozen, 'in der Pause zieht kein Bot');
+  const blocked = await fetch(`${base}/api/tables/${h3.tableId}/action`, { method:'POST',
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify({ token:h3.token, type:'bid', n:0 }) });
+  assert.ok(!blocked.ok, 'Ansagen in der Pause blockiert');
+  ps = await post(`/api/tables/${h3.tableId}/action`, { token:h3.token, type:'pause', paused:false });
+  assert.strictEqual(ps.paused, false, 'Pause beendet');
+  const t0 = Date.now();
+  for (;;) {
+    ps = await get(`/api/tables/${h3.tableId}?token=${h3.token}`);
+    if (ps.players.some(p=>p.isBot && p.bid!==null) || ps.phase==='playing') break;
+    if (ps.phase==='bidding' && ps.current===0) {
+      let n=0; if (n===ps.forbiddenBid) n=1;
+      await post(`/api/tables/${h3.tableId}/action`, { token:h3.token, type:'bid', n });
+    }
+    if (Date.now()-t0 > 10000) throw new Error('Bot zieht nach Weiter nicht');
+    await new Promise(r => setTimeout(r, 150));
+  }
+  console.log('OK HTTP Pause: Bots eingefroren, Aktionen blockiert, Weiter läuft');
   server.close(); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

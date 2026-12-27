@@ -14,7 +14,28 @@ const MODES = {
 let tableId = new URLSearchParams(location.search).get('t');
 let token = tableId ? localStorage.getItem('wiz-token-' + tableId) : null;
 let state = null, pollTimer = null, shownEvents = new Set(), toastQueue = [], toastBusy = false, toastTimer = null;
-let lastVersion = -1, eventsReady = false;
+let lastVersion = -1, eventsReady = false, currentToast = null;
+const CARD_INFO = {
+  zauberer:'Magier: gewinnt fast jeden Stich. Nur ein früher gespielter Magier oder der Drache schlägt ihn.',
+  narr:'Gaukler: verliert fast jeden Stich. Nur wenn alle Gaukler spielen, gewinnt der erste.',
+  drache:'Drache: höchste Karte, schlägt sogar Magier. Nur die Fee schlägt ihn.',
+  fee:'Fee: niedrigste Karte, verliert alles – außer gegen den Drachen, den sie schlägt.',
+  bombe:'Bombe: sprengt den Stich, niemand bekommt ihn.',
+  werwolf:'Werwolf: tauscht zu Rundenbeginn mit der Trumpfkarte, Besitzer bestimmt den Trumpf.',
+  jongleur:'Jongleur: Wert 7½, Farbe beim Spielen wählen. Danach gibt jeder eine Karte nach links.',
+  wolke:'Wolke: Wert 9½, Farbe beim Spielen wählen. Wer den Stich gewinnt, ändert seine Ansage um 1.',
+  gestaltenwandler:'Gestaltenwandler: beim Spielen als Magier oder Gaukler ansagen.',
+  bannkreis:'Bannkreis: zählt als 3 in Trumpf und zerstört Magier und Sonderkarten im Stich (außer Farbwechsel).',
+  umkehr:'Umkehr: der erste Gaukler im Stich gewinnt alles.',
+  farbwechsel:'Farbwechsel: neue Trumpffarbe bestimmen, gilt sofort und rückwirkend.',
+  nebel:'Nebel: der Stich bleibt liegen, wer den nächsten gewinnt, bekommt beide.',
+  dieb:'Dieb: zählt als 7 in Trumpf, dazu eine Handkarte mit einem Mitspieler tauschen.',
+};
+function cardInfo(id) {
+  const c = CARDS[id]; if (!c) return '';
+  if (c.kind === 'suit') return `Zahlenkarte ${SUIT_LABEL[c.suit]} ${c.value}. Trumpf schlägt andere Farben, sonst zählt die höchste Karte der ausgespielten Farbe.`;
+  return CARD_INFO[c.special || c.kind] || '';
+}
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cardImg = id => `/cards/${id.replace(/-narr$/,'-gaukler').replace(/-zauberer$/,'-magier').replace(/^sonder-gestaltenwandler$/,'sonder-gestaltenwandler-v2')}.webp`;
@@ -145,7 +166,7 @@ function startPolling() {
       // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
       if (!eventsReady) { eventsReady = true; for (const ev of s.events) shownEvents.add(ev.id); }
       else queueEvents(s);
-      if (s.version !== lastVersion) { lastVersion = s.version; state = s; render(); }
+      if (s.version !== lastVersion) { lastVersion = s.version; state = s; if (s.paused) freezeToast(); render(); }
       else state = s;
       pumpToast();
     } catch (e) {
@@ -157,9 +178,16 @@ function startPolling() {
 function queueEvents(s) {
   for (const ev of (s.events || [])) if (!shownEvents.has(ev.id)) { shownEvents.add(ev.id); toastQueue.push(ev); }
 }
+function freezeToast() {
+  // Pause: laufende Ansage einfrieren und später von vorn zeigen
+  if (currentToast) { toastQueue.unshift(currentToast); currentToast = null; }
+  clearTimeout(toastTimer); toastBusy = false;
+  $('#toast').classList.add('hidden');
+}
 function pumpToast() {
   if (toastBusy || !toastQueue.length) return;
-  const ev = toastQueue.shift(); toastBusy = true;
+  if (state && state.paused) return; // Ansagen laufen in der Pause nicht weiter
+  const ev = toastQueue.shift(); toastBusy = true; currentToast = ev;
   const t = $('#toast');
   // Gespielte Karten werden nicht groß gezeigt – nur Text-Ansage.
   // Ausnahme Werwolf: die genommene Karte wird gezeigt (wird nicht ausgespielt).
@@ -168,13 +196,13 @@ function pumpToast() {
     t.classList.remove('hidden');
     toastTimer = setTimeout(done, ev.duration || 5400);
   };
-  const done = () => { clearTimeout(toastTimer); t.classList.add('hidden'); toastBusy = false; pumpToast(); };
+  const done = () => { clearTimeout(toastTimer); t.classList.add('hidden'); toastBusy = false; currentToast = null; pumpToast(); };
   t.onclick = done;
   // Aktionskarte erst auf dem Tisch sehen lassen, dann kommt die Ansage.
   if (ev.delay) toastTimer = setTimeout(show, ev.delay); else show();
 }
 async function act(body) {
-  try { state = await post(`/api/tables/${tableId}/action`, { token, ...body }); lastVersion = state.version; queueEvents(state); render(); pumpToast(); }
+  try { state = await post(`/api/tables/${tableId}/action`, { token, ...body }); lastVersion = state.version; queueEvents(state); if (state.paused) freezeToast(); render(); pumpToast(); }
   catch (e) { showErr(e); }
 }
 // Tisch lokal verlassen: Server-Tisch bleibt für die anderen bestehen.
@@ -303,11 +331,12 @@ function renderLobby() {
   const st = $('#start'); if (st) st.onclick = () => act({ type:'start' });
 }
 function statusText() {
+  if (state.paused) return '⏸ Pause – Weiter tippen, wenn alle bereit sind.';
   const me = state.mySeat, cur = state.players[state.current];
   switch (state.phase) {
     case 'trumpChoice': return state.pending.seat===me ? 'Du bestimmst den Trumpf!' : `${state.players[state.pending.seat].name} bestimmt den Trumpf …`;
     case 'bidding': return state.current===me ? 'Wie viele Stiche machst du?' : `${cur.name} sagt an …`;
-    case 'playing': return state.current===me ? 'Du bist dran – Karte antippen!' : `${cur.name} legt …`;
+    case 'playing': return state.current===me ? 'Du bist dran – Karte antippen spielt sie direkt!' : `${cur.name} legt …`;
     case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${state.players[state.pending.seat].name} tauscht eine Karte …`;
     case 'wolkeChoice': return state.pending.seat===me ? 'Wolke! Ansage ändern?' : `${state.players[state.pending.seat].name} ändert die Ansage …`;
     case 'jongleurPass': return 'Jongleur! Jeder gibt eine Karte nach links.';
@@ -340,10 +369,15 @@ function renderGame() {
     <button class="iconbtn" id="scores" title="Punkte">🏆</button>
     <button class="iconbtn" id="lasttrick" title="Letzter Stich" aria-label="Letzter Stich"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="11" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" transform="rotate(8 13.5 10.5)"/><rect x="4" y="6" width="11" height="15" rx="2" fill="#241b0d" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 10.2a3.4 3.4 0 1 1-3 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6.2 11.2l3.2 3.6 3.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(-.6 -.4)"/></svg></button>
     <button class="iconbtn" id="rules" title="Regeln">📖</button>
+    <button class="iconbtn pause" id="pause" title="${state.paused?'Weiter':'Pause'}" aria-label="${state.paused?'Weiter':'Pause'}">${state.paused?'▶':'⏸'}</button>
     <button class="iconbtn quit" id="quit" title="Spiel beenden">✕</button>
   </div>
   <div class="table">`;
   if (state.pot) html += `<div class="pot">🌫 Nebel-Pott: ${state.pot}</div>`;
+  if (state.paused) html += `<div class="pause-overlay"><div class="pause-box">
+    <div class="pause-title">⏸ Pause</div>
+    <div class="pause-sub">${state.pausedBy!==null && state.players[state.pausedBy] ? esc(state.players[state.pausedBy].name) + ' hat pausiert.' : 'Das Spiel ist angehalten.'}</div>
+    <button class="btn" id="resume">▶ Weiter spielen</button></div></div>`;
   for (const p of state.players) {
     const rel = (p.seat - state.mySeat + n) % n;
     const [x, y, side] = SEATS[n][rel];
@@ -351,8 +385,9 @@ function renderGame() {
     let cardHtml = '';
     if (play) {
       const winner = state.phase==='trickEnd' && state.lastTrick && state.lastTrick.winner===p.seat;
+      const justPlayed = state.trick.length && state.trick[state.trick.length-1].seat===p.seat && state.phase==='playing';
       const tag = tableLabel(play.cardId, play);
-      cardHtml = `<div class="seat-card ${winner?'winner':''}"><img src="${cardImg(play.cardId)}" alt="">
+      cardHtml = `<div class="seat-card ${winner?'winner':''} ${justPlayed?'just-played':''}"><img src="${cardImg(play.cardId)}" alt="">
         ${tag?`<div class="choice-tag">${esc(tag)}</div>`:''}${winner?'<div class="crown">👑</div>':''}</div>`;
     } else if (forehead && p.seat !== state.mySeat && p.hand.length) {
       const tag = tableLabel(p.hand[0]);
@@ -443,32 +478,55 @@ function bindGame() {
   const col=$('#collect'); if (col) col.onclick=()=>act({type:'collect'});
   const nx=$('#next'); if (nx) nx.onclick=()=>act({type:'nextRound'});
   const ag=$('#again'); if (ag) ag.onclick=()=>leaveGame(false);
-  document.querySelectorAll('[data-card]').forEach(b=>b.onclick=()=>cardZoom(b.dataset.card));
+  document.querySelectorAll('[data-card]').forEach(b=>b.onclick=()=>handTap(b.dataset.card));
+  const pb=$('#pause'); if (pb) pb.onclick=()=>act({type:'pause',paused:!state.paused});
+  const rb=$('#resume'); if (rb) rb.onclick=()=>act({type:'pause',paused:false});
 }
-function cardZoom(id) {
+function handTap(id) {
   const c = CARDS[id];
-  const canPlay = state.phase==='playing' && state.current===state.mySeat && state.legal.includes(id);
-  const jongleur = state.phase==='jongleurPass' && !(state.pending.choices||[]).includes(state.mySeat);
-  const dieb = state.phase==='diebChoice' && state.pending.seat===state.mySeat;
-  let extra = '';
-  if (canPlay && (c.special==='jongleur'||c.special==='wolke'||c.special==='farbwechsel')) {
-    extra = `<p>Farbe wählen:</p><div class="choice-row">${Object.keys(SUIT_LABEL).map(s=>
-      `<button class="suit-${s}" data-play-choice="${s}">${SUIT_LABEL[s]}</button>`).join('')}</div>`;
-  } else if (canPlay && c.special==='gestaltenwandler') {
-    extra = `<div class="choice-row"><button class="suit-blau" data-play-choice="zauberer">Als Magier</button>
-      <button class="suit-rot" data-play-choice="narr">Als Gaukler</button></div>`;
-  } else if (canPlay) extra = `<button class="btn" id="play-this">Diese Karte spielen</button>`;
-  else if (jongleur) extra = `<button class="btn" id="pass-this">Diese Karte nach links geben</button>`;
-  else if (dieb) extra = `<button class="btn" id="dieb-this">${diebTarget===null?'Erst oben Mitspieler wählen':'Diese Karte abgeben & tauschen'}</button>`;
-  modal(`<img class="big" src="${cardImg(id)}" alt=""><h3>${esc(cardLabel(id))}</h3>${extra}
+  if (state.paused) return cardZoom(id, 'Pause – erst auf Weiter tippen, dann geht es weiter.');
+  // Jongleur-Weitergeben: Antippen gibt die Karte direkt nach links
+  if (state.phase==='jongleurPass' && !(state.pending.choices||[]).includes(state.mySeat)) {
+    act({type:'jongleur', cardId:id}); return;
+  }
+  // Dieb-Tausch: Ziel schon gewählt -> Antippen tauscht direkt
+  if (state.phase==='diebChoice' && state.pending.seat===state.mySeat) {
+    if (diebTarget!==null) { const target=diebTarget; diebTarget=null; act({type:'dieb',target,giveCardId:id}); }
+    else cardZoom(id, 'Erst oben den Mitspieler wählen, mit dem du tauschst – dann Karte antippen.');
+    return;
+  }
+  const myTurn = state.phase==='playing' && state.current===state.mySeat;
+  if (myTurn && state.legal.includes(id)) {
+    // Direkt spielen; nur Auswahl-Karten öffnen direkt ihre Auswahl (ohne Großansicht)
+    if (c.special==='jongleur'||c.special==='wolke'||c.special==='farbwechsel') return choiceModal(id, 'Farbe wählen:');
+    if (c.special==='gestaltenwandler') return choiceModal(id, 'Als was spielst du ihn?');
+    act({type:'play', cardId:id}); return;
+  }
+  // Nicht dran / nicht spielbar: groß angucken mit Erklärung
+  let why = '';
+  if (myTurn) why = 'Diese Karte geht gerade nicht – du musst die ausgespielte Farbe bedienen.';
+  else if (state.phase==='playing') why = `Du bist nicht dran, ${state.players[state.current].name} legt gerade.`;
+  else if (state.phase==='bidding') why = 'Erst ansagen, dann wird gespielt.';
+  cardZoom(id, why);
+}
+function choiceModal(id, title) {
+  const c = CARDS[id];
+  const opts = c.special==='gestaltenwandler'
+    ? `<button class="suit-blau" data-play-choice="zauberer">Als Magier</button>
+       <button class="suit-rot" data-play-choice="narr">Als Gaukler</button>`
+    : Object.keys(SUIT_LABEL).map(su=>`<button class="suit-${su}" data-play-choice="${su}">${SUIT_LABEL[su]}</button>`).join('');
+  modal(`<h3>${esc(cardLabel(id))}</h3><p>${esc(title)}</p>
+    <div class="choice-row">${opts}</div>
+    <button class="btn secondary" onclick="closeModal()">Abbrechen</button>`);
+  document.querySelectorAll('[data-play-choice]').forEach(b=>b.onclick=()=>{
+    closeModal(); act({type:'play',cardId:id,choice:b.dataset.playChoice});
+  });
+}
+function cardZoom(id, why) {
+  modal(`<img class="big" src="${cardImg(id)}" alt=""><h3>${esc(cardLabel(id))}</h3>
+    <p class="card-info">${esc(cardInfo(id))}</p>
+    ${why?`<p class="card-why">${esc(why)}</p>`:''}
     <button class="btn secondary" onclick="closeModal()">Schließen</button>`);
-  document.querySelectorAll('[data-play-choice]').forEach(b=>b.onclick=()=>{ closeModal(); act({type:'play',cardId:id,choice:b.dataset.playChoice}); });
-  const pt=$('#play-this'); if (pt) pt.onclick=()=>{ closeModal(); act({type:'play',cardId:id}); };
-  const ps=$('#pass-this'); if (ps) ps.onclick=()=>{ closeModal(); act({type:'jongleur',cardId:id}); };
-  const db=$('#dieb-this'); if (db) db.onclick=()=>{
-    if (diebTarget===null) { closeModal(); return; }
-    closeModal(); act({type:'dieb',target:diebTarget,giveCardId:id}); diebTarget=null;
-  };
 }
 
 // ---------- Intro (nur Startseite, nicht bei Einladungslink) ----------

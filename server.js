@@ -54,10 +54,12 @@ function holdForAnnouncements(t, beforeSeq) {
   return wait;
 }
 function schedule(t) {
+  if (t.paused) return; // Pause: keine Bot-Schritte, kein Auto-Einsammeln
   if (t._timer) return;
   const arm = (fn, ms, kind) => { t._timerKind = kind; t._timer = setTimeout(fn, ms); };
   const step = () => {
     t._timer = null; t._timerKind = null;
+    if (t.paused) return;
     // Ansage läuft noch (Pause + Anzeige): Bots warten, bis man sie gelesen hat.
     const holdLeft = FAST ? 0 : (t._holdUntil || 0) - Date.now();
     if (holdLeft > 50) { arm(step, holdLeft, 'step'); return; }
@@ -65,6 +67,7 @@ function schedule(t) {
       if (t.phase === 'trickEnd') {
         arm(() => {
           t._timer = null; t._timerKind = null;
+          if (t.paused) return;
           try { E.collectTrick(t); } catch {}
           schedule(t);
         }, FAST ? BOT_MS : 6000, 'collect');
@@ -123,6 +126,23 @@ const server = http.createServer(async (req, res) => {
         const seat = seatOf(t, b.token);
         if (seat === null) return json(res, 403, { error: 'Kein Platz an diesem Tisch.' });
         const beforeSeq = t.eventSeq;
+        if (b.type === 'pause') {
+          // Jeder Mensch am Tisch kann pausieren/fortsetzen (Server-Zustand).
+          const want = b.paused !== undefined ? !!b.paused : !t.paused;
+          if (want && !t.paused) {
+            t.paused = true; t.pausedBy = seat; t._pausedAt = Date.now();
+            clearTimeout(t._timer); t._timer = null; t._timerKind = null;
+            t.version++;
+          } else if (!want && t.paused) {
+            t.paused = false; t.pausedBy = null;
+            // Ansagen-Wartezeit um die Pausendauer verschieben, damit sie nicht abläuft
+            if (t._holdUntil && t._pausedAt) t._holdUntil += Date.now() - t._pausedAt;
+            t._pausedAt = null; t.version++;
+          }
+          touch(t); // schedule() läuft nur, wenn nicht pausiert
+          return json(res, 200, E.viewFor(t, seat));
+        }
+        if (t.paused) throw new Error('Pause – erst auf Weiter tippen.');
         switch (b.type) {
           case 'start': if (seat !== 0) throw new Error('Nur der Gastgeber startet.'); E.startGame(t); break;
           case 'chooseTrump': E.chooseTrump(t, seat, b.suit); break;
