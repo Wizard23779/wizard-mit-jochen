@@ -211,5 +211,38 @@ const server = require('../server');
   const gone = await fetch(`${base}/api/tables/gibtsnicht?token=${h5.token}`);
   assert.strictEqual(gone.status, 404, 'unbekannter Tisch = 404');
   console.log('OK HTTP Wiedereinstieg: Host+Gast mit Token zurück auf Platz/Hand, 404 bei totem Tisch');
+
+  // Doppel-Beitritt mit gleichem Namen darf das erste Gerät nicht kicken
+  const h6 = await post('/api/tables', { name:'Doppel', playerCount:4, rounds:8, mode:'basis' });
+  const g6a = await post(`/api/tables/${h6.tableId}/join`, { name:'Gast' });
+  const g6b = await post(`/api/tables/${h6.tableId}/join`, { name:'Gast' });
+  assert.strictEqual(g6a.seat, g6b.seat, 'gleicher Name = gleicher Platz');
+  const first = await get(`/api/tables/${h6.tableId}?token=${g6a.token}`);
+  assert.strictEqual(first.mySeat, g6a.seat, 'erster Token gilt weiter (kein Kick)');
+  console.log('OK HTTP Doppel-Beitritt: alter Token bleibt gültig');
+
+  // Persistenz: Server-Prozess neu starten, Spiel muss aus Sicherung zurückkommen
+  const { spawn } = require('child_process');
+  const os = require('os'); const fs = require('fs'); const path = require('path');
+  const stateFile = path.join(os.tmpdir(), `shadowtrick-test-${process.pid}.json`);
+  const port = 19000 + (process.pid % 500);
+  const env = { ...process.env, PORT:String(port), SHADOWTRICK_BOT_MS:'120', SHADOWTRICK_STATE_FILE:stateFile };
+  const startChild = () => spawn(process.execPath, [path.join(__dirname,'..','server.js')], { env, stdio:'ignore' });
+  const waitUp = async () => { for (let i=0;i<50;i++) { try { const r=await fetch(`http://127.0.0.1:${port}/`); if (r.ok) return; } catch {} await new Promise(r=>setTimeout(r,200)); } throw new Error('Kind-Server startet nicht'); };
+  let child = startChild(); await waitUp();
+  const cr = await fetch(`http://127.0.0.1:${port}/api/tables`, { method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ name:'Bleib', playerCount:4, rounds:8, mode:'basis' }) });
+  const created = await cr.json(); assert.ok(cr.ok, JSON.stringify(created));
+  await fetch(`http://127.0.0.1:${port}/api/tables/${created.tableId}/action`, { method:'POST',
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify({ token:created.token, type:'start' }) });
+  await new Promise(r=>setTimeout(r,700)); // Sicherung schreiben lassen
+  child.kill('SIGTERM'); await new Promise(r=>child.on('exit',r));
+  child = startChild(); await waitUp();
+  const back = await (await fetch(`http://127.0.0.1:${port}/api/tables/${created.tableId}?token=${created.token}`)).json();
+  assert.strictEqual(back.mySeat, 0, 'nach Server-Neustart wieder auf eigenem Platz');
+  assert.notStrictEqual(back.phase, 'lobby', 'laufendes Spiel wiederhergestellt, Phase: '+back.phase);
+  child.kill('SIGTERM'); await new Promise(r=>child.on('exit',r));
+  try { fs.unlinkSync(stateFile); } catch {}
+  console.log('OK HTTP Persistenz: Spiel überlebt Server-Neustart (Sicherungsdatei)');
   server.close(); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

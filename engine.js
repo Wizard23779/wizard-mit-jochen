@@ -62,6 +62,7 @@ function createTable(opts = {}) {
     players: Array.from({length:playerCount}, (_,i)=>({
       seat:i, name: i===0 ? (opts.hostName||'Spieler 1') : `Spieler ${i+1}`,
       isBot:false, claimed:i===0, token: i===0 ? opts.hostToken : null,
+      tokens: i===0 && opts.hostToken ? [opts.hostToken] : [],
       hand:[], bid:null, tricks:0, score:0, newCardId:null })),
   };
   return t;
@@ -78,10 +79,16 @@ function joinTable(t, name, token) {
   if (t.phase !== 'lobby') throw new Error('Das Spiel läuft schon.');
   const clean = (name||'').trim().slice(0,20);
   const existing = clean && t.players.find(p => p.claimed && !p.isBot && p.name.toLowerCase() === clean.toLowerCase());
-  if (existing) { existing.token = token; t.version++; return existing; }
+  // Gleicher Name tritt erneut bei (z. B. zweites Gerät / Link nochmal
+  // geöffnet): alten Token NICHT ersetzen, sonst fliegt das erste Gerät
+  // kommentarlos raus. Beide Tokens gelten für denselben Platz.
+  if (existing) {
+    existing.tokens = [...(existing.tokens || [existing.token].filter(Boolean)), token].slice(-5);
+    existing.token = token; t.version++; return existing;
+  }
   const p = t.players.find(p => !p.claimed);
-  if (!p) throw new Error('Der Tisch ist voll.');
-  p.claimed = true; p.name = (name||'').trim().slice(0,20) || `Spieler ${p.seat+1}`; p.token = token;
+  if (!p) throw new Error('Das Spiel ist voll.');
+  p.claimed = true; p.name = (name||'').trim().slice(0,20) || `Spieler ${p.seat+1}`; p.token = token; p.tokens = [token];
   t.version++;
   return p;
 }

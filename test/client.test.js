@@ -1,0 +1,27 @@
+'use strict';
+// Client-Tests ohne Browser: Wortwahl + Gnadenfrist-Logik aus app.js.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+
+// Wortwahl: keine „Tisch“-Begriffe mehr in der Oberfläche
+for (const bad of ['Tisch decken', 'Neuer Tisch', 'Tisch verlassen', 'Zurück an den Tisch', 'Dein Tisch ist nicht mehr da'])
+  assert.ok(!appJs.includes(bad) && !serverJs.includes(bad), `alter Begriff noch da: ${bad}`);
+for (const good of ['Spiel starten', 'Zurück ins Spiel', 'Spiel verlassen', 'Neues Spiel',
+  'Dein Spiel ist nicht mehr da – starte einfach ein neues.'])
+  assert.ok(appJs.includes(good), `neuer Begriff fehlt: ${good}`);
+
+// Gnadenfrist: vorübergehender 404 wirft den Client nicht aus dem Spiel
+const m = appJs.match(/const GONE_GRACE_MS[\s\S]*?function pollGoneDecision[\s\S]*?\n\}/);
+assert.ok(m, 'pollGoneDecision in app.js gefunden');
+const ctx = {};
+vm.runInNewContext(m[0] + '; this.decide = pollGoneDecision; this.grace = GONE_GRACE_MS;', ctx);
+const t0 = 1000000;
+assert.strictEqual(ctx.decide(t0, t0), 'wait', 'erster 404: im Spiel bleiben');
+assert.strictEqual(ctx.decide(t0, t0 + 30000), 'wait', 'nach 30 s immer noch versuchen');
+assert.strictEqual(ctx.decide(t0, t0 + ctx.grace), 'gone', 'erst nach Gnadenfrist aufgeben');
+assert.ok(appJs.includes("Verbindung zum Spiel weg"), 'Hinweis während der Gnadenfrist');
+console.log('OK Client: Wortwahl ohne Tisch-Begriffe, 404-Gnadenfrist hält im Spiel');

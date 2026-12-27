@@ -1,1 +1,17 @@
-{"name":"shadowtrick","version":"1.0.0","private":true,"description":"Shadowtrick – Das dunkle Stichspiel. Mehrspieler per Einladungslink","main":"server.js","scripts":{"start":"node server.js","test":"node test/engine.test.js && node test/http.test.js"},"engines":{"node":">=18"},"dependencies":{"qrcode":"^1.5.4"}}
+{
+  "name": "shadowtrick",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shadowtrick \u2013 Das dunkle Stichspiel. Mehrspieler per Einladungslink",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/engine.test.js && node test/client.test.js && node test/http.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}

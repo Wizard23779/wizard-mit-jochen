@@ -49,7 +49,15 @@ function savedSeats() {
   } catch {}
   return out;
 }
-let tableGoneHint = false; // Hinweis nur, wenn man gerade zurück an den Tisch wollte
+let tableGoneHint = false; // Hinweis, wenn das gespeicherte Spiel weg ist
+// Server-Neustart/Deploy (Render Free) liefert kurz 404/Fehler, obwohl das
+// Spiel gleich wieder da sein kann (Server stellt es aus der Sicherung
+// wieder her). Darum erst nach Gnadenfrist aufgeben, nicht beim 1. Fehler.
+const GONE_GRACE_MS = 60000;
+function pollGoneDecision(firstGoneAt, now) {
+  return now - firstGoneAt >= GONE_GRACE_MS ? 'gone' : 'wait';
+}
+let pollGoneSince = null;
 let state = null, pollTimer = null, shownEvents = new Set(), toastQueue = [], toastBusy = false, toastTimer = null;
 let lastVersion = -1, eventsReady = false, currentToast = null;
 const CARD_INFO = {
@@ -117,7 +125,7 @@ function home() {
   app.innerHTML = `
     <div class="game-title"><h1>SHADOWTRICK</h1><div class="game-subtitle">Das dunkle Stichspiel</div>
     <div class="sub">Ansagen. Stiche. Sonderkarten.</div></div>
-    <button class="btn rejoin hidden" id="rejoin">↩ Zurück an den Tisch</button>
+    <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
     <div class="hint hidden" id="rejoin-hint"></div>
     <div class="panel menu-panel">
       <label>Dein Name</label>
@@ -138,7 +146,7 @@ function home() {
         </div>
         <div class="hint" id="custom-info"></div>
       </div>
-      <button class="btn" id="create">Tisch decken</button>
+      <button class="btn" id="create">Spiel starten</button>
       <div class="err" id="err"></div>
     </div>
     <button class="btn secondary menu-rules" id="rules">Regeln angucken</button>`;
@@ -192,20 +200,28 @@ async function checkSavedTable() {
   if (!btn) return;
   if (tableGoneHint) {
     tableGoneHint = false;
-    if (hint) { hint.textContent = 'Dein Tisch ist nicht mehr da – deck einfach einen neuen.'; hint.classList.remove('hidden'); }
+    if (hint) { hint.textContent = 'Dein Spiel ist nicht mehr da – starte einfach ein neues.'; hint.classList.remove('hidden'); }
   }
   for (const cand of savedSeats()) {
     let s = null;
     try { s = await api(`/api/tables/${cand.tableId}?token=${encodeURIComponent(cand.token)}`); }
     catch (e) {
-      if (e.status === 404) { clearSeat(cand.tableId); continue; }
+      if (e.status === 404) {
+        clearSeat(cand.tableId);
+        // Nicht kommentarlos verschwinden: klar sagen, was los ist.
+        if (hint && document.body.contains(btn)) {
+          hint.textContent = 'Dein Spiel ist nicht mehr da – starte einfach ein neues.';
+          hint.classList.remove('hidden');
+        }
+        continue;
+      }
       s = { mySeat: 0, phase: '?' }; // Verbindung weg: Platz nicht wegwerfen
     }
     if (!s || s.mySeat === null || s.mySeat === undefined) { clearSeat(cand.tableId); continue; }
     if (!document.body.contains(btn)) return; // Menü inzwischen verlassen
     saveSeat(cand.tableId, cand.token);
     const me = s.players && s.players[s.mySeat];
-    btn.textContent = `↩ Zurück an den Tisch${me ? ' (' + me.name + ')' : ''}`;
+    btn.textContent = `↩ Zurück ins Spiel${me ? ' (' + me.name + ')' : ''}`;
     btn.classList.remove('hidden');
     btn.onclick = () => {
       tableId = cand.tableId; token = cand.token;
@@ -235,6 +251,7 @@ function startPolling() {
   const tick = async () => {
     try {
       const s = await api(`/api/tables/${tableId}?token=${encodeURIComponent(token || '')}`);
+      pollGoneSince = null;
       if (s.mySeat !== null && s.mySeat !== undefined) saveSeat(tableId, token);
       // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
       if (!eventsReady) { eventsReady = true; for (const ev of s.events) shownEvents.add(ev.id); }
@@ -244,7 +261,16 @@ function startPolling() {
       pumpToast();
     } catch (e) {
       if (e.status === 404 || /nicht gefunden/.test(e.message)) {
-        // Tisch ist weg (Server-Neustart/Aufräumen): Daten weg, Hinweis zeigen
+        // Erst Gnadenfrist: Server startet evtl. gerade neu und stellt das
+        // Spiel wieder her. Solange im Spiel bleiben und weiter versuchen.
+        if (!pollGoneSince) pollGoneSince = Date.now();
+        if (pollGoneDecision(pollGoneSince, Date.now()) === 'wait') {
+          const el = $('#err');
+          if (el) el.textContent = 'Verbindung zum Spiel weg – ich versuch\'s weiter …';
+          return;
+        }
+        // Spiel ist wirklich weg: Daten weg, klarer Hinweis im Menü
+        pollGoneSince = null;
         clearInterval(pollTimer); pollTimer = null;
         clearSeat(tableId);
         tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
@@ -303,7 +329,7 @@ function leaveGame(ask = true) {
   };
   if (!ask) return go();
   modal(`<h3>Spiel wirklich beenden?</h3>
-    <p>Du verlässt den Tisch.</p>
+    <p>Du verlässt das Spiel.</p>
     <button class="btn danger" id="quit-yes">Ja, beenden</button>
     <button class="btn secondary" onclick="closeModal()">Weiter spielen</button>`);
   $('#quit-yes').onclick = go;
@@ -381,10 +407,10 @@ function renderJoin() {
   const seats = state.players.map(p => p.name).join(' · ');
   app.innerHTML = `<div class="game-title small"><h1>SHADOWTRICK</h1>
     <div class="game-subtitle">Das dunkle Stichspiel</div>
-    <div class="sub">${state.playerCount} Spieler, ${state.totalRounds} Runden<br>${esc(modeText(state))}<br>Am Tisch: ${esc(seats)}</div></div>
+    <div class="sub">${state.playerCount} Spieler, ${state.totalRounds} Runden<br>${esc(modeText(state))}<br>Im Spiel: ${esc(seats)}</div></div>
     <div class="panel menu-panel"><label>Dein Name</label>
       <input id="name" value="${esc(localStorage.getItem('wiz-name') || '')}" placeholder="Name eingeben" maxlength="20">
-      <button class="btn" id="join">Platz nehmen</button>
+      <button class="btn" id="join">Spiel beitreten</button>
       <div class="err" id="err"></div></div>
     <button class="btn secondary menu-rules" id="rules">Regeln angucken</button>
     <button class="btn secondary quit-btn" id="quit-home">✕ Zurück zum Hauptmenü</button>`;
@@ -410,7 +436,7 @@ function renderLobby() {
     ${state.mySeat===0
       ? `<button class="btn" id="start">Spiel starten (Bots füllen auf)</button>`
       : `<div class="status">Warte, bis der Gastgeber startet …</div>`}
-    <button class="btn secondary quit-btn" id="quit">✕ Tisch verlassen</button>
+    <button class="btn secondary quit-btn" id="quit">✕ Spiel verlassen</button>
     <div class="err" id="err"></div>`;
   bindShare(); bindQuit();
   const st = $('#start'); if (st) st.onclick = () => act({ type:'start' });
@@ -538,7 +564,7 @@ function renderGame() {
   } else if (state.phase==='roundEnd') {
     html += `<button class="btn slim" id="next">Nächste Runde</button>`;
   } else if (state.phase==='gameEnd') {
-    html += `<button class="btn slim" id="again">Neuer Tisch</button>`;
+    html += `<button class="btn slim" id="again">Neues Spiel</button>`;
   }
   html += `</div>`;
   // Eigene Hand (Fächer, überlappt bei vielen Karten)
@@ -707,7 +733,7 @@ function showIntro() {
     } else {
       clearInterval(pollTimer); pollTimer = null;
       tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
-      home(); // ohne Intro: Button „Zurück an den Tisch“ ist gleich da
+      home(); // ohne Intro: Button „Zurück ins Spiel“ ist gleich da
     }
   });
   // Handy gesperrt / App gewechselt / Verbindung zurück: sofort neu abgleichen

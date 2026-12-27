@@ -69,7 +69,8 @@ button{font-family:inherit;cursor:pointer}
 .bbid{font-size:12px;color:#cfc0a0;white-space:nowrap}
 .bchips{line-height:1.5}
 .seat-card{position:relative;text-align:center}
-.seat-card img{width:64px;border-radius:7px;border:2px solid #55431f;display:block}
+/* Tisch-/Stirn-Karten groß genug, damit Eckzahlen auch für die Schwiegereltern lesbar sind */
+.seat-card img{width:84px;border-radius:8px;border:2px solid #55431f;display:block}
 .seat-card.winner img{border-color:#f2c531;box-shadow:0 0 14px #c9a44e}
 .choice-tag{font-size:11px;color:#e6c877;margin-top:1px;max-width:110px}
 .crown{position:absolute;top:-13px;right:-9px;font-size:16px}
@@ -110,7 +111,7 @@ table.scores td.pos{color:#7dd87d;font-weight:bold}
 table.scores td.neg{color:#ff7a5c;font-weight:bold}
 table.scores td.zero{color:#cfc0a0}
 @media (max-height:760px){
-  .seat-card img{width:54px}
+  .seat-card img{width:70px}
   .badge{padding:2px 5px}.bname{font-size:13px}.bbid{font-size:11px}
   .hand{min-height:116px}.hand .hcard,.hand .hcard img{width:78px;flex-basis:78px}
 }

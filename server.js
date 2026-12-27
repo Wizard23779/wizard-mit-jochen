@@ -30,8 +30,50 @@ function readBody(req) {
 const token = () => crypto.randomBytes(16).toString('hex');
 function seatOf(t, tok) {
   if (!tok) return null;
-  const p = t.players.find(p => p.token && p.token === tok);
+  const p = t.players.find(p => (p.token && p.token === tok) || (p.tokens || []).includes(tok));
   return p ? p.seat : null;
+}
+// --- Sicherung gegen Server-Neustarts ---
+// Render Free: Prozess schläft ein / startet neu / Deploy = Spiele im RAM
+// wären weg („mein Tisch verschwindet einfach“). Darum Zustand in eine
+// Datei sichern und beim Start wiederherstellen. Ehrlich: Die Platte auf
+// Render Free ist flüchtig – bei Deploy/neuer Instanz ist die Datei weg,
+// bei Prozess-Neustart/Einschlafen auf derselben Instanz hilft sie.
+const STATE_FILE = process.env.SHADOWTRICK_STATE_FILE
+  || (require.main === module ? path.join(__dirname, 'tables-state.json') : null);
+let saveTimer = null;
+function saveStateNow() {
+  if (!STATE_FILE) return;
+  try {
+    const data = [...tables.values()].map(t => {
+      const copy = { ...t };
+      delete copy._timer; delete copy._timerKind; delete copy._botErrors;
+      return copy;
+    });
+    const tmp = STATE_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(data));
+    fs.renameSync(tmp, STATE_FILE);
+  } catch (e) { console.error('Sicherung fehlgeschlagen:', e.message); }
+}
+function saveSoon() {
+  if (!STATE_FILE || saveTimer) return;
+  saveTimer = setTimeout(() => { saveTimer = null; saveStateNow(); }, 250);
+  if (saveTimer.unref) saveTimer.unref();
+}
+function loadState() {
+  if (!STATE_FILE) return;
+  try {
+    if (!fs.existsSync(STATE_FILE)) return;
+    const data = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    const now = Date.now();
+    for (const t of Array.isArray(data) ? data : []) {
+      if (!t || !t.id || now - (t.lastSeen || 0) > 24*3600e3) continue;
+      t._timer = null; t._timerKind = null; t._botErrors = 0;
+      if (!t.paused) { t._holdUntil = 0; t._paceUntil = 0; t._trickPauseUntil = null; t._pausedAt = null; }
+      tables.set(t.id, t);
+    }
+    if (tables.size) console.log(`Shadowtrick: ${tables.size} Spiel(e) aus Sicherung wiederhergestellt`);
+  } catch (e) { console.error('Sicherung laden fehlgeschlagen:', e.message); }
 }
 // Bot-Takt: ruhiges Tempo, Ansagen abwarten.
 // Wichtig: Jeder Timer muss sich beim Feuern selbst löschen (t._timer = null),
@@ -95,6 +137,7 @@ function schedule(t) {
         if (left > 30) { arm(step, left, 'trickPause'); return; }
         t._trickPauseUntil = null;
         E.finishTrick(t);
+        saveSoon();
         schedule(t);
         return;
       }
@@ -110,6 +153,7 @@ function schedule(t) {
           if (t.paused) return;
           const beforeSeq = t.eventSeq;
           try { E.collectTrick(t); } catch {}
+          saveSoon();
           // Neue Ansagen aus dem Einsammeln (Wolke-Muss-Info, Jongleur-
           // Weitergeben) abwarten, bevor Bots entscheiden/weitergeben.
           holdForAnnouncements(t, beforeSeq);
@@ -121,6 +165,7 @@ function schedule(t) {
       const trickBefore = t.trick.length;
       if (E.botStep(t)) {
         t._botErrors = 0;
+        saveSoon();
         // Bot hat eine Karte gelegt: erst CARD_PAUSE_MS liegen lassen,
         // bevor der nächste zieht (Ansagen-Wartezeit kann länger sein).
         const played = t.trick.length > trickBefore || t.phase === 'trickPause' || t.phase === 'diebChoice';
@@ -141,6 +186,7 @@ function schedule(t) {
 }
 function touch(t) {
   t.lastSeen = Date.now();
+  saveSoon();
   // Stich wurde von Hand eingesammelt: alten Einsammel-Timer verwerfen,
   // damit die Bots nicht erst nach dessen Ablauf weiterziehen.
   if (t._timer && t._timerKind === 'collect' && t.phase !== 'trickEnd') {
@@ -163,7 +209,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
       }
       const t = tables.get(parts[2]);
-      if (parts[1] === 'tables' && !t) return json(res, 404, { error: 'Tisch nicht gefunden. Link prüfen oder neuen Tisch decken.' });
+      if (parts[1] === 'tables' && !t) return json(res, 404, { error: 'Spiel nicht gefunden. Link prüfen oder neues Spiel starten.' });
       if (req.method === 'GET' && parts.length === 3) {
         const seat = seatOf(t, url.searchParams.get('token'));
         t.lastSeen = Date.now(); schedule(t); // Polling belebt den Bot-Takt wieder
@@ -178,7 +224,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && parts[3] === 'action') {
         const b = await readBody(req);
         const seat = seatOf(t, b.token);
-        if (seat === null) return json(res, 403, { error: 'Kein Platz an diesem Tisch.' });
+        if (seat === null) return json(res, 403, { error: 'Kein Platz in diesem Spiel.' });
         const beforeSeq = t.eventSeq;
         if (b.type === 'pause') {
           // Jeder Mensch am Tisch kann pausieren/fortsetzen (Server-Zustand).
@@ -257,8 +303,14 @@ const server = http.createServer(async (req, res) => {
 // ist und man per Token wieder einsteigen kann. Ist ein Mensch dran,
 // warten die Bots einfach (botStep zieht nur für Bots).
 setInterval(() => { const now = Date.now();
-  for (const [id,t] of tables) if (now - (t.lastSeen||0) > 24*3600e3) { clearTimeout(t._timer); tables.delete(id); }
+  for (const [id,t] of tables) if (now - (t.lastSeen||0) > 24*3600e3) { clearTimeout(t._timer); tables.delete(id); saveSoon(); }
 }, 3600e3).unref();
 
-if (require.main === module) server.listen(PORT, () => console.log(`Shadowtrick-App läuft auf Port ${PORT}`));
+loadState();
+for (const t of tables.values()) schedule(t);
+if (require.main === module) {
+  // Render schickt vor Neustart/Einschlafen SIGTERM: noch schnell sichern.
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { saveStateNow(); process.exit(0); });
+  server.listen(PORT, () => console.log(`Shadowtrick-App läuft auf Port ${PORT}`));
+}
 module.exports = server;
