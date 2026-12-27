@@ -1,4 +1,4 @@
-const CACHE='wizard-v2';
+const CACHE='shadowtrick-v3';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['/','/index.html','/app.js','/style.css','/cards.json','/manifest.webmanifest','/icon-192.png','/icon-512.png','/cards/rueckseite.webp','/menu-bg.webp'])).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>clients.claim())));
 self.addEventListener('fetch',e=>{

@@ -1,5 +1,5 @@
 'use strict';
-// Wizard-Spiel-Engine (Dennis' Hausregeln). Reine Logik, keine Timer/HTTP.
+// Shadowtrick-Spiel-Engine (Hausregeln). Reine Logik, keine Timer/HTTP.
 const SUITS = ['rot', 'blau', 'gruen', 'gelb'];
 const SUIT_LABEL = { rot: 'Rot', blau: 'Blau', gruen: 'Grün', gelb: 'Gelb' };
 const NAMES = {
@@ -15,7 +15,7 @@ const JUBILAEUM = ['drache','fee','bombe','werwolf','jongleur','wolke','gestalte
 const MODES = {
   basis: { label:'Basis', specials: [] },
   jubilaeum: { label:'Jubiläum', specials: JUBILAEUM },
-  dennis: { label:"Dennis' Deck", specials: SPECIALS },
+  dennis: { label:'Großes Deck', specials: SPECIALS },
   custom: { label:'Eigene Auswahl', specials: null },
 };
 function normalizeMode(opts = {}) {
@@ -60,7 +60,7 @@ function createTable(opts = {}) {
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], pending:null, version:0,
     players: Array.from({length:playerCount}, (_,i)=>({
-      seat:i, name: i===0 ? (opts.hostName||'Dennis') : `Spieler ${i+1}`,
+      seat:i, name: i===0 ? (opts.hostName||'Spieler 1') : `Spieler ${i+1}`,
       isBot:false, claimed:i===0, token: i===0 ? opts.hostToken : null,
       hand:[], bid:null, tricks:0, score:0, newCardId:null })),
   };

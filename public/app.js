@@ -8,7 +8,7 @@ const SPECIAL_LABEL = { drache:'Drache', fee:'Fee', bombe:'Bombe', werwolf:'Werw
 const MODES = {
   basis: { label:'Basis', desc:'60 Karten · nur Zauberer & Narr', specials:[] },
   jubilaeum: { label:'Jubiläum', desc:'67 Karten · 7 Sonderkarten', specials:SPECIALS.slice(0,7) },
-  dennis: { label:"Dennis' Deck", desc:'72 Karten · alle 12 Sonderkarten', specials:SPECIALS },
+  dennis: { label:'Großes Deck', desc:'72 Karten · alle 12 Sonderkarten', specials:SPECIALS },
   custom: { label:'Eigene Auswahl', desc:'Sonderkarten selbst an-/abwählen', specials:null },
 };
 let tableId = new URLSearchParams(location.search).get('t');
@@ -47,11 +47,11 @@ function home() {
   let custom = [];
   try { custom = JSON.parse(localStorage.getItem('wiz-custom') || 'null') || [...SPECIALS]; } catch { custom = [...SPECIALS]; }
   app.innerHTML = `
-    <div class="game-title"><h1>WIZARD</h1><div class="game-subtitle">mit Jochen</div>
-    <div class="sub">Dunkles Stichspiel mit Dennis' Sonderkarten</div></div>
+    <div class="game-title"><h1>SHADOWTRICK</h1><div class="game-subtitle">Das dunkle Stichspiel</div>
+    <div class="sub">Ansagen. Stiche. Sonderkarten.</div></div>
     <div class="panel menu-panel">
       <label>Dein Name</label>
-      <input id="name" value="${esc(localStorage.getItem('wiz-name') || 'Dennis')}" maxlength="20">
+      <input id="name" value="${esc(localStorage.getItem('wiz-name') || '')}" placeholder="Dein Name" maxlength="20">
       <div class="row2">
         <div><label>Spielerzahl</label>
           <select id="pcount">${[3,4,5,6].map(n=>`<option ${n===4?'selected':''}>${n}</option>`).join('')}</select></div>
@@ -100,7 +100,7 @@ function home() {
   refreshRounds();
   $('#create').onclick = async () => {
     try {
-      const name = $('#name').value.trim() || 'Dennis';
+      const name = $('#name').value.trim() || 'Spieler 1';
       localStorage.setItem('wiz-name', name);
       const specials = mode === 'custom'
         ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
@@ -118,7 +118,7 @@ function showRules() {
   <p style="text-align:left">Ansagen, wie viele Stiche du machst. Richtig: 20 Punkte + 10 pro Stich. Falsch: −10 pro Stich daneben.</p>
   <p style="text-align:left"><b>+1/−1-Regel:</b> Die Ansagen dürfen nicht genau aufgehen, der Letzte muss ausweichen. <b>Runde 1:</b> kein Trumpf, Karte an der Stirn – du siehst nur die anderen.</p>
   <p style="text-align:left"><b>Sonderkarten:</b> Drache schlägt alles, Fee verliert gegen alles, Bombe sprengt den Stich, Werwolf tauscht mit der Trumpfkarte, Jongleur 7½ (danach Karte nach links geben), Wolke 9½ (Ansage ±1), Gestaltenwandler als Zauberer oder Narr, Bannkreis ist die 3 in Trumpf und zerstört alle Sonderkarten und Zauberer, Umkehr lässt den ersten Narren alles gewinnen, Farbwechsel ändert den Trumpf, Nebel lässt den Stich liegen (nächster Gewinner bekommt beide), Dieb ist die 7 in Trumpf und tauscht eine Karte mit einem Mitspieler.</p>
-  <p style="text-align:left"><b>Spielmodi:</b> Basis = nur Zauberer &amp; Narr, Jubiläum = 7 Original-Sonderkarten, Dennis' Deck = alle 12, oder eigene Auswahl.</p>
+  <p style="text-align:left"><b>Spielmodi:</b> Basis = nur Zauberer &amp; Narr, Jubiläum = 7 Original-Sonderkarten, Großes Deck = alle 12, oder eigene Auswahl.</p>
   <button class="btn" onclick="closeModal()">Alles klar</button>`);
 }
 function modal(html) { const m = $('#modal'); m.innerHTML = `<div class="modal-box">${html}</div>`; m.classList.remove('hidden'); }
@@ -155,18 +155,40 @@ async function act(body) {
   try { state = await post(`/api/tables/${tableId}/action`, { token, ...body }); lastVersion = state.version; render(); }
   catch (e) { showErr(e); }
 }
+// Tisch lokal verlassen: Server-Tisch bleibt für die anderen bestehen.
+function leaveGame(ask = true) {
+  const go = () => {
+    clearInterval(pollTimer);
+    if (tableId) localStorage.removeItem('wiz-token-' + tableId);
+    tableId = null; token = null; state = null; lastVersion = -1;
+    shownEvents.clear(); toastQueue = []; toastBusy = false;
+    $('#toast').classList.add('hidden'); closeModal();
+    history.replaceState(null, '', '/');
+    home();
+  };
+  if (!ask) return go();
+  modal(`<h3>Spiel wirklich beenden?</h3>
+    <p>Du verlässt den Tisch und landest im Hauptmenü.</p>
+    <button class="btn danger" id="quit-yes">Ja, beenden</button>
+    <button class="btn secondary" onclick="closeModal()">Weiter spielen</button>`);
+  $('#quit-yes').onclick = go;
+}
+function bindQuit() {
+  const q = $('#quit'); if (q) q.onclick = () => leaveGame(true);
+  const qh = $('#quit-home'); if (qh) qh.onclick = () => leaveGame(false);
+}
 
 // ---------- Ansichten ----------
 function inviteLink() { return location.origin + '/?t=' + tableId; }
 function shareBlock() {
   const link = inviteLink();
-  const text = encodeURIComponent('Spiel mit mir Wizard! Einfach Link öffnen, Name eingeben, Platz nehmen: ' + link);
+  const text = encodeURIComponent('Spiel mit mir Shadowtrick! Einfach Link öffnen, Name eingeben, Platz nehmen: ' + link);
   return `<div class="panel"><h3 style="margin:4px 0;color:#d8b96a">Mitspieler einladen</h3>
     <p>Link teilen oder QR-Code scannen lassen – sie treten direkt bei.</p>
     <div class="share-row">
       <button data-share="https://wa.me/?text=${text}">WhatsApp</button>
       <button id="share-native">Instagram / Teilen</button>
-      <button data-share="mailto:?subject=${encodeURIComponent('Wizard mit Jochen')}&body=${text}">E-Mail</button>
+      <button data-share="mailto:?subject=${encodeURIComponent('Shadowtrick – Das dunkle Stichspiel')}&body=${text}">E-Mail</button>
       <button id="copy-link">Link kopieren</button>
     </div>
     <img id="qr" src="/api/qr?text=${encodeURIComponent(link)}" alt="QR-Code" onerror="this.style.display='none'">
@@ -176,7 +198,7 @@ function bindShare() {
   document.querySelectorAll('[data-share]').forEach(b => b.onclick = () => window.open(b.dataset.share, '_blank'));
   const cp = $('#copy-link'); if (cp) cp.onclick = async () => { await navigator.clipboard.writeText(inviteLink()); cp.textContent = 'Kopiert!'; };
   const nat = $('#share-native'); if (nat) nat.onclick = async () => {
-    if (navigator.share) await navigator.share({ title:'Wizard mit Jochen', text:'Spiel mit mir Wizard!', url:inviteLink() }).catch(()=>{});
+    if (navigator.share) await navigator.share({ title:'Shadowtrick – Das dunkle Stichspiel', text:'Spiel mit mir Shadowtrick!', url:inviteLink() }).catch(()=>{});
     else { await navigator.clipboard.writeText(inviteLink()); nat.textContent = 'Link kopiert!'; }
   };
 }
@@ -213,14 +235,16 @@ function render() {
 function renderJoin() {
   app.className = 'home'; document.body.className = 'menu-bg';
   const seats = state.players.map(p => p.name).join(' · ');
-  app.innerHTML = `<div class="game-title small"><h1>Der Wizard-Tisch</h1>
+  app.innerHTML = `<div class="game-title small"><h1>SHADOWTRICK</h1>
+    <div class="game-subtitle">Das dunkle Stichspiel</div>
     <div class="sub">${state.playerCount} Spieler, ${state.totalRounds} Runden<br>${esc(modeText(state))}<br>Am Tisch: ${esc(seats)}</div></div>
     <div class="panel menu-panel"><label>Dein Name</label>
       <input id="name" value="${esc(localStorage.getItem('wiz-name') || '')}" placeholder="Name eingeben" maxlength="20">
       <button class="btn" id="join">Platz nehmen</button>
       <div class="err" id="err"></div></div>
-    <button class="btn secondary" id="rules">Regeln angucken</button>`;
-  $('#rules').onclick = showRules;
+    <button class="btn secondary menu-rules" id="rules">Regeln angucken</button>
+    <button class="btn secondary quit-btn" id="quit-home">✕ Zurück zum Hauptmenü</button>`;
+  $('#rules').onclick = showRules; bindQuit();
   $('#join').onclick = async () => {
     try {
       const name = $('#name').value.trim() || 'Spieler';
@@ -234,15 +258,17 @@ function renderJoin() {
 function renderLobby() {
   app.className = 'home'; document.body.className = 'menu-bg';
   const humans = state.players.filter(p=>p.claimed && !p.isBot).length;
-  app.innerHTML = `<div class="game-title small"><h1>Der Wizard-Tisch</h1>
+  app.innerHTML = `<div class="game-title small"><h1>SHADOWTRICK</h1>
+    <div class="game-subtitle">Das dunkle Stichspiel</div>
     <div class="sub">${humans} von ${state.playerCount} Plätzen mit Menschen besetzt · ${state.totalRounds} Runden<br>${esc(modeText(state))}</div></div>
     <div class="players">${state.players.map(playerBox).join('')}</div>
     ${shareBlock()}
     ${state.mySeat===0
       ? `<button class="btn" id="start">Spiel starten (Bots füllen auf)</button>`
       : `<div class="status">Warte, bis der Gastgeber startet …</div>`}
+    <button class="btn secondary quit-btn" id="quit">✕ Tisch verlassen</button>
     <div class="err" id="err"></div>`;
-  bindShare();
+  bindShare(); bindQuit();
   const st = $('#start'); if (st) st.onclick = () => act({ type:'start' });
 }
 function statusText() {
@@ -279,8 +305,9 @@ function renderGame() {
     <div class="trumpbox">${state.trumpCard?`<img src="${cardImg(state.trumpCard)}" alt="">`:''}
       <span>${state.trump?SUIT_LABEL[state.trump]:'Kein Trumpf'}</span></div>
     <button class="iconbtn" id="scores" title="Punkte">🏆</button>
-    <button class="iconbtn" id="lasttrick" title="Letzter Stich">🂡</button>
+    <button class="iconbtn" id="lasttrick" title="Letzter Stich" aria-label="Letzter Stich"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="11" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" transform="rotate(8 13.5 10.5)"/><rect x="4" y="6" width="11" height="15" rx="2" fill="#241b0d" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 10.2a3.4 3.4 0 1 1-3 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6.2 11.2l3.2 3.6 3.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(-.6 -.4)"/></svg></button>
     <button class="iconbtn" id="rules" title="Regeln">📖</button>
+    <button class="iconbtn quit" id="quit" title="Spiel beenden">✕</button>
   </div>
   <div class="table">`;
   if (state.pot) html += `<div class="pot">🌫 Nebel-Pott: ${state.pot}</div>`;
@@ -353,6 +380,7 @@ function scoreTable() {
 }
 let diebTarget = null;
 function bindGame() {
+  bindQuit();
   $('#rules').onclick = showRules;
   $('#scores').onclick = () => modal(scoreTable() + '<button class="btn" onclick="closeModal()">Schließen</button>');
   $('#lasttrick').onclick = () => {
@@ -375,7 +403,7 @@ function bindGame() {
   });
   const col=$('#collect'); if (col) col.onclick=()=>act({type:'collect'});
   const nx=$('#next'); if (nx) nx.onclick=()=>act({type:'nextRound'});
-  const ag=$('#again'); if (ag) ag.onclick=()=>{ tableId=null; history.replaceState(null,'','/'); home(); };
+  const ag=$('#again'); if (ag) ag.onclick=()=>leaveGame(false);
   document.querySelectorAll('[data-card]').forEach(b=>b.onclick=()=>cardZoom(b.dataset.card));
 }
 function cardZoom(id) {
@@ -408,18 +436,20 @@ function cardZoom(id) {
 function showIntro() {
   const el = $('#intro');
   if (!el) return;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let sparks = '';
-  for (let i = 0; i < 26; i++) {
-    const x = Math.random()*100, d = 2.2 + Math.random()*2.6, delay = Math.random()*1.6, s = 2 + Math.random()*3;
+  if (!reduced) for (let i = 0; i < 42; i++) {
+    const x = Math.random()*100, d = 3.2 + Math.random()*4.2, delay = -Math.random()*6, s = 2 + Math.random()*3.5;
     sparks += `<span class="spark" style="left:${x}%;width:${s}px;height:${s}px;animation-duration:${d}s;animation-delay:${delay}s"></span>`;
   }
-  el.innerHTML = `<div class="intro-bg"></div><div class="intro-shade"></div>${sparks}
+  el.innerHTML = `<div class="intro-bg"></div><div class="intro-shade"></div>
+    <div class="intro-fog fog-a"></div><div class="intro-fog fog-b"></div>${sparks}
     <div class="intro-center">
-      <img class="intro-logo" src="/cards/rueckseite.webp" alt="">
-      <div class="intro-title">WIZARD</div>
-      <div class="intro-sub">mit Jochen</div>
+      <div class="intro-ring"><img class="intro-logo" src="/cards/rueckseite.webp" alt=""></div>
+      <div class="intro-title">SHADOWTRICK</div>
+      <div class="intro-sub">Das dunkle Stichspiel</div>
     </div>
-    <div class="intro-skip">Antippen zum Überspringen</div>`;
+    <div class="intro-skip">Tippen zum Starten</div>`;
   el.classList.remove('hidden');
   let gone = false;
   const dismiss = () => {
@@ -427,8 +457,7 @@ function showIntro() {
     el.classList.add('intro-out');
     setTimeout(() => { el.classList.add('hidden'); el.innerHTML = ''; }, 550);
   };
-  el.onclick = dismiss;
-  setTimeout(dismiss, 2500);
+  el.onclick = dismiss; // bleibt stehen, bis getippt wird
 }
 
 // ---------- Start ----------

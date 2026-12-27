@@ -1,5 +1,5 @@
 'use strict';
-// Eigenständiger Wizard-Server: nur Node-Standardbibliothek (+ optional qrcode).
+// Eigenständiger Shadowtrick-Server: nur Node-Standardbibliothek (+ optional qrcode).
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -63,7 +63,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && parts[1] === 'tables' && parts.length === 2) {
         const b = await readBody(req);
         const hostToken = token();
-        const t = E.createTable({ hostName: (b.name||'Dennis').slice(0,20), hostToken,
+        const t = E.createTable({ hostName: (b.name||'Spieler 1').slice(0,20), hostToken,
           playerCount: b.playerCount, rounds: b.rounds, mode: b.mode, specials: b.specials });
         tables.set(t.id, t); touch(t);
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
@@ -130,5 +130,5 @@ setInterval(() => { const now = Date.now();
   for (const [id,t] of tables) if (now - (t.lastSeen||0) > 6*3600e3) { clearTimeout(t._timer); tables.delete(id); }
 }, 3600e3).unref();
 
-if (require.main === module) server.listen(PORT, () => console.log(`Wizard-App läuft auf Port ${PORT}`));
+if (require.main === module) server.listen(PORT, () => console.log(`Shadowtrick-App läuft auf Port ${PORT}`));
 module.exports = server;
