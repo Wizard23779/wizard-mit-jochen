@@ -239,9 +239,12 @@ const server = http.createServer(async (req, res) => {
     json(res, 400, { error: e.message || 'Fehler' });
   }
 });
-// Alte Tische aufräumen (6 Stunden ohne Aktivität)
+// Alte Tische aufräumen (24 Stunden ohne Aktivität). Großzügig, damit ein
+// Platz auch nach Handy-Sperre, App-Wechsel oder Pause über Nacht noch da
+// ist und man per Token wieder einsteigen kann. Ist ein Mensch dran,
+// warten die Bots einfach (botStep zieht nur für Bots).
 setInterval(() => { const now = Date.now();
-  for (const [id,t] of tables) if (now - (t.lastSeen||0) > 6*3600e3) { clearTimeout(t._timer); tables.delete(id); }
+  for (const [id,t] of tables) if (now - (t.lastSeen||0) > 24*3600e3) { clearTimeout(t._timer); tables.delete(id); }
 }, 3600e3).unref();
 
 if (require.main === module) server.listen(PORT, () => console.log(`Shadowtrick-App läuft auf Port ${PORT}`));

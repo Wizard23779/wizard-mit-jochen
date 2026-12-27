@@ -13,6 +13,43 @@ const MODES = {
 };
 let tableId = new URLSearchParams(location.search).get('t');
 let token = tableId ? localStorage.getItem('wiz-token-' + tableId) : null;
+// Wiedereinstieg: Platz merken, damit man auch ohne Einladungslink
+// (Tab zu, Handy gesperrt, App neu geöffnet, Browser-Zurück) an den
+// eigenen Tisch zurückkommt. Früher lag der Token nur unter der Tisch-ID
+// und war ohne ?t= in der URL unerreichbar -> man flog raus und kam
+// nicht zurück, obwohl der Platz auf dem Server noch da war.
+function saveSeat(id, tok) {
+  if (!id || !tok) return;
+  try {
+    localStorage.setItem('wiz-token-' + id, tok);
+    localStorage.setItem('wiz-last-table', JSON.stringify({ tableId:id, token:tok, savedAt:Date.now() }));
+  } catch {}
+}
+function clearSeat(id) {
+  try {
+    if (id) localStorage.removeItem('wiz-token-' + id);
+    const last = JSON.parse(localStorage.getItem('wiz-last-table') || 'null');
+    if (!id || (last && last.tableId === id)) localStorage.removeItem('wiz-last-table');
+  } catch {}
+}
+function savedSeats() {
+  // Kandidaten: letzter Tisch zuerst, danach alte wiz-token-* Einträge
+  // (Migration: wer schon einen Platz hat, findet ihn auch ohne Zeiger).
+  const out = [], seen = new Set();
+  try {
+    const last = JSON.parse(localStorage.getItem('wiz-last-table') || 'null');
+    if (last && last.tableId && last.token) { out.push(last); seen.add(last.tableId); }
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('wiz-token-')) {
+        const id = k.slice('wiz-token-'.length), tok = localStorage.getItem(k);
+        if (id && tok && !seen.has(id)) { out.push({ tableId:id, token:tok }); seen.add(id); }
+      }
+    }
+  } catch {}
+  return out;
+}
+let tableGoneHint = false; // Hinweis nur, wenn man gerade zurück an den Tisch wollte
 let state = null, pollTimer = null, shownEvents = new Set(), toastQueue = [], toastBusy = false, toastTimer = null;
 let lastVersion = -1, eventsReady = false, currentToast = null;
 const CARD_INFO = {
@@ -58,7 +95,7 @@ function tableLabel(id, play) {
 async function api(path, opts) {
   const r = await fetch(path, opts);
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || 'Fehler');
+  if (!r.ok) { const e = new Error(d.error || 'Fehler'); e.status = r.status; throw e; }
   return d;
 }
 const post = (path, body) => api(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
@@ -71,7 +108,7 @@ function modeText(s) {
 
 // ---------- Startseite ----------
 function home() {
-  clearInterval(pollTimer);
+  clearInterval(pollTimer); pollTimer = null;
   app.className = 'home'; document.body.className = 'menu-bg';
   let mode = localStorage.getItem('wiz-mode') || 'dennis';
   if (!MODES[mode]) mode = 'dennis';
@@ -80,6 +117,8 @@ function home() {
   app.innerHTML = `
     <div class="game-title"><h1>SHADOWTRICK</h1><div class="game-subtitle">Das dunkle Stichspiel</div>
     <div class="sub">Ansagen. Stiche. Sonderkarten.</div></div>
+    <button class="btn rejoin hidden" id="rejoin">↩ Zurück an den Tisch</button>
+    <div class="hint hidden" id="rejoin-hint"></div>
     <div class="panel menu-panel">
       <label>Dein Name</label>
       <input id="name" value="${esc(localStorage.getItem('wiz-name') || '')}" placeholder="Dein Name" maxlength="20">
@@ -137,12 +176,45 @@ function home() {
         ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
       const d = await post('/api/tables', { name, playerCount:+$('#pcount').value, rounds:+$('#rounds').value, mode, specials });
       tableId = d.tableId; token = d.token;
-      localStorage.setItem('wiz-token-' + tableId, token);
-      history.replaceState(null, '', '/?t=' + tableId);
+      saveSeat(tableId, token);
+      history.pushState(null, '', '/?t=' + tableId);
       startPolling();
     } catch (e) { showErr(e); }
   };
   $('#rules').onclick = showRules;
+  checkSavedTable();
+}
+// Gespeicherten Tisch beim Server prüfen: lebt er noch und ist der Platz
+// noch meiner? Dann Button zeigen. Ist er weg (z. B. Server-Neustart),
+// still aufräumen. Netzfehler: Button trotzdem zeigen, Antippen versucht es.
+async function checkSavedTable() {
+  const btn = $('#rejoin'), hint = $('#rejoin-hint');
+  if (!btn) return;
+  if (tableGoneHint) {
+    tableGoneHint = false;
+    if (hint) { hint.textContent = 'Dein Tisch ist nicht mehr da – deck einfach einen neuen.'; hint.classList.remove('hidden'); }
+  }
+  for (const cand of savedSeats()) {
+    let s = null;
+    try { s = await api(`/api/tables/${cand.tableId}?token=${encodeURIComponent(cand.token)}`); }
+    catch (e) {
+      if (e.status === 404) { clearSeat(cand.tableId); continue; }
+      s = { mySeat: 0, phase: '?' }; // Verbindung weg: Platz nicht wegwerfen
+    }
+    if (!s || s.mySeat === null || s.mySeat === undefined) { clearSeat(cand.tableId); continue; }
+    if (!document.body.contains(btn)) return; // Menü inzwischen verlassen
+    saveSeat(cand.tableId, cand.token);
+    const me = s.players && s.players[s.mySeat];
+    btn.textContent = `↩ Zurück an den Tisch${me ? ' (' + me.name + ')' : ''}`;
+    btn.classList.remove('hidden');
+    btn.onclick = () => {
+      tableId = cand.tableId; token = cand.token;
+      state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
+      history.pushState(null, '', '/?t=' + tableId);
+      startPolling();
+    };
+    return;
+  }
 }
 let rulesHtml = null;
 async function showRules() {
@@ -162,7 +234,8 @@ function startPolling() {
   clearInterval(pollTimer);
   const tick = async () => {
     try {
-      const s = await api(`/api/tables/${tableId}?token=${token || ''}`);
+      const s = await api(`/api/tables/${tableId}?token=${encodeURIComponent(token || '')}`);
+      if (s.mySeat !== null && s.mySeat !== undefined) saveSeat(tableId, token);
       // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
       if (!eventsReady) { eventsReady = true; for (const ev of s.events) shownEvents.add(ev.id); }
       else queueEvents(s);
@@ -170,7 +243,19 @@ function startPolling() {
       else state = s;
       pumpToast();
     } catch (e) {
-      if (/nicht gefunden/.test(e.message)) { clearInterval(pollTimer); tableId = null; home(); }
+      if (e.status === 404 || /nicht gefunden/.test(e.message)) {
+        // Tisch ist weg (Server-Neustart/Aufräumen): Daten weg, Hinweis zeigen
+        clearInterval(pollTimer); pollTimer = null;
+        clearSeat(tableId);
+        tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
+        tableGoneHint = true;
+        history.replaceState(null, '', '/');
+        home(); showIntro();
+      } else {
+        // Verbindungsabbruch: Platz bleibt, Polling läuft weiter
+        const el = $('#err');
+        if (el && !el.textContent) el.textContent = 'Verbindung weg – ich versuch\'s weiter …';
+      }
     }
   };
   tick(); pollTimer = setInterval(tick, 900);
@@ -208,8 +293,8 @@ async function act(body) {
 // Tisch lokal verlassen: Server-Tisch bleibt für die anderen bestehen.
 function leaveGame(ask = true) {
   const go = () => {
-    clearInterval(pollTimer);
-    if (tableId) localStorage.removeItem('wiz-token-' + tableId);
+    clearInterval(pollTimer); pollTimer = null;
+    clearSeat(tableId);
     tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
     shownEvents.clear(); toastQueue = []; toastBusy = false; clearTimeout(toastTimer);
     $('#toast').classList.add('hidden'); closeModal();
@@ -309,8 +394,8 @@ function renderJoin() {
       const name = $('#name').value.trim() || 'Spieler';
       localStorage.setItem('wiz-name', name);
       const d = await post(`/api/tables/${tableId}/join`, { name });
-      token = d.token; localStorage.setItem('wiz-token-' + tableId, token);
-      lastVersion = -1; startPolling();
+      token = d.token; saveSeat(tableId, token);
+      lastVersion = -1; eventsReady = false; startPolling();
     } catch (e) { showErr(e); }
   };
 }
@@ -580,5 +665,22 @@ function showIntro() {
       .then(reg => reg.update()) // aktiv nach neuer Version schauen
       .catch(()=>{});
   }
+  window.addEventListener('popstate', () => {
+    const t = new URLSearchParams(location.search).get('t');
+    if (t) {
+      tableId = t; token = localStorage.getItem('wiz-token-' + t);
+      state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
+      startPolling();
+    } else {
+      clearInterval(pollTimer); pollTimer = null;
+      tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
+      home(); // ohne Intro: Button „Zurück an den Tisch“ ist gleich da
+    }
+  });
+  // Handy gesperrt / App gewechselt / Verbindung zurück: sofort neu abgleichen
+  const resync = () => { if (tableId && document.visibilityState === 'visible') startPolling(); };
+  document.addEventListener('visibilitychange', resync);
+  window.addEventListener('pageshow', resync);
+  window.addEventListener('online', resync);
   if (tableId) startPolling(); else { home(); showIntro(); }
 })();

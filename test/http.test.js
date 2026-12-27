@@ -188,5 +188,28 @@ const server = require('../server');
     assert.ok(cardTimes[i] - cardTimes[i-1] >= 280,
       `Pause nach Karte ${i} (gemessen ${cardTimes[i]-cardTimes[i-1]} ms, Karten-Pause 350)`);
   console.log('OK HTTP Timing: Karten-Pause, Stichende-Pause vor Gewinner-Ansage, Pause friert ein');
+
+  // Wiedereinstieg: Gastgeber UND Gast fliegen raus (keine Requests mehr)
+  // und kommen nur mit ihrem Token an denselben Platz mit derselben Hand zurück.
+  const h5 = await post('/api/tables', { name:'Wieder', playerCount:4, rounds:8, mode:'basis' });
+  const g5 = await post(`/api/tables/${h5.tableId}/join`, { name:'Gast' });
+  await post(`/api/tables/${h5.tableId}/action`, { token:h5.token, type:'start' });
+  const hostBefore = await get(`/api/tables/${h5.tableId}?token=${h5.token}`);
+  const guestBefore = await get(`/api/tables/${h5.tableId}?token=${g5.token}`);
+  assert.strictEqual(hostBefore.mySeat, 0);
+  assert.strictEqual(guestBefore.mySeat, 1);
+  await new Promise(r => setTimeout(r, 1200)); // beide „weg“: kein Polling
+  const hostBack = await get(`/api/tables/${h5.tableId}?token=${h5.token}`);
+  const guestBack = await get(`/api/tables/${h5.tableId}?token=${g5.token}`);
+  assert.strictEqual(hostBack.mySeat, 0, 'Gastgeber wieder auf eigenem Platz');
+  assert.strictEqual(guestBack.mySeat, 1, 'Gast wieder auf eigenem Platz');
+  assert.deepStrictEqual(hostBack.players[0].hand, hostBefore.players[0].hand, 'Gastgeber-Hand unverändert');
+  assert.deepStrictEqual(guestBack.players[1].hand, guestBefore.players[1].hand, 'Gast-Hand unverändert');
+  // Falscher Token bekommt keinen Platz, unbekannter Tisch ist 404 (Client räumt dann auf)
+  const stranger = await get(`/api/tables/${h5.tableId}?token=falsch`);
+  assert.strictEqual(stranger.mySeat, null, 'falscher Token = kein Platz');
+  const gone = await fetch(`${base}/api/tables/gibtsnicht?token=${h5.token}`);
+  assert.strictEqual(gone.status, 404, 'unbekannter Tisch = 404');
+  console.log('OK HTTP Wiedereinstieg: Host+Gast mit Token zurück auf Platz/Hand, 404 bei totem Tisch');
   server.close(); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });
