@@ -3,6 +3,8 @@
 const assert = require('assert');
 process.env.PORT = '0';
 process.env.SHADOWTRICK_BOT_MS = '120'; // Bot-Takt für den Test beschleunigen
+process.env.SHADOWTRICK_CARD_PAUSE_MS = '350'; // Karten-Pause (Produktion: 1400)
+process.env.SHADOWTRICK_TRICK_PAUSE_MS = '650'; // Stichende-Pause (Produktion: 1900)
 const server = require('../server');
 (async () => {
   await new Promise(r => server.listen(0, r));
@@ -79,8 +81,13 @@ const server = require('../server');
   for (let i = 0; i < 40; i++) {
     s = await get(`/api/tables/${h2.tableId}?token=${h2.token}`);
     if (s.phase === 'roundEnd') break;
-    if (s.phase === 'playing' && s.current === 0)
-      await post(`/api/tables/${h2.tableId}/action`, { token:h2.token, type:'play', cardId:s.legal[0] });
+    if (s.phase === 'playing' && s.current === 0) {
+      // Karten-Pause kann das Spielen kurz ablehnen -> einfach erneut versuchen
+      const r = await fetch(`${base}/api/tables/${h2.tableId}/action`, { method:'POST',
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify({ token:h2.token, type:'play', cardId:s.legal[0] }) });
+      await r.json();
+      await new Promise(r2 => setTimeout(r2, 150));
+    }
     else await new Promise(r => setTimeout(r, 150));
   }
   s = await waitFor(x => x.phase === 'roundEnd', 'Runde 1 endet (Auto-Einsammeln)');
@@ -129,5 +136,57 @@ const server = require('../server');
     await new Promise(r => setTimeout(r, 150));
   }
   console.log('OK HTTP Pause: Bots eingefroren, Aktionen blockiert, Weiter läuft');
+
+  // Timing: Pause nach jeder Karte + Stichende-Pause vor der Gewinner-Ansage.
+  // 1 Mensch + 3 Bots, Runde 1 (1 Karte): Zeitstempel jeder neuen Tischkarte.
+  const h4 = await post('/api/tables', { name:'Tempo', playerCount:4, rounds:8, mode:'basis' });
+  await post(`/api/tables/${h4.tableId}/action`, { token:h4.token, type:'start' });
+  const rawPlay = async cardId => {
+    const r = await fetch(`${base}/api/tables/${h4.tableId}/action`, { method:'POST',
+      headers:{'Content-Type':'application/json'}, body:JSON.stringify({ token:h4.token, type:'play', cardId }) });
+    return { ok:r.ok, d:await r.json() };
+  };
+  let ts = await get(`/api/tables/${h4.tableId}?token=${h4.token}`);
+  const cardTimes = []; let lastTrickLen = 0, trickPauseAt = null, resumedAt = null, pauseFrozen = false;
+  const tStart = Date.now();
+  for (;;) {
+    ts = await get(`/api/tables/${h4.tableId}?token=${h4.token}`);
+    const now = Date.now();
+    if (ts.trick.length > lastTrickLen) { cardTimes.push(now); lastTrickLen = ts.trick.length; }
+    if (ts.phase === 'trickPause' && trickPauseAt === null) {
+      trickPauseAt = now;
+      assert.strictEqual(ts.trick.length, 4, 'alle Karten liegen auf dem Tisch');
+      assert.strictEqual(ts.lastTrick.winner, null, 'in der Stich-Pause noch kein Gewinner');
+      assert.ok(!ts.events.some(e=>/gewinnt den Stich/.test(e.text)), 'noch keine Gewinner-Ansage');
+      // Pause-Button friert auch die Stichende-Pause ein
+      await post(`/api/tables/${h4.tableId}/action`, { token:h4.token, type:'pause', paused:true });
+      await new Promise(r => setTimeout(r, 900)); // länger als die Stich-Pause (650)
+      const frozen = await get(`/api/tables/${h4.tableId}?token=${h4.token}`);
+      assert.strictEqual(frozen.phase, 'trickPause', 'Pause friert Stichende-Pause ein');
+      pauseFrozen = true;
+      await post(`/api/tables/${h4.tableId}/action`, { token:h4.token, type:'pause', paused:false });
+      resumedAt = Date.now();
+    }
+    if (ts.phase === 'trickEnd') {
+      assert.ok(pauseFrozen && resumedAt, 'Stich-Pause wurde eingefroren und fortgesetzt');
+      assert.ok(now - resumedAt >= 400, `nach Weiter liegt der Stich noch (gemessen ${now-resumedAt} ms, Restpause ~650)`);
+      assert.ok(ts.events.some(e=>/gewinnt den Stich|Niemand bekommt|bleibt liegen/.test(e.text)),
+        'Gewinner-Ansage erst nach der Stich-Pause');
+      break;
+    }
+    if (ts.phase === 'bidding' && ts.current === 0) {
+      let n = 0; if (n === ts.forbiddenBid) n = 1;
+      await post(`/api/tables/${h4.tableId}/action`, { token:h4.token, type:'bid', n });
+    } else if (ts.phase === 'playing' && ts.current === 0) {
+      await rawPlay(ts.legal[0]); // kann in der Karten-Pause abgelehnt werden -> nächster Poll
+    }
+    if (now - tStart > 30000) throw new Error(`Timing-Test Timeout (Phase ${ts.phase})`);
+    await new Promise(r => setTimeout(r, 40));
+  }
+  assert.strictEqual(cardTimes.length, 4, 'vier Karten gespielt');
+  for (let i = 1; i < cardTimes.length; i++)
+    assert.ok(cardTimes[i] - cardTimes[i-1] >= 280,
+      `Pause nach Karte ${i} (gemessen ${cardTimes[i]-cardTimes[i-1]} ms, Karten-Pause 350)`);
+  console.log('OK HTTP Timing: Karten-Pause, Stichende-Pause vor Gewinner-Ansage, Pause friert ein');
   server.close(); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

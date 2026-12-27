@@ -340,6 +340,7 @@ function statusText() {
     case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${state.players[state.pending.seat].name} tauscht eine Karte …`;
     case 'wolkeChoice': return state.pending.seat===me ? 'Wolke! Ansage ändern?' : `${state.players[state.pending.seat].name} ändert die Ansage …`;
     case 'jongleurPass': return 'Jongleur! Jeder gibt eine Karte nach links.';
+    case 'trickPause': return 'Stich liegt – kurz gucken …';
     case 'trickEnd': return 'Stich fertig.';
     case 'roundEnd': return `Runde ${state.round} fertig!`;
     case 'gameEnd': return 'Spiel vorbei!';
@@ -385,7 +386,7 @@ function renderGame() {
     let cardHtml = '';
     if (play) {
       const winner = state.phase==='trickEnd' && state.lastTrick && state.lastTrick.winner===p.seat;
-      const justPlayed = state.trick.length && state.trick[state.trick.length-1].seat===p.seat && state.phase==='playing';
+      const justPlayed = state.trick.length && state.trick[state.trick.length-1].seat===p.seat && ['playing','trickPause'].includes(state.phase);
       const tag = tableLabel(play.cardId, play);
       cardHtml = `<div class="seat-card ${winner?'winner':''} ${justPlayed?'just-played':''}"><img src="${cardImg(play.cardId)}" alt="">
         ${tag?`<div class="choice-tag">${esc(tag)}</div>`:''}${winner?'<div class="crown">👑</div>':''}</div>`;
@@ -496,6 +497,10 @@ function handTap(id) {
     return;
   }
   const myTurn = state.phase==='playing' && state.current===state.mySeat;
+  // Karten-Pause: letzte Karte erst kurz liegen lassen, dann spielen
+  if (myTurn && state.legal.includes(id) && (state.paceWaitMs || 0) > 250) {
+    showErr(new Error('Einen Moment – die letzte Karte liegt noch.')); return;
+  }
   if (myTurn && state.legal.includes(id)) {
     // Direkt spielen; nur Auswahl-Karten öffnen direkt ihre Auswahl (ohne Großansicht)
     if (c.special==='jongleur'||c.special==='wolke'||c.special==='farbwechsel') return choiceModal(id, 'Farbe wählen:');

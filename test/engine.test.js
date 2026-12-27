@@ -32,7 +32,8 @@ function rng(seed) { let s = seed; return () => (s = (s * 1103515245 + 12345) % 
     else if (t.phase === 'jongleurPass') {
       const p = t.players.find(p => !(p.seat in t.pending.choices));
       E.jongleurPass(t, p.seat, p.hand[0]);
-    } else if (t.phase === 'trickEnd') E.collectTrick(t, r);
+    } else if (t.phase === 'trickPause') E.finishTrick(t);
+    else if (t.phase === 'trickEnd') E.collectTrick(t, r);
     else if (t.phase === 'roundEnd') E.nextRound(t, r);
     else throw new Error('Phase hängt: ' + t.phase);
   }
@@ -65,6 +66,7 @@ function scenario(hands, plays, trump='rot') {
   t.phase = 'playing'; t.round = hands[0].length; t.trump = trump; t.leader = 0; t.current = 0;
   t.players.forEach((p,i)=>{ p.claimed=true; p.hand=[...hands[i]]; p.bid=0; });
   for (const [seat,id,choice] of plays) { t.current = seat; E.playCard(t, seat, id, choice, rng(3)); }
+  if (t.phase === 'trickPause') E.finishTrick(t); // Stichende-Pause überspringen
   return t;
 }
 { // Nebel: Stich bleibt liegen, nächster Gewinner bekommt beide
@@ -74,7 +76,7 @@ function scenario(hands, plays, trump='rot') {
   E.collectTrick(t, rng(3));
   assert.strictEqual(t.pot, 1); assert.strictEqual(t.leader, 0);
   E.playCard(t,0,'rot-13'); E.playCard(t,1,'blau-03'); E.playCard(t,2,'gruen-03');
-  E.collectTrick(t, rng(3));
+  E.finishTrick(t); E.collectTrick(t, rng(3));
   assert.strictEqual(t.players[0].tricks, 2, 'Pott + Stich');
   console.log('OK Nebel-Pott');
 }
@@ -155,7 +157,8 @@ function scenario(hands, plays, trump='rot') {
       const id = E.legalCards(t, t.current)[0];
       assert.ok(!id.startsWith('sonder-'), 'keine Sonderkarte im Basis-Spiel');
       E.playCard(t, t.current, id, null, r);
-    } else if (t.phase === 'trickEnd') E.collectTrick(t, r);
+    } else if (t.phase === 'trickPause') E.finishTrick(t);
+    else if (t.phase === 'trickEnd') E.collectTrick(t, r);
     else if (t.phase === 'roundEnd') E.nextRound(t, r);
     else throw new Error('Phase hängt: ' + t.phase);
   }
@@ -176,5 +179,22 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(w.events[0].duration, 5400, 'Ansagedauer bleibt 5,4 s');
   assert.strictEqual(w.events[0].showCard, false, 'gespielte Karte nicht groß im Toast');
   console.log('OK keine Toasts bei Drache/Fee/Magier, Wolke mit Ansage-Pause');
+}
+{ // Stichende-Pause: voller Stich erst liegen lassen, dann auswerten
+  const t = E.createTable({ playerCount: 3, hostToken: 'h' });
+  t.phase = 'playing'; t.round = 1; t.trump = 'rot'; t.leader = 0; t.current = 0;
+  t.players.forEach((p,i)=>{ p.claimed=true; p.bid=0; });
+  t.players[0].hand = ['rot-13']; t.players[1].hand = ['rot-02']; t.players[2].hand = ['blau-03'];
+  E.playCard(t,0,'rot-13'); E.playCard(t,1,'rot-02'); E.playCard(t,2,'blau-03');
+  assert.strictEqual(t.phase, 'trickPause', 'voller Stich liegt erst (trickPause)');
+  assert.strictEqual(t.lastTrick.winner, null, 'noch kein Gewinner markiert');
+  assert.strictEqual(t.events.length, 0, 'noch keine Gewinner-Ansage');
+  assert.throws(() => E.collectTrick(t), /Einsammeln/, 'Einsammeln in der Pause geht nicht');
+  E.finishTrick(t);
+  assert.strictEqual(t.phase, 'trickEnd');
+  assert.strictEqual(t.lastTrick.winner, 0);
+  assert.strictEqual(t.events.length, 1, 'Gewinner-Ansage erst nach der Pause');
+  assert.strictEqual(t.events[0].duration, 6000, 'Gewinner-Ansage bleibt 6 s');
+  console.log('OK Stichende-Pause: erst liegen, dann Gewinner-Ansage');
 }
 console.log('Alle Engine-Tests bestanden.');

@@ -40,6 +40,23 @@ function seatOf(t, tok) {
 // Client-Polling den Takt bei Bedarf neu (siehe GET unten).
 const BOT_MS = +process.env.SHADOWTRICK_BOT_MS || 2600; // nur für Tests verkürzbar
 const FAST = BOT_MS < 2600;
+// Pausen, damit man jede Karte auf dem Tisch sehen kann (Dennis: kein
+// Instant-Verlieren): nach jeder gespielten Karte 1,4 s, am Stichende
+// liegt der volle Stich 1,9 s, bevor Gewinner-Ansage/Einsammeln kommen.
+const CARD_PAUSE_MS = +process.env.SHADOWTRICK_CARD_PAUSE_MS || (FAST ? BOT_MS : 1400);
+const TRICK_PAUSE_MS = +process.env.SHADOWTRICK_TRICK_PAUSE_MS || (FAST ? BOT_MS : 1900);
+// Nach einer gespielten Karte Fristen setzen: nächste Karte frühestens nach
+// CARD_PAUSE_MS, Stich-Auswertung frühestens nach TRICK_PAUSE_MS.
+function noteCardPlayed(t) {
+  const now = Date.now();
+  t._paceUntil = now + CARD_PAUSE_MS;
+  if (t.phase === 'trickPause' && !t._trickPauseUntil) t._trickPauseUntil = now + TRICK_PAUSE_MS;
+}
+function view(t, seat) {
+  const v = E.viewFor(t, seat);
+  v.paceWaitMs = Math.max(0, (t._paceUntil || 0) - Date.now());
+  return v;
+}
 // Wartezeit für neue Ansagen: erst Karte auf dem Tisch sehen (delay),
 // dann Ansage lesen (duration). Mehrere Ansagen hintereinander summieren sich.
 function announceWait(t, beforeSeq) {
@@ -60,10 +77,24 @@ function schedule(t) {
   const step = () => {
     t._timer = null; t._timerKind = null;
     if (t.paused) return;
-    // Ansage läuft noch (Pause + Anzeige): Bots warten, bis man sie gelesen hat.
-    const holdLeft = FAST ? 0 : (t._holdUntil || 0) - Date.now();
-    if (holdLeft > 50) { arm(step, holdLeft, 'step'); return; }
     try {
+      // Stichende-Pause: voller Stich liegt erst TRICK_PAUSE_MS auf dem
+      // Tisch, DANN erst auswerten (Gewinner-Ansage). Nicht wegklickbar.
+      if (t.phase === 'trickPause') {
+        if (!t._trickPauseUntil) t._trickPauseUntil = Date.now() + TRICK_PAUSE_MS;
+        const left = t._trickPauseUntil - Date.now();
+        if (left > 30) { arm(step, left, 'trickPause'); return; }
+        t._trickPauseUntil = null;
+        E.finishTrick(t);
+        schedule(t);
+        return;
+      }
+      // Ansage läuft noch (Pause + Anzeige) oder Karte liegt noch frisch:
+      // Bots warten, bis man alles gesehen/gelesen hat.
+      const holdLeft = FAST ? 0 : (t._holdUntil || 0) - Date.now();
+      const paceLeft = (t._paceUntil || 0) - Date.now();
+      const waitLeft = Math.max(holdLeft, paceLeft);
+      if (waitLeft > 50) { arm(step, waitLeft, 'step'); return; }
       if (t.phase === 'trickEnd') {
         arm(() => {
           t._timer = null; t._timerKind = null;
@@ -74,16 +105,26 @@ function schedule(t) {
         return;
       }
       const before = t.eventSeq;
+      const trickBefore = t.trick.length;
       if (E.botStep(t)) {
         t._botErrors = 0;
-        arm(step, holdForAnnouncements(t, before), 'step');
+        // Bot hat eine Karte gelegt: erst CARD_PAUSE_MS liegen lassen,
+        // bevor der nächste zieht (Ansagen-Wartezeit kann länger sein).
+        const played = t.trick.length > trickBefore || t.phase === 'trickPause' || t.phase === 'diebChoice';
+        if (played) noteCardPlayed(t);
+        arm(step, Math.max(holdForAnnouncements(t, before), played ? CARD_PAUSE_MS : 0), 'step');
       }
     } catch (e) {
       console.error('bot', e.message);
       if ((t._botErrors = (t._botErrors || 0) + 1) <= 5) arm(step, BOT_MS, 'step');
     }
   };
-  arm(step, FAST ? BOT_MS : 900, 'step');
+  // Erster Schritt: bei laufender Stichende-Pause genau bis zu deren Ende
+  // warten (wichtig nach Pause/Weiter), sonst ruhiger Anlauf.
+  const firstDelay = t.phase === 'trickPause' && t._trickPauseUntil
+    ? Math.max(30, t._trickPauseUntil - Date.now())
+    : (FAST ? BOT_MS : 900);
+  arm(step, firstDelay, 'step');
 }
 function touch(t) {
   t.lastSeen = Date.now();
@@ -113,7 +154,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && parts.length === 3) {
         const seat = seatOf(t, url.searchParams.get('token'));
         t.lastSeen = Date.now(); schedule(t); // Polling belebt den Bot-Takt wieder
-        return json(res, 200, E.viewFor(t, seat));
+        return json(res, 200, view(t, seat));
       }
       if (req.method === 'POST' && parts[3] === 'join') {
         const b = await readBody(req);
@@ -135,14 +176,25 @@ const server = http.createServer(async (req, res) => {
             t.version++;
           } else if (!want && t.paused) {
             t.paused = false; t.pausedBy = null;
-            // Ansagen-Wartezeit um die Pausendauer verschieben, damit sie nicht abläuft
-            if (t._holdUntil && t._pausedAt) t._holdUntil += Date.now() - t._pausedAt;
+            // Alle Wartefristen (Ansage, Karten-Pause, Stichende-Pause) um
+            // die Pausendauer verschieben, damit sie in der Pause einfrieren
+            if (t._pausedAt) {
+              const shift = Date.now() - t._pausedAt;
+              if (t._holdUntil) t._holdUntil += shift;
+              if (t._paceUntil) t._paceUntil += shift;
+              if (t._trickPauseUntil) t._trickPauseUntil += shift;
+            }
             t._pausedAt = null; t.version++;
           }
           touch(t); // schedule() läuft nur, wenn nicht pausiert
-          return json(res, 200, E.viewFor(t, seat));
+          return json(res, 200, view(t, seat));
         }
         if (t.paused) throw new Error('Pause – erst auf Weiter tippen.');
+        // Karten-Pause gilt auch Mensch gegen Mensch: nächste Karte erst,
+        // wenn die letzte kurz auf dem Tisch gelegen hat.
+        if ((b.type === 'play' || b.type === 'dieb') && Date.now() < (t._paceUntil || 0))
+          throw new Error('Einen Moment – die letzte Karte liegt noch.');
+        const trickBefore = t.trick.length;
         switch (b.type) {
           case 'start': if (seat !== 0) throw new Error('Nur der Gastgeber startet.'); E.startGame(t); break;
           case 'chooseTrump': E.chooseTrump(t, seat, b.suit); break;
@@ -157,9 +209,11 @@ const server = http.createServer(async (req, res) => {
             E.nextRound(t); break;
           default: throw new Error('Unbekannte Aktion.');
         }
+        if (t.trick.length > trickBefore || t.phase === 'trickPause' || t.phase === 'diebChoice')
+          noteCardPlayed(t);
         holdForAnnouncements(t, beforeSeq);
         touch(t);
-        return json(res, 200, E.viewFor(t, seat));
+        return json(res, 200, view(t, seat));
       }
       if (req.method === 'GET' && parts[1] === 'qr') {
         const text = url.searchParams.get('text') || '';

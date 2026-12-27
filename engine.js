@@ -252,7 +252,13 @@ function playCard(t, seat, cardId, choice, rng = Math.random) {
   advanceAfterPlay(t, rng);
 }
 function advanceAfterPlay(t, rng = Math.random) {
-  if (t.trick.length >= t.playerCount) finishTrick(t);
+  if (t.trick.length >= t.playerCount) {
+    // Stich ist voll, aber noch NICHT ausgewertet: erst liegt er eine Pause
+    // lang komplett auf dem Tisch (Phase trickPause), dann ruft der Server
+    // finishTrick() auf – erst dann Gewinner-Ansage und Einsammeln.
+    t.phase = 'trickPause'; t.pending = { type:'trickPause' };
+    t.lastTrick = { plays:[...t.trick], winner:null, reason:null, cardId:null, pot:t.pot };
+  }
   else t.current = (t.trick[t.trick.length-1].seat + 1) % t.playerCount;
   t.version++;
 }
@@ -271,6 +277,7 @@ function diebSwap(t, seat, targetSeat, giveCardId, rng = Math.random) {
   advanceAfterPlay(t, rng);
 }
 function finishTrick(t) {
+  if (t.phase !== 'trickPause') throw new Error('Stich ist noch nicht fertig gespielt.');
   const res = trickResult(t);
   t.phase = 'trickEnd'; t.pending = { type:'trickEnd', result:res };
   t.lastTrick = { plays:[...t.trick], winner:res.winner, reason:res.reason, cardId:res.cardId||null, pot:t.pot };
@@ -280,6 +287,7 @@ function finishTrick(t) {
     emit(t, `${w.name} gewinnt den Stich mit ${cardLabel(CARDS[res.cardId])}${extra}.`, res.cardId, true, 6000);
   } else if (res.reason === 'bombe') emit(t, 'Bombe! Niemand bekommt den Stich.', 'sonder-bombe', true, 6000);
   else if (res.reason === 'nebel') emit(t, 'Nebel! Der Stich bleibt liegen.', 'sonder-nebel', true, 6000);
+  t.version++;
 }
 function collectTrick(t, rng = Math.random) {
   if (t.phase !== 'trickEnd') throw new Error('Kein Stich zum Einsammeln.');
@@ -429,5 +437,5 @@ function viewFor(t, seat) {
   };
 }
 module.exports = { SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
-  chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, collectTrick, wolkeAdjust,
+  chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
   jongleurPass, botStep, viewFor, trickResult, ACTION_DELAY };
