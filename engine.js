@@ -239,12 +239,17 @@ function trickResult(t) {
   const bann = t.trick.some(p => CARDS[p.cardId].special === 'bannkreis');
   const has = s => t.trick.some(p => CARDS[p.cardId].special === s);
   if (!bann && has('bombe')) {
-    // Niemand bekommt den Stich, aber der ohne Bombe höchste Spieler
+    // Niemand bekommt den Stich, aber der ohne Bombe/Nebel höchste Spieler
     // (inkl. Umkehr/Fee-gegen-Drache/Magier/Trumpf) spielt als Nächster aus.
-    const wb = winningPlay(t, t.trick.filter(p => CARDS[p.cardId].special !== 'bombe'));
+    const wb = winningPlay(t, t.trick.filter(p => !['bombe','nebel'].includes(CARDS[p.cardId].special)));
     return { winner:null, reason:'bombe', leader: wb.play.seat, cardId: wb.play.cardId };
   }
-  if (!bann && has('nebel')) return { winner:null, reason:'nebel' };
+  if (!bann && has('nebel')) {
+    // Stich bleibt als Pott liegen; wie bei der Bombe spielt der Spieler
+    // aus, der ohne den Nebel gewonnen hätte – nicht der Nebel-Spieler.
+    const wn = winningPlay(t, t.trick.filter(p => CARDS[p.cardId].special !== 'nebel'));
+    return { winner:null, reason:'nebel', leader: wn.play.seat, cardId: wn.play.cardId };
+  }
   const w = winningPlay(t, t.trick);
   return { winner: w.play.seat, reason: w.reason, cardId: w.play.cardId };
 }
@@ -321,7 +326,7 @@ function finishTrick(t) {
     const extra = t.pot ? ` und bekommt den Nebel-Pott dazu (${t.pot+1} Stiche)` : '';
     emit(t, `${w.name} gewinnt den Stich mit ${cardLabel(CARDS[res.cardId])}${extra}.`, res.cardId, true, 6000);
   } else if (res.reason === 'bombe') emit(t, `Bombe! Niemand bekommt den Stich. ${t.players[res.leader].name} spielt als Nächster aus.`, 'sonder-bombe', true, 6000);
-  else if (res.reason === 'nebel') emit(t, 'Nebel! Der Stich bleibt liegen.', 'sonder-nebel', true, 6000);
+  else if (res.reason === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen. ${t.players[res.leader].name} spielt als Nächster aus.`, 'sonder-nebel', true, 6000);
   t.version++;
 }
 function collectTrick(t, rng = Math.random) {
@@ -338,7 +343,7 @@ function collectTrick(t, rng = Math.random) {
     t.players[res.winner].tricks += 1 + t.pot; t.pot = 0; t.leader = res.winner;
     wolkeDue = (wolke && !bann) || t.potWolke; t.potWolke = false;
   }
-  else if (res.reason === 'nebel') { t.pot += 1; if (wolke && !bann) t.potWolke = true; const np = t.trick.find(p=>CARDS[p.cardId].special==='nebel'); t.leader = np.seat; }
+  else if (res.reason === 'nebel') { t.pot += 1; if (wolke && !bann) t.potWolke = true; t.leader = res.leader ?? t.leader; } // höchster Spieler ohne Nebel spielt aus
   else { t.leader = res.leader ?? t.leader; t.pot = 0; t.potWolke = false; } // Bombe: höchster Spieler ohne Bombe spielt aus, Pott verfällt
   t.trick = []; t.pending = null;
   const cardsLeft = t.players.some(p=>p.hand.length>0);
@@ -392,6 +397,7 @@ function jongleurPass(t, seat, cardId) {
 }
 function nextTrickOrRoundEnd(t, rng = Math.random) {
   if (t.players.some(p=>p.hand.length>0)) { t.phase='playing'; t.current=t.leader; t.version++; return; }
+  t.pot = 0; t.potWolke = false; // Nebel-Pott am Rundenende verfällt
   // Runde werten
   const rows = t.players.map(p=>{
     const diff = Math.abs(p.bid - p.tricks);

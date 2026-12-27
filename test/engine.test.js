@@ -69,16 +69,59 @@ function scenario(hands, plays, trump='rot') {
   if (t.phase === 'trickPause') E.finishTrick(t); // Stichende-Pause überspringen
   return t;
 }
-{ // Nebel: Stich bleibt liegen, nächster Gewinner bekommt beide
-  const t = scenario([['sonder-nebel','rot-13'],['blau-02','blau-03'],['gruen-02','gruen-03']],
-    [[0,'sonder-nebel'],[1,'blau-02'],[2,'gruen-02']]);
+{ // Nebel: Stich bleibt liegen, höchster Spieler OHNE Nebel spielt aus,
+  // nächster Gewinner bekommt beide. Nebel-Spieler (1) ist nicht der höchste.
+  const t = scenario([['rot-02','blau-02'],['sonder-nebel','blau-03'],['rot-13','rot-12']],
+    [[0,'rot-02'],[1,'sonder-nebel'],[2,'rot-13']], 'gruen');
   assert.strictEqual(t.phase, 'trickEnd');
+  assert.strictEqual(t.lastTrick.winner, null, 'Nebel: kein Gewinner');
+  assert.strictEqual(t.lastTrick.leader, 2, 'Rot 13 hätte ohne Nebel gewonnen');
+  const ev = t.events[t.events.length-1];
+  assert.strictEqual(ev.text, `Nebel! Der Stich bleibt liegen. ${t.players[2].name} spielt als Nächster aus.`);
   E.collectTrick(t, rng(3));
-  assert.strictEqual(t.pot, 1); assert.strictEqual(t.leader, 0);
-  E.playCard(t,0,'rot-13'); E.playCard(t,1,'blau-03'); E.playCard(t,2,'gruen-03');
+  assert.strictEqual(t.pot, 1);
+  assert.strictEqual(t.leader, 2, 'höchster ohne Nebel spielt aus, nicht Nebel-Spieler/alter Ausspieler');
+  assert.strictEqual(t.current, 2);
+  assert.ok(t.players.every(p => p.tricks === 0), 'Nebel: Stich zählt noch für niemanden');
+  E.playCard(t,2,'rot-12'); E.playCard(t,0,'blau-02'); E.playCard(t,1,'blau-03');
   E.finishTrick(t); E.collectTrick(t, rng(3));
-  assert.strictEqual(t.players[0].tricks, 2, 'Pott + Stich');
-  console.log('OK Nebel-Pott');
+  assert.strictEqual(t.players[2].tricks, 2, 'Pott + Stich');
+  console.log('OK Nebel-Pott, höchster ohne Nebel spielt aus');
+}
+{ // Nebel zweimal hintereinander: Pott wächst, jedes Mal höchster ohne Nebel
+  const t = scenario(
+    [['rot-02','sonder-nebel','blau-05'],['sonder-nebel','rot-12','blau-03'],['rot-13','rot-03','gelb-03']],
+    [[0,'rot-02'],[1,'sonder-nebel'],[2,'rot-13']], 'gruen');
+  E.collectTrick(t, rng(3));
+  assert.strictEqual(t.pot, 1); assert.strictEqual(t.leader, 2);
+  E.playCard(t,2,'rot-03'); E.playCard(t,0,'sonder-nebel'); E.playCard(t,1,'rot-12');
+  E.finishTrick(t); E.collectTrick(t, rng(3));
+  assert.strictEqual(t.pot, 2, 'Pott wächst');
+  assert.strictEqual(t.leader, 1, 'Rot 12 hätte ohne Nebel gewonnen und spielt aus');
+  assert.strictEqual(t.current, 1);
+  E.playCard(t,1,'blau-03'); E.playCard(t,2,'gelb-03'); E.playCard(t,0,'blau-05');
+  E.finishTrick(t); E.collectTrick(t, rng(3));
+  assert.strictEqual(t.players[0].tricks, 3, 'beide Pott-Stiche + Stich');
+  console.log('OK Nebel zweimal: Pott wächst, höchster ohne Nebel spielt aus');
+}
+{ // Nebel + Bombe im selben Stich: Bombe sprengt, höchster ohne Bombe/Nebel
+  const t = scenario([['rot-13','blau-05'],['sonder-nebel','blau-03'],['sonder-bombe','gruen-03']],
+    [[0,'rot-13'],[1,'sonder-nebel'],[2,'sonder-bombe']], 'gruen');
+  assert.strictEqual(t.lastTrick.reason, 'bombe');
+  E.collectTrick(t, rng(3));
+  assert.strictEqual(t.pot, 0, 'kein Pott bei Bombe');
+  assert.ok(t.players.every(p => p.tricks === 0));
+  assert.strictEqual(t.leader, 0, 'Rot 13 hätte gewonnen und spielt aus');
+  console.log('OK Nebel + Bombe: höchster ohne Bombe/Nebel spielt aus');
+}
+{ // Nebel im letzten Stich: Pott verfällt, Runde endet
+  const t = scenario([['rot-02'],['sonder-nebel'],['rot-13']],
+    [[0,'rot-02'],[1,'sonder-nebel'],[2,'rot-13']], 'gruen');
+  E.collectTrick(t, rng(3));
+  assert.strictEqual(t.phase, 'roundEnd');
+  assert.strictEqual(t.pot, 0, 'Pott verfällt am Rundenende');
+  assert.ok(t.players.every(p => p.tricks === 0), 'letzter Nebel-Stich zählt für niemanden');
+  console.log('OK Nebel im letzten Stich: Pott verfällt');
 }
 { // Bannkreis zerstört Drache + Magier, zählt 3 Trumpf
   const t = scenario([['sonder-drache'],['rot-zauberer'],['sonder-bannkreis']],
@@ -238,7 +281,8 @@ function scenario(hands, plays, trump='rot') {
     [[0,'sonder-nebel'],[1,'blau-02'],[2,'gruen-02']]);
   E.collectTrick(t, rng(3));
   assert.strictEqual(t.pot, 1, 'Nebel-Pott liegt');
-  E.playCard(t,0,'rot-13'); E.playCard(t,1,'sonder-bombe'); E.playCard(t,2,'rot-02');
+  assert.strictEqual(t.leader, 1, 'Blau 2 hätte ohne Nebel gewonnen und spielt aus');
+  E.playCard(t,1,'sonder-bombe'); E.playCard(t,2,'rot-02'); E.playCard(t,0,'rot-13');
   E.finishTrick(t); E.collectTrick(t, rng(3));
   assert.strictEqual(t.pot, 0, 'Bombe: Pott verfällt');
   assert.ok(t.players.every(p => p.tricks === 0), 'Bombe: weder Stich noch Pott für jemanden');
