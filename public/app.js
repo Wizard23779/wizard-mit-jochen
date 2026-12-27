@@ -60,7 +60,7 @@ const CARD_INFO = {
   bombe:'Bombe: sprengt den Stich, niemand bekommt ihn.',
   werwolf:'Werwolf: tauscht zu Rundenbeginn mit der Trumpfkarte, Besitzer bestimmt den Trumpf.',
   jongleur:'Jongleur: Wert 7½, Farbe beim Spielen wählen. Danach gibt jeder eine Karte nach links.',
-  wolke:'Wolke: Wert 9½, Farbe beim Spielen wählen. Wer den Stich gewinnt, ändert seine Ansage um 1.',
+  wolke:'Wolke: Wert 9½, Farbe beim Spielen wählen. Wer den Stich mit der Wolke gewinnt, muss seine Vorhersage um 1 ändern.',
   gestaltenwandler:'Gestaltenwandler: beim Spielen als Magier oder Gaukler ansagen.',
   bannkreis:'Bannkreis: zählt als 3 in Trumpf und zerstört Magier und Sonderkarten im Stich (außer Farbwechsel).',
   umkehr:'Umkehr: der erste Gaukler im Stich gewinnt alles.',
@@ -423,7 +423,7 @@ function statusText() {
     case 'bidding': return state.current===me ? 'Wie viele Stiche machst du?' : `${cur.name} sagt an …`;
     case 'playing': return state.current===me ? 'Du bist dran – Karte antippen spielt sie direkt!' : `${cur.name} legt …`;
     case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${state.players[state.pending.seat].name} tauscht eine Karte …`;
-    case 'wolkeChoice': return state.pending.seat===me ? 'Wolke! Ansage ändern?' : `${state.players[state.pending.seat].name} ändert die Ansage …`;
+    case 'wolkeChoice': return state.pending.seat===me ? 'Wolke! Du musst deine Vorhersage um 1 ändern.' : `${state.players[state.pending.seat].name} muss seine Vorhersage um 1 ändern …`;
     case 'jongleurPass': return 'Jongleur! Jeder gibt eine Karte nach links.';
     case 'trickPause': return 'Stich liegt – kurz gucken …';
     case 'trickEnd': return 'Stich fertig.';
@@ -494,8 +494,9 @@ function renderGame() {
     html += `<div class="bidrow">${Array.from({length:state.round+1},(_,v)=>
       `<button class="bidbtn" data-bid="${v}" ${v===state.forbiddenBid?'disabled title="Geht genau auf – verboten"':''}>${v}</button>`).join('')}</div>`;
   } else if (state.phase==='wolkeChoice' && state.pending.seat===state.mySeat) {
-    html += `<div class="choice-row"><button class="suit-gruen" id="wolke-plus">Ansage +1</button>
-      <button class="suit-rot" id="wolke-minus">Ansage −1</button></div>`;
+    const myBid = state.players[state.mySeat].bid;
+    html += `<div class="choice-row"><button class="suit-gruen" id="wolke-plus" ${myBid>=state.round?'disabled':''}>Vorhersage +1</button>
+      <button class="suit-rot" id="wolke-minus" ${myBid<=0?'disabled':''}>Vorhersage −1</button></div>`;
   } else if (state.phase==='diebChoice' && state.pending.seat===state.mySeat) {
     html += `<div class="dieb-row"><span>Mit wem tauschen? Dann Karte antippen:</span><div class="choice-row">${
       state.players.filter(p=>p.seat!==state.mySeat&&p.handCount>0).map(p=>

@@ -58,7 +58,7 @@ function createTable(opts = {}) {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
     playerCount, totalRounds, mode, modeLabel, specials, deckSize, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
-    lastTrick:null, events:[], eventSeq:0, history:[], pending:null, version:0, paused:false, pausedBy:null,
+    lastTrick:null, events:[], eventSeq:0, history:[], pending:null, version:0, paused:false, pausedBy:null, potWolke:false,
     players: Array.from({length:playerCount}, (_,i)=>({
       seat:i, name: i===0 ? (opts.hostName||'Spieler 1') : `Spieler ${i+1}`,
       isBot:false, claimed:i===0, token: i===0 ? opts.hostToken : null,
@@ -67,9 +67,11 @@ function createTable(opts = {}) {
   return t;
 }
 const ACTION_DELAY = 1800; // Karte erst auf dem Tisch sehen, dann Effekt-Ansage
-function emit(t, text, cardId, big, duration, delay, showCard) {
+function emit(t, text, cardId, big, duration, delay, showCard, seat, group) {
+  // seat gesetzt = private Ansage nur für diesen Spieler (z. B. Jongleur:
+  // jeder erfährt nur seine eigene neue Karte, keine fremden Hände).
   t.events.push({ id:++t.eventSeq, text, cardId:cardId||null, big:!!big, duration: duration||5400,
-    delay: delay||0, showCard: !!showCard });
+    delay: delay||0, showCard: !!showCard, seat: seat ?? null, group: group || null });
   if (t.events.length > 30) t.events.splice(0, t.events.length-30);
 }
 function joinTable(t, name, token) {
@@ -259,8 +261,8 @@ function playCard(t, seat, cardId, choice, rng = Math.random) {
   else if (c.special === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen – wer den nächsten gewinnt, bekommt beide.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'umkehr') emit(t, `Umkehr! Der erste Gaukler gewinnt jetzt alles.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'gestaltenwandler') emit(t, `Gestaltenwandler! ${p.name} spielt ihn als ${choice==='zauberer'?'Magier':'Gaukler'}.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'jongleur') emit(t, `Jongleur! ${p.name} spielt 7½ in ${SUIT_LABEL[choice]}. Danach gibt jeder eine Karte nach links.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'wolke') emit(t, `Wolke! ${p.name} spielt 9½ in ${SUIT_LABEL[choice]} und darf danach die Ansage ändern.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'jongleur') emit(t, `Jongleur! ${p.name} spielt 7½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'wolke') emit(t, `Wolke! ${p.name} spielt 9½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'dieb') {
     const canSwap = p.hand.length > 0 && t.players.some(x => x.seat !== seat && x.hand.length > 0);
     if (!canSwap) emit(t, `Dieb! ${p.name} spielt die 7 in Trumpf – zum Tauschen ist nix mehr da.`, cardId, false, 5400, ACTION_DELAY);
@@ -315,27 +317,42 @@ function collectTrick(t, rng = Math.random) {
   const jongleur = t.trick.find(p=>CARDS[p.cardId].special==='jongleur');
   const wolke = t.trick.find(p=>CARDS[p.cardId].special==='wolke');
   const bann = t.trick.some(p=>CARDS[p.cardId].special==='bannkreis');
-  if (res.winner !== null) { t.players[res.winner].tricks += 1 + t.pot; t.pot = 0; t.leader = res.winner; }
-  else if (res.reason === 'nebel') { t.pot += 1; const np = t.trick.find(p=>CARDS[p.cardId].special==='nebel'); t.leader = np.seat; }
-  else { t.leader = res.leader ?? t.leader; t.pot = 0; } // Bombe: höchster Spieler ohne Bombe spielt aus, Pott verfällt
+  // Wolke: Nicht der Wolke-Spieler, sondern wer den Stich MIT der Wolke
+  // gewinnt, muss seine Vorhersage ändern (Anleitung). Liegt der Stich im
+  // Nebel, entscheidet sich das erst beim Pott-Gewinner; Bombe = keiner.
+  let wolkeDue = false;
+  if (res.winner !== null) {
+    t.players[res.winner].tricks += 1 + t.pot; t.pot = 0; t.leader = res.winner;
+    wolkeDue = (wolke && !bann) || t.potWolke; t.potWolke = false;
+  }
+  else if (res.reason === 'nebel') { t.pot += 1; if (wolke && !bann) t.potWolke = true; const np = t.trick.find(p=>CARDS[p.cardId].special==='nebel'); t.leader = np.seat; }
+  else { t.leader = res.leader ?? t.leader; t.pot = 0; t.potWolke = false; } // Bombe: höchster Spieler ohne Bombe spielt aus, Pott verfällt
   t.trick = []; t.pending = null;
   const cardsLeft = t.players.some(p=>p.hand.length>0);
-  if (wolke && !bann) { t.phase='wolkeChoice'; t.pending={type:'wolke', seat:wolke.seat}; t.afterWolke = { jongleur: !!jongleur, cardsLeft }; t.version++; return; }
+  if (wolkeDue) {
+    t.phase='wolkeChoice'; t.pending={type:'wolke', seat:res.winner};
+    t.afterWolke = { jongleur: !!jongleur && !bann, cardsLeft };
+    emit(t, `${t.players[res.winner].name} gewinnt den Stich mit der Wolke und muss seine Vorhersage um 1 ändern.`, 'sonder-wolke', false, 5400, ACTION_DELAY);
+    t.version++; return;
+  }
   afterTrickEffects(t, !!jongleur && !bann, cardsLeft, rng);
 }
 function wolkeAdjust(t, seat, delta, rng = Math.random) {
   if (t.phase !== 'wolkeChoice' || t.pending.seat !== seat) throw new Error('Keine Wolke offen.');
   if (![1,-1].includes(delta)) throw new Error('Nur +1 oder −1.');
   const p = t.players[seat];
-  p.bid = Math.max(0, Math.min(t.round, p.bid + delta));
-  emit(t, `Wolke! ${p.name} ${delta>0?'erhöht':'verringert'} die Vorhersage um 1 auf ${p.bid}.`, 'sonder-wolke');
+  if (p.bid + delta < 0 || p.bid + delta > t.round) throw new Error('Vorhersage kann nicht weiter in diese Richtung.');
+  p.bid += delta;
+  emit(t, `${p.name} ändert seine Vorhersage um ${delta>0?'+1':'−1'} auf ${p.bid}.`, 'sonder-wolke');
   const { jongleur, cardsLeft } = t.afterWolke || {};
   t.pending = null;
   afterTrickEffects(t, jongleur, cardsLeft, rng);
 }
 function afterTrickEffects(t, jongleur, cardsLeft, rng = Math.random) {
   if (jongleur && cardsLeft) {
-    t.phase = 'jongleurPass'; t.pending = { type:'jongleur', choices:{} }; t.version++; return;
+    t.phase = 'jongleurPass'; t.pending = { type:'jongleur', choices:{} };
+    emit(t, 'Jongleur! Jeder gibt jetzt eine Karte nach links weiter.', 'sonder-jongleur', false, 5400, ACTION_DELAY);
+    t.version++; return;
   }
   nextTrickOrRoundEnd(t, rng);
 }
@@ -346,12 +363,15 @@ function jongleurPass(t, seat, cardId) {
   t.pending.choices[seat] = cardId;
   if (Object.keys(t.pending.choices).length >= t.playerCount) {
     const given = t.players.map(p=>t.pending.choices[p.seat]);
+    const group = 'jongleur-' + (t.eventSeq + 1);
     t.players.forEach((p,i)=>{
       p.hand = p.hand.filter(id=>id!==given[i]);
-      const got = given[(i - 1 + t.playerCount) % t.playerCount];
+      const giver = t.players[(i - 1 + t.playerCount) % t.playerCount];
+      const got = given[giver.seat];
       p.hand.push(got); p.newCardId = got;
+      // Private Info: jeder erfährt nur seine eigene neue Karte.
+      emit(t, `Jongleur! Du bekommst ${cardLabel(CARDS[got])} von ${giver.name}.`, got, false, 5400, 0, false, p.seat, group);
     });
-    emit(t, 'Jongleur! Jeder hat eine Karte nach links weitergegeben.', 'sonder-jongleur');
     t.pending = null;
     nextTrickOrRoundEnd(t);
   }
@@ -427,7 +447,7 @@ function botStep(t, rng = Math.random) {
   }
   if (t.phase==='wolkeChoice' && t.players[t.pending.seat].isBot) {
     const p=t.players[t.pending.seat];
-    wolkeAdjust(t,t.pending.seat, p.tricks>=p.bid?1:-1, rng); return true;
+    wolkeAdjust(t,t.pending.seat, p.bid>=t.round?-1 : p.bid<=0?1 : p.tricks>=p.bid?1:-1, rng); return true;
   }
   if (t.phase==='jongleurPass') {
     const bot=t.players.find(p=>p.isBot && !(p.seat in t.pending.choices));
@@ -445,7 +465,7 @@ function viewFor(t, seat) {
     pot:t.pot, version:t.version, mySeat:seat, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null,
       choices: t.pending.choices ? Object.keys(t.pending.choices).map(Number) : undefined } : null,
-    trick: t.trick, lastTrick:t.lastTrick, events:t.events, history:t.history,
+    trick: t.trick, lastTrick:t.lastTrick, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
     legal: seat!==null ? legalCards(t,seat) : [],
     players: t.players.map(p=>({
       seat:p.seat, name:p.name, isBot:p.isBot, claimed:p.claimed, bid:p.bid, tricks:p.tricks,

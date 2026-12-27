@@ -63,7 +63,16 @@ function announceWait(t, beforeSeq) {
   if (FAST) return BOT_MS;
   const fresh = t.events.filter(ev => ev.id > beforeSeq);
   if (!fresh.length) return BOT_MS;
-  return Math.max(BOT_MS, fresh.reduce((sum, ev) => sum + (ev.delay || 0) + (ev.duration || 5400), 0));
+  // Private Ansagen einer Gruppe (Jongleur: jeder bekommt seine eigene)
+  // laufen parallel bei allen Spielern – nur einmal zählen, nicht summieren.
+  const groups = {};
+  let sum = 0;
+  for (const ev of fresh) {
+    const wait = (ev.delay || 0) + (ev.duration || 5400);
+    if (ev.group) groups[ev.group] = Math.max(groups[ev.group] || 0, wait);
+    else sum += wait;
+  }
+  return Math.max(BOT_MS, sum + Object.values(groups).reduce((a,b)=>a+b,0));
 }
 function holdForAnnouncements(t, beforeSeq) {
   const wait = announceWait(t, beforeSeq);
@@ -99,7 +108,11 @@ function schedule(t) {
         arm(() => {
           t._timer = null; t._timerKind = null;
           if (t.paused) return;
+          const beforeSeq = t.eventSeq;
           try { E.collectTrick(t); } catch {}
+          // Neue Ansagen aus dem Einsammeln (Wolke-Muss-Info, Jongleur-
+          // Weitergeben) abwarten, bevor Bots entscheiden/weitergeben.
+          holdForAnnouncements(t, beforeSeq);
           schedule(t);
         }, FAST ? BOT_MS : 6000, 'collect');
         return;

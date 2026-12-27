@@ -246,4 +246,47 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(t.current, 0);
   console.log('OK Nebel-Pott + Bombe: Pott verfällt, höchster ohne Bombe spielt aus');
 }
+
+{ // Wolke: beim Spielen nur Farbe ansagen, Gewinner muss Vorhersage ändern
+  const t = scenario([['sonder-wolke','blau-02'],['rot-13','blau-03'],['rot-02','blau-04']],
+    [[0,'sonder-wolke','rot'],[1,'rot-13'],[2,'rot-02']], 'gruen');
+  const playEv = t.events.find(ev => ev.text.startsWith('Wolke!'));
+  assert.strictEqual(playEv.text, 'Wolke! Spieler 1 spielt 9½ in Rot.', 'Wolke-Spielansage ohne Änderungs-Info');
+  assert.ok(!playEv.text.includes('ändern'));
+  assert.strictEqual(playEv.delay, E.ACTION_DELAY); assert.strictEqual(playEv.duration, 5400);
+  assert.strictEqual(t.lastTrick.winner, 1, 'Rot 13 gewinnt den Stich mit der Wolke');
+  t.players[1].bid = 1;
+  E.collectTrick(t, rng(3));
+  assert.strictEqual(t.phase, 'wolkeChoice');
+  assert.strictEqual(t.pending.seat, 1, 'Stich-Gewinner ändert, nicht der Wolke-Spieler');
+  const mussEv = t.events[t.events.length-1];
+  assert.strictEqual(mussEv.text, 'Spieler 2 gewinnt den Stich mit der Wolke und muss seine Vorhersage um 1 ändern.');
+  assert.strictEqual(mussEv.delay, E.ACTION_DELAY); assert.strictEqual(mussEv.duration, 5400);
+  E.wolkeAdjust(t, 1, 1, rng(3));
+  assert.strictEqual(t.players[1].bid, 2);
+  assert.strictEqual(t.events[t.events.length-1].text, 'Spieler 2 ändert seine Vorhersage um +1 auf 2.');
+  console.log('OK Wolke-Ansagen: Spielen nur Farbe, Gewinner muss ändern, dann +1-Info');
+}
+{ // Jongleur/Farbwechsel: beim Spielen nur die Bestimmung ansagen
+  const j = scenario([['sonder-jongleur','rot-02'],['blau-03','rot-03'],['blau-04','rot-04']],
+    [[0,'sonder-jongleur','blau'],[1,'blau-03'],[2,'blau-04']], 'gruen');
+  const jEv = j.events.find(ev => ev.text.startsWith('Jongleur!'));
+  assert.strictEqual(jEv.text, 'Jongleur! Spieler 1 spielt 7½ in Blau.', 'Jongleur-Spielansage ohne Weitergeben-Versprechen');
+  E.collectTrick(j, rng(3));
+  assert.strictEqual(j.phase, 'jongleurPass', 'Weitergeben erst nach dem Stich');
+  assert.strictEqual(j.events[j.events.length-1].text, 'Jongleur! Jeder gibt jetzt eine Karte nach links weiter.');
+  E.jongleurPass(j, 0, 'rot-02'); E.jongleurPass(j, 1, 'rot-03'); E.jongleurPass(j, 2, 'rot-04');
+  for (let seat = 0; seat < 3; seat++) {
+    const priv = E.viewFor(j, seat).events.filter(ev => ev.text.includes('Du bekommst'));
+    assert.strictEqual(priv.length, 1, 'jeder sieht nur seine eigene neue Karte');
+    assert.ok(priv[0].text.startsWith('Jongleur! Du bekommst '));
+  }
+  assert.ok(E.viewFor(j, 0).events.some(ev => ev.text.includes('von Spieler 3')), 'Spieler 1 bekommt von rechts (Spieler 3)');
+  const f = scenario([['sonder-farbwechsel','rot-02'],['blau-03','rot-03'],['blau-04','rot-04']],
+    [[0,'sonder-farbwechsel','blau']], 'gruen');
+  assert.strictEqual(f.trump, 'blau', 'Farbwechsel gilt sofort');
+  assert.strictEqual(f.events[0].text, 'Farbwechsel! Spieler 1 macht Blau zum Trumpf.', 'Farbwechsel-Ansage bleibt wie sie war');
+  console.log('OK Jongleur/Farbwechsel-Ansagen: erst Bestimmung, Folgen bei Eintreten');
+}
+
 console.log('Alle Engine-Tests bestanden.');
