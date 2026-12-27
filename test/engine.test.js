@@ -289,4 +289,49 @@ function scenario(hands, plays, trump='rot') {
   console.log('OK Jongleur/Farbwechsel-Ansagen: erst Bestimmung, Folgen bei Eintreten');
 }
 
+{ // Hausregel Trumpf: Geber-Wahl nur Wolke/Jongleur, Werwolf wählt selbst, sonst kein Trumpf
+  // Deterministisches Mischen: Deck bleibt unverändert, nur Zielposition
+  // (Trumpfkarte, Index 65 bei 3 Spielern/Runde 2) wird getauscht.
+  // Deck-Reihenfolge: 0-14 Rot (13=Gaukler,14=Magier), 60 Drache, 63 Werwolf, 64 Jongleur, 65 Wolke.
+  function trumpRound(desiredIdx, swapAt = 65) {
+    const t = E.createTable({ playerCount: 3, hostToken: 'h' });
+    t.players.forEach(p => { p.claimed = true; });
+    t.round = 1; t.dealer = 2; // nextRound -> Runde 2, Geber Platz 0
+    let i = 71;
+    const rng = () => { const j = i === swapAt ? desiredIdx : i; const v = (j + 0.5) / (i + 1); i--; return v; };
+    E.nextRound(t, rng);
+    return t;
+  }
+  for (const [idx, name] of [[14,'Magier'],[13,'Gaukler'],[60,'Drache']]) {
+    const t = trumpRound(idx);
+    assert.strictEqual(t.phase, 'bidding', name + ' aufgedeckt: keine Wahl');
+    assert.strictEqual(t.trump, null, name + ' aufgedeckt: kein Trumpf');
+    assert.ok(t.events.some(ev => ev.text === `Trumpfkarte ist ein ${name} – kein Trumpf in dieser Runde.`), name + '-Info-Ansage');
+    assert.strictEqual(E.viewFor(t, 1).trump, null);
+  }
+  for (const [idx, name] of [[65,'Wolke'],[64,'Jongleur']]) {
+    const t = trumpRound(idx);
+    assert.strictEqual(t.phase, 'trumpChoice', name + ' aufgedeckt: Geber-Wahl');
+    assert.strictEqual(t.pending.seat, 0, 'Geber wählt');
+    assert.strictEqual(t.pending.reason, 'trumpCard');
+    assert.strictEqual(E.viewFor(t, 1).pending.reason, 'trumpCard', 'Grund auch für andere sichtbar');
+    assert.throws(() => E.chooseTrump(t, 0, 'none'), /nur beim Werwolf/, 'Geber darf nicht kein Trumpf wählen');
+    E.chooseTrump(t, 0, 'rot');
+    assert.strictEqual(t.trump, 'rot'); assert.strictEqual(t.phase, 'bidding');
+  }
+  { // Werwolf auf der Hand (Index 71 = erste ausgeteilte Karte, Platz 0):
+    // tauscht mit Trumpfkarte (Wolke) und wählt selbst, auch kein Trumpf.
+    const t = trumpRound(63, 71);
+    assert.strictEqual(t.phase, 'trumpChoice', 'Werwolf-Spieler wählt');
+    assert.strictEqual(t.pending.seat, 0); assert.strictEqual(t.pending.reason, 'werwolf');
+    assert.ok(t.players[0].hand.includes('sonder-wolke'), 'Trumpfkarte getauscht');
+    assert.ok(!t.players[0].hand.includes('sonder-werwolf'), 'Werwolf abgegeben');
+    E.chooseTrump(t, 0, 'none');
+    assert.strictEqual(t.trump, null, 'Werwolf darf kein Trumpf wählen');
+    assert.strictEqual(t.phase, 'bidding');
+    assert.ok(t.events.some(ev => ev.text === 'Spieler 1 wählt keinen Trumpf.'));
+  }
+  console.log('OK Hausregel Trumpf: Wolke/Jongleur Geber-Wahl, Werwolf eigene Wahl, sonst kein Trumpf + Info');
+}
+
 console.log('Alle Engine-Tests bestanden.');

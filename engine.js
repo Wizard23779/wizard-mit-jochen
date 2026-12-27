@@ -102,38 +102,51 @@ function nextRound(t, rng = Math.random) {
   t.deck = deck;
   t.trumpCard = t.round === 1 ? null : (deck.pop() || null);
   t.trump = null;
+  // Hausregel Trumpf (Dennis): Geber-Wahl NUR bei aufgedeckter Wolke/
+  // Jongleur. Werwolf auf der Hand tauscht und wählt selbst (auch kein
+  // Trumpf). Alle anderen Karten ohne eigene Farbe = kein Trumpf.
+  const holder = t.players.find(p => p.hand.includes('sonder-werwolf'));
+  if (holder) {
+    t.werwolfDone = true;
+    const taken = t.trumpCard || t.deck.pop();
+    if (!taken) { // letztes Blatt komplett verteilt: Werwolf bleibt, Besitzer wählt Trumpf
+      emit(t, `Werwolf! ${holder.name} hat den Werwolf und bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
+      t.phase='trumpChoice'; t.pending={type:'trumpChoice', seat:holder.seat, reason:'werwolf'}; t.current=holder.seat; t.version++; return;
+    }
+    holder.hand = holder.hand.filter(id => id !== 'sonder-werwolf');
+    holder.hand.push(taken);
+    t.trumpCard = 'sonder-werwolf'; t.trump = null;
+    if (t.round === 1) emit(t, `Werwolf! ${holder.name} hat den Werwolf, tauscht mit dem Stapel und bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
+    else emit(t, `Werwolf! ${holder.name} nimmt ${cardLabel(CARDS[taken])} vom Stapel und bestimmt den Trumpf.`, taken, true, 6000, 0, true);
+    t.phase='trumpChoice'; t.pending={type:'trumpChoice', seat:holder.seat, reason:'werwolf'}; t.current=holder.seat; t.version++; return;
+  }
   if (t.trumpCard) {
     const tc = CARDS[t.trumpCard];
     if (tc.kind === 'suit') t.trump = tc.suit;
-    else if (tc.kind === 'narr') t.trump = null;
-    else { t.phase = 'trumpChoice'; t.pending = { type:'trumpChoice', seat:t.dealer, reason:'trumpCard' }; t.current = t.dealer; t.version++; return; }
+    else if (tc.special === 'wolke' || tc.special === 'jongleur') {
+      t.phase = 'trumpChoice'; t.pending = { type:'trumpChoice', seat:t.dealer, reason:'trumpCard' }; t.current = t.dealer; t.version++; return;
+    } else {
+      // Magier, Gaukler, Drache, Fee, Bombe, Gestaltenwandler, Bannkreis,
+      // Umkehr, Farbwechsel, Nebel, Dieb, Werwolf: keine Wahl, kein Trumpf.
+      t.trump = null;
+      const article = ['fee','bombe','wolke','umkehr'].includes(tc.special) ? 'eine' : 'ein';
+      const cardName = tc.kind === 'zauberer' ? 'Magier' : tc.name;
+      emit(t, `Trumpfkarte ist ${article} ${cardName} – kein Trumpf in dieser Runde.`, t.trumpCard, false, 4500, 0, true);
+    }
   }
   beginBidding(t, rng);
 }
 function beginBidding(t, rng = Math.random) {
-  // Werwolf in einer Hand: tauscht mit Trumpfkarte (Runde 1: oberste Stapelkarte)
-  const holder = t.players.find(p => p.hand.includes('sonder-werwolf'));
-  if (holder && !t.werwolfDone) {
-    t.werwolfDone = true;
-    const taken = t.trumpCard || t.deck.pop();
-    if (!taken) { // letztes Blatt komplett verteilt: Werwolf bleibt, Besitzer wählt Trumpf
-      emit(t, `Werwolf! ${holder.name} bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
-      t.phase='trumpChoice'; t.pending={type:'trumpChoice', seat:holder.seat, reason:'werwolf'}; t.current=holder.seat; t.version++; return;
-    }
-    holder.hand = holder.hand.filter(id => id !== 'sonder-werwolf');
-    if (taken) holder.hand.push(taken);
-    t.trumpCard = 'sonder-werwolf'; t.trump = null;
-    const takenCard = taken ? CARDS[taken] : null;
-    if (t.round === 1) emit(t, `Werwolf! ${holder.name} tauscht mit dem Stapel.`, 'sonder-werwolf', true, 6000, 0, true);
-    else emit(t, `Werwolf! ${holder.name} nimmt ${cardLabel(takenCard)} vom Stapel.`, taken, true, 6000, 0, true);
-    if (takenCard && takenCard.kind === 'suit') t.trump = takenCard.suit;
-    else { t.phase='trumpChoice'; t.pending={type:'trumpChoice', seat:holder.seat, reason:'werwolf'}; t.current=holder.seat; t.version++; return; }
-  }
-  t.werwolfDone = false;
   t.phase = 'bidding'; t.current = t.leader; t.pending = null; t.version++;
 }
 function chooseTrump(t, seat, suit, rng = Math.random) {
   if (t.phase !== 'trumpChoice' || t.pending.seat !== seat) throw new Error('Du bist nicht mit Trumpfwahl dran.');
+  if (suit === 'none' || suit === null) {
+    if (t.pending.reason !== 'werwolf') throw new Error('Kein Trumpf geht nur beim Werwolf.');
+    t.trump = null;
+    emit(t, `${t.players[seat].name} wählt keinen Trumpf.`, t.trumpCard);
+    beginBidding(t, rng); return;
+  }
   if (!SUITS.includes(suit)) throw new Error('Ungültige Farbe.');
   t.trump = suit;
   emit(t, `${t.players[seat].name} bestimmt Trumpf: ${SUIT_LABEL[suit]}.`, t.trumpCard);
@@ -463,7 +476,7 @@ function viewFor(t, seat) {
     mode:t.mode, modeLabel:t.modeLabel, specials:t.specials, deckSize:t.deckSize,
     dealer:t.dealer, leader:t.leader, current:t.current, trump:t.trump, trumpCard:t.trumpCard,
     pot:t.pot, version:t.version, mySeat:seat, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
-    pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null,
+    pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,
       choices: t.pending.choices ? Object.keys(t.pending.choices).map(Number) : undefined } : null,
     trick: t.trick, lastTrick:t.lastTrick, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
     legal: seat!==null ? legalCards(t,seat) : [],

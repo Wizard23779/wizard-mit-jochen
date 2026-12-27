@@ -47,6 +47,9 @@ button{font-family:inherit;cursor:pointer}
 .roundbox .ansagen{color:#e6c877}.roundbox .ansagen.over{color:#ff7a5c;font-weight:bold}
 .trumpbox{display:flex;align-items:center;gap:5px;background:#171208;border:1px solid #8a713f;border-radius:9px;padding:2px 7px 2px 2px;font-size:12.5px;margin-left:auto;white-space:nowrap;flex:0 0 auto}
 .trumpbox img{width:28px;border-radius:4px;display:block}
+/* Trumpfwahl: auslösende Karte größer + Name, damit der Grund erkennbar ist */
+.trumpbox.choice{border-color:#e6c877;box-shadow:0 0 10px rgba(201,164,78,.65);font-weight:bold;color:#f2d98c}
+.trumpbox.choice img{width:38px;border:1px solid #e6c877}
 .iconbtn{background:#241b0d;border:1px solid #8a713f;color:#e6c877;border-radius:9px;padding:5px 7px;font-size:13px;flex:0 0 auto;line-height:1}
 .iconbtn svg{width:17px;height:17px;display:block}
 .iconbtn.quit{color:#f0b9a6;border-color:#7a4030;background:#2b120b;font-weight:bold}
@@ -73,6 +76,7 @@ button{font-family:inherit;cursor:pointer}
 .table-overlay{position:absolute;inset:8px;z-index:5;overflow:auto}
 .table-overlay .panel{margin:0}
 .status{flex:0 0 auto;text-align:center;font-size:15px;font-weight:bold;color:#e6c877;padding:5px 0 3px;min-height:26px}
+.status.trump-choice{font-size:14.5px;line-height:1.3;padding:6px 8px 4px}
 .status .err{display:block;margin:0;font-weight:normal}
 .actions{flex:0 0 auto;min-height:52px;display:flex;flex-direction:column;justify-content:center}
 .bidrow{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:7px;background:rgba(23,18,8,.97);border:1px solid #8a713f;border-radius:14px}
@@ -81,6 +85,7 @@ button{font-family:inherit;cursor:pointer}
 .choice-row{display:grid;grid-template-columns:1fr 1fr;gap:7px}
 .choice-row button{padding:12px 6px;font-size:16px;border-radius:10px;border:1px solid #8a713f;color:#fff;font-weight:bold}
 .suit-rot{background:#7a1d12}.suit-blau{background:#173d63}.suit-gruen{background:#1e4d24}.suit-gelb{background:#8a6a10}
+.suit-none{background:#2a2113;grid-column:1/-1}
 .dieb-row{text-align:center;font-size:13px;color:#e6c877}
 .dieb-row .choice-row{margin-top:5px}
 .hand{flex:0 0 auto;display:flex;justify-content:center;align-items:flex-end;padding-top:8px;min-height:128px}
@@ -253,6 +258,7 @@ body.menu-bg label{font-size:15px;letter-spacing:.4px}
   .roundbox{font-size:11px;padding:4px 5px}
   .trumpbox{font-size:11.5px;padding:2px 5px 2px 2px;gap:3px}
   .trumpbox img{width:24px}
+  .trumpbox.choice img{width:34px}
   .iconbtn{padding:5px 5px;font-size:12px}
   .iconbtn svg{width:15px;height:15px}
 }

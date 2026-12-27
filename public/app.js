@@ -415,11 +415,34 @@ function renderLobby() {
   bindShare(); bindQuit();
   const st = $('#start'); if (st) st.onclick = () => act({ type:'start' });
 }
+// Trumpfwahl: Grund anzeigen, damit klar ist, WARUM jemand die Farbe
+// bestimmen darf (Dennis fragte genau das bei aufgedecktem Magier).
+// Hausregel: Geber-Wahl nur bei Wolke/Jongleur, Werwolf-Spieler wählt
+// selbst (auch kein Trumpf), sonst gibt es gar keine Wahl.
+function trumpChoiceCardId() {
+  if (state.phase !== 'trumpChoice') return state.trumpCard;
+  if (state.pending && state.pending.reason === 'werwolf') return 'sonder-werwolf';
+  return state.trumpCard;
+}
+function trumpChoiceText() {
+  const seat = state.pending.seat, me = state.mySeat;
+  const name = state.players[seat].name;
+  if (state.pending.reason === 'werwolf')
+    return seat === me ? 'Du hast den Werwolf und bestimmst den Trumpf – oder kein Trumpf.'
+      : `${name} hat den Werwolf und bestimmt den Trumpf.`;
+  const c = CARDS[state.trumpCard];
+  if (!c) return seat === me ? 'Du bestimmst den Trumpf!' : `${name} bestimmt den Trumpf …`;
+  if (seat === me)
+    return c.special === 'wolke'
+      ? 'Trumpfkarte ist die Wolke – als Geber bestimmst du die Trumpffarbe.'
+      : 'Trumpfkarte ist der Jongleur – als Geber bestimmst du die Trumpffarbe.';
+  return `${name} bestimmt den Trumpf (${c.name} aufgedeckt).`;
+}
 function statusText() {
   if (state.paused) return '⏸ Pause – Weiter tippen, wenn alle bereit sind.';
   const me = state.mySeat, cur = state.players[state.current];
   switch (state.phase) {
-    case 'trumpChoice': return state.pending.seat===me ? 'Du bestimmst den Trumpf!' : `${state.players[state.pending.seat].name} bestimmt den Trumpf …`;
+    case 'trumpChoice': return trumpChoiceText();
     case 'bidding': return state.current===me ? 'Wie viele Stiche machst du?' : `${cur.name} sagt an …`;
     case 'playing': return state.current===me ? 'Du bist dran – Karte antippen spielt sie direkt!' : `${cur.name} legt …`;
     case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${state.players[state.pending.seat].name} tauscht eine Karte …`;
@@ -448,10 +471,18 @@ function renderGame() {
   const bidsSum = state.players.reduce((s,p)=>s+(p.bid||0),0);
   const forehead = state.round===1 && ['bidding','trumpChoice'].includes(state.phase);
   const playOf = seat => state.trick.find(x => x.seat === seat);
+  // Bei der Trumpfwahl die auslösende Karte größer + mit Namen zeigen,
+  // statt nur „Kein Trumpf“ neben einem Mini-Bild.
+  const choosing = state.phase === 'trumpChoice';
+  const trumpDisplayId = trumpChoiceCardId();
+  const trumpDisplayCard = trumpDisplayId ? CARDS[trumpDisplayId] : null;
+  const trumpLabel = choosing && trumpDisplayCard
+    ? (trumpDisplayCard.kind === 'zauberer' ? 'Magier' : trumpDisplayCard.name)
+    : (state.trump ? SUIT_LABEL[state.trump] : 'Kein Trumpf');
   let html = `<div class="topbar">
     <div class="roundbox">R${state.round}/${state.totalRounds} · <span class="ansagen ${bidsSum>state.round?'over':''}">Ansagen ${bidsSum}/${state.round}</span></div>
-    <div class="trumpbox">${state.trumpCard?`<img src="${cardImg(state.trumpCard)}" alt="">`:''}
-      <span>${state.trump?SUIT_LABEL[state.trump]:'Kein Trumpf'}</span></div>
+    <div class="trumpbox ${choosing?'choice':''}">${trumpDisplayId?`<img src="${cardImg(trumpDisplayId)}" alt="${esc(trumpLabel)}">`:''}
+      <span>${esc(trumpLabel)}</span></div>
     <button class="iconbtn" id="scores" title="Punkte">🏆</button>
     <button class="iconbtn" id="lasttrick" title="Letzter Stich" aria-label="Letzter Stich"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="11" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" transform="rotate(8 13.5 10.5)"/><rect x="4" y="6" width="11" height="15" rx="2" fill="#241b0d" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 10.2a3.4 3.4 0 1 1-3 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6.2 11.2l3.2 3.6 3.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(-.6 -.4)"/></svg></button>
     <button class="iconbtn" id="rules" title="Regeln">📖</button>
@@ -485,11 +516,12 @@ function renderGame() {
   if (state.phase==='roundEnd' || state.phase==='gameEnd')
     html += `<div class="table-overlay">${scoreTable()}</div>`;
   html += `</div>
-  <div class="status">${esc(statusText())}<span class="err" id="err"></span></div>
+  <div class="status ${state.phase==='trumpChoice'?'trump-choice':''}">${esc(statusText())}<span class="err" id="err"></span></div>
   <div class="actions">`;
   // Aktionen – fester Bereich, immer sichtbar
   if (state.phase==='trumpChoice' && state.pending.seat===state.mySeat) {
-    html += `<div class="choice-row">${Object.keys(SUIT_LABEL).map(s=>`<button class="suit-${s}" data-trump="${s}">Trumpf ${SUIT_LABEL[s]}</button>`).join('')}</div>`;
+    html += `<div class="choice-row">${Object.keys(SUIT_LABEL).map(s=>`<button class="suit-${s}" data-trump="${s}">Trumpf ${SUIT_LABEL[s]}</button>`).join('')}${
+      state.pending.reason==='werwolf' ? '<button class="suit-none" data-trump="none">Kein Trumpf</button>' : ''}</div>`;
   } else if (state.phase==='bidding' && state.current===state.mySeat) {
     html += `<div class="bidrow">${Array.from({length:state.round+1},(_,v)=>
       `<button class="bidbtn" data-bid="${v}" ${v===state.forbiddenBid?'disabled title="Geht genau auf – verboten"':''}>${v}</button>`).join('')}</div>`;
