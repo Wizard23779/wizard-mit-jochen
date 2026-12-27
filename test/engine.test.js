@@ -164,4 +164,17 @@ function scenario(hands, plays, trump='rot') {
   console.log('OK komplette Basis-Partie 3 Spieler, 20 Runden');
 }
 
+{ // Keine Extra-Info bei Drache/Fee/Zauberer/Narr; Aktionskarte mit Pause vor Ansage
+  const t = scenario([['sonder-drache','rot-02'],['sonder-fee','rot-03'],['blau-zauberer','rot-04'],['gruen-narr','rot-05']],
+    [[0,'sonder-drache'],[1,'sonder-fee'],[2,'blau-zauberer']]);
+  assert.strictEqual(t.events.length, 0, 'Drache/Fee/Zauberer ohne Ansage-Toast');
+  const w = scenario([['sonder-wolke','rot-02'],['blau-03','blau-04'],['gruen-03','gruen-04']],
+    [[0,'sonder-wolke','rot']]);
+  assert.strictEqual(w.events.length, 1);
+  assert.strictEqual(w.events[0].delay, E.ACTION_DELAY, 'Wolke: Pause vor der Ansage');
+  assert.ok(w.events[0].delay >= 1500 && w.events[0].delay <= 2000);
+  assert.strictEqual(w.events[0].duration, 5400, 'Ansagedauer bleibt 5,4 s');
+  assert.strictEqual(w.events[0].showCard, false, 'gespielte Karte nicht groß im Toast');
+  console.log('OK keine Toasts bei Drache/Fee/Zauberer, Wolke mit Ansage-Pause');
+}
 console.log('Alle Engine-Tests bestanden.');

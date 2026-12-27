@@ -40,11 +40,27 @@ function seatOf(t, tok) {
 // Client-Polling den Takt bei Bedarf neu (siehe GET unten).
 const BOT_MS = +process.env.SHADOWTRICK_BOT_MS || 2600; // nur für Tests verkürzbar
 const FAST = BOT_MS < 2600;
+// Wartezeit für neue Ansagen: erst Karte auf dem Tisch sehen (delay),
+// dann Ansage lesen (duration). Mehrere Ansagen hintereinander summieren sich.
+function announceWait(t, beforeSeq) {
+  if (FAST) return BOT_MS;
+  const fresh = t.events.filter(ev => ev.id > beforeSeq);
+  if (!fresh.length) return BOT_MS;
+  return Math.max(BOT_MS, fresh.reduce((sum, ev) => sum + (ev.delay || 0) + (ev.duration || 5400), 0));
+}
+function holdForAnnouncements(t, beforeSeq) {
+  const wait = announceWait(t, beforeSeq);
+  if (!FAST && t.eventSeq > beforeSeq) t._holdUntil = Date.now() + wait;
+  return wait;
+}
 function schedule(t) {
   if (t._timer) return;
   const arm = (fn, ms, kind) => { t._timerKind = kind; t._timer = setTimeout(fn, ms); };
   const step = () => {
     t._timer = null; t._timerKind = null;
+    // Ansage läuft noch (Pause + Anzeige): Bots warten, bis man sie gelesen hat.
+    const holdLeft = FAST ? 0 : (t._holdUntil || 0) - Date.now();
+    if (holdLeft > 50) { arm(step, holdLeft, 'step'); return; }
     try {
       if (t.phase === 'trickEnd') {
         arm(() => {
@@ -57,10 +73,7 @@ function schedule(t) {
       const before = t.eventSeq;
       if (E.botStep(t)) {
         t._botErrors = 0;
-        const ev = t.events[t.events.length-1];
-        const wait = FAST ? BOT_MS
-          : (t.eventSeq > before && ev && ev.duration > BOT_MS) ? ev.duration : BOT_MS;
-        arm(step, wait, 'step');
+        arm(step, holdForAnnouncements(t, before), 'step');
       }
     } catch (e) {
       console.error('bot', e.message);
@@ -109,6 +122,7 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         const seat = seatOf(t, b.token);
         if (seat === null) return json(res, 403, { error: 'Kein Platz an diesem Tisch.' });
+        const beforeSeq = t.eventSeq;
         switch (b.type) {
           case 'start': if (seat !== 0) throw new Error('Nur der Gastgeber startet.'); E.startGame(t); break;
           case 'chooseTrump': E.chooseTrump(t, seat, b.suit); break;
@@ -123,6 +137,7 @@ const server = http.createServer(async (req, res) => {
             E.nextRound(t); break;
           default: throw new Error('Unbekannte Aktion.');
         }
+        holdForAnnouncements(t, beforeSeq);
         touch(t);
         return json(res, 200, E.viewFor(t, seat));
       }

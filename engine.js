@@ -66,8 +66,10 @@ function createTable(opts = {}) {
   };
   return t;
 }
-function emit(t, text, cardId, big, duration) {
-  t.events.push({ id:++t.eventSeq, text, cardId:cardId||null, big:!!big, duration: duration||5400 });
+const ACTION_DELAY = 1800; // Karte erst auf dem Tisch sehen, dann Effekt-Ansage
+function emit(t, text, cardId, big, duration, delay, showCard) {
+  t.events.push({ id:++t.eventSeq, text, cardId:cardId||null, big:!!big, duration: duration||5400,
+    delay: delay||0, showCard: !!showCard });
   if (t.events.length > 30) t.events.splice(0, t.events.length-30);
 }
 function joinTable(t, name, token) {
@@ -113,15 +115,15 @@ function beginBidding(t, rng = Math.random) {
     t.werwolfDone = true;
     const taken = t.trumpCard || t.deck.pop();
     if (!taken) { // letztes Blatt komplett verteilt: Werwolf bleibt, Besitzer wählt Trumpf
-      emit(t, `Werwolf! ${holder.name} bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000);
+      emit(t, `Werwolf! ${holder.name} bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
       t.phase='trumpChoice'; t.pending={type:'trumpChoice', seat:holder.seat, reason:'werwolf'}; t.current=holder.seat; t.version++; return;
     }
     holder.hand = holder.hand.filter(id => id !== 'sonder-werwolf');
     if (taken) holder.hand.push(taken);
     t.trumpCard = 'sonder-werwolf'; t.trump = null;
     const takenCard = taken ? CARDS[taken] : null;
-    if (t.round === 1) emit(t, `Werwolf! ${holder.name} tauscht mit dem Stapel.`, 'sonder-werwolf', true, 6000);
-    else emit(t, `Werwolf! ${holder.name} nimmt ${cardLabel(takenCard)} vom Stapel.`, taken, true, 6000);
+    if (t.round === 1) emit(t, `Werwolf! ${holder.name} tauscht mit dem Stapel.`, 'sonder-werwolf', true, 6000, 0, true);
+    else emit(t, `Werwolf! ${holder.name} nimmt ${cardLabel(takenCard)} vom Stapel.`, taken, true, 6000, 0, true);
     if (takenCard && takenCard.kind === 'suit') t.trump = takenCard.suit;
     else { t.phase='trumpChoice'; t.pending={type:'trumpChoice', seat:holder.seat, reason:'werwolf'}; t.current=holder.seat; t.version++; return; }
   }
@@ -227,24 +229,23 @@ function playCard(t, seat, cardId, choice, rng = Math.random) {
   // Sofort-Effekte / Ansagen
   if (c.special === 'farbwechsel') {
     t.trump = choice; t.trumpViaFarbwechsel = true;
-    emit(t, `Farbwechsel! ${p.name} macht ${SUIT_LABEL[choice]} zum Trumpf.`, cardId);
+    emit(t, `Farbwechsel! ${p.name} macht ${SUIT_LABEL[choice]} zum Trumpf.`, cardId, false, 5400, ACTION_DELAY);
   } else if (c.special === 'bannkreis') {
     const dead = t.trick.filter(x=>x.cardId!==cardId && (CARDS[x.cardId].kind==='special'||CARDS[x.cardId].kind==='zauberer') && CARDS[x.cardId].special!=='farbwechsel')
       .map(x=>CARDS[x.cardId].name);
-    emit(t, dead.length ? `Bannkreis! ${p.name} zerstört: ${dead.join(', ')}.` : `Bannkreis! ${p.name} spielt die 3 in Trumpf.`, cardId);
-  } else if (c.special === 'drache') emit(t, `Drache! ${p.name} legt den Drachen.`, cardId);
-  else if (c.special === 'fee') emit(t, `Fee! ${p.name} legt die Fee – sie verliert gegen alles.`, cardId);
-  else if (c.special === 'bombe') emit(t, `Bombe! ${p.name} sprengt den Stich – niemand bekommt ihn.`, cardId);
-  else if (c.special === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen – wer den nächsten gewinnt, bekommt beide.`, cardId);
-  else if (c.special === 'umkehr') emit(t, `Umkehr! Der erste Narr gewinnt jetzt alles.`, cardId);
-  else if (c.special === 'gestaltenwandler') emit(t, `Gestaltenwandler! ${p.name} spielt ihn als ${choice==='zauberer'?'Zauberer':'Narr'}.`, cardId);
-  else if (c.special === 'jongleur') emit(t, `Jongleur! ${p.name} spielt 7½ in ${SUIT_LABEL[choice]}. Danach gibt jeder eine Karte nach links.`, cardId);
-  else if (c.special === 'wolke') emit(t, `Wolke! ${p.name} spielt 9½ in ${SUIT_LABEL[choice]} und darf danach die Ansage ändern.`, cardId);
+    emit(t, dead.length ? `Bannkreis! ${p.name} zerstört: ${dead.join(', ')}.` : `Bannkreis! ${p.name} spielt die 3 in Trumpf.`, cardId, false, 5400, ACTION_DELAY);
+  }
+  else if (c.special === 'bombe') emit(t, `Bombe! ${p.name} sprengt den Stich – niemand bekommt ihn.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen – wer den nächsten gewinnt, bekommt beide.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'umkehr') emit(t, `Umkehr! Der erste Narr gewinnt jetzt alles.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'gestaltenwandler') emit(t, `Gestaltenwandler! ${p.name} spielt ihn als ${choice==='zauberer'?'Zauberer':'Narr'}.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'jongleur') emit(t, `Jongleur! ${p.name} spielt 7½ in ${SUIT_LABEL[choice]}. Danach gibt jeder eine Karte nach links.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'wolke') emit(t, `Wolke! ${p.name} spielt 9½ in ${SUIT_LABEL[choice]} und darf danach die Ansage ändern.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'dieb') {
     const canSwap = p.hand.length > 0 && t.players.some(x => x.seat !== seat && x.hand.length > 0);
-    if (!canSwap) emit(t, `Dieb! ${p.name} spielt die 7 in Trumpf – zum Tauschen ist nix mehr da.`, cardId);
+    if (!canSwap) emit(t, `Dieb! ${p.name} spielt die 7 in Trumpf – zum Tauschen ist nix mehr da.`, cardId, false, 5400, ACTION_DELAY);
     else {
-      emit(t, `Dieb! ${p.name} spielt die 7 in Trumpf und tauscht eine Karte.`, cardId);
+      emit(t, `Dieb! ${p.name} spielt die 7 in Trumpf und tauscht eine Karte.`, cardId, false, 5400, ACTION_DELAY);
       t.phase = 'diebChoice'; t.pending = { type:'dieb', seat }; t.version++; return;
     }
   }
@@ -429,4 +430,4 @@ function viewFor(t, seat) {
 }
 module.exports = { SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, collectTrick, wolkeAdjust,
-  jongleurPass, botStep, viewFor, trickResult };
+  jongleurPass, botStep, viewFor, trickResult, ACTION_DELAY };

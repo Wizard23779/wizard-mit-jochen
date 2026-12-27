@@ -13,8 +13,8 @@ const MODES = {
 };
 let tableId = new URLSearchParams(location.search).get('t');
 let token = tableId ? localStorage.getItem('wiz-token-' + tableId) : null;
-let state = null, pollTimer = null, shownEvents = new Set(), toastQueue = [], toastBusy = false;
-let lastVersion = -1;
+let state = null, pollTimer = null, shownEvents = new Set(), toastQueue = [], toastBusy = false, toastTimer = null;
+let lastVersion = -1, eventsReady = false;
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cardImg = id => `/cards/${id}.webp`;
@@ -113,15 +113,16 @@ function home() {
   };
   $('#rules').onclick = showRules;
 }
-function showRules() {
-  modal(`<h2>Regeln kurz &amp; knapp</h2>
-  <p style="text-align:left">Ansagen, wie viele Stiche du machst. Richtig: 20 Punkte + 10 pro Stich. Falsch: −10 pro Stich daneben.</p>
-  <p style="text-align:left"><b>+1/−1-Regel:</b> Die Ansagen dürfen nicht genau aufgehen, der Letzte muss ausweichen. <b>Runde 1:</b> kein Trumpf, Karte an der Stirn – du siehst nur die anderen.</p>
-  <p style="text-align:left"><b>Sonderkarten:</b> Drache schlägt alles, Fee verliert gegen alles, Bombe sprengt den Stich, Werwolf tauscht mit der Trumpfkarte, Jongleur 7½ (danach Karte nach links geben), Wolke 9½ (Ansage ±1), Gestaltenwandler als Zauberer oder Narr, Bannkreis ist die 3 in Trumpf und zerstört alle Sonderkarten und Zauberer, Umkehr lässt den ersten Narren alles gewinnen, Farbwechsel ändert den Trumpf, Nebel lässt den Stich liegen (nächster Gewinner bekommt beide), Dieb ist die 7 in Trumpf und tauscht eine Karte mit einem Mitspieler.</p>
-  <p style="text-align:left"><b>Spielmodi:</b> Basis = nur Zauberer &amp; Narr, Jubiläum = 7 Original-Sonderkarten, Großes Deck = alle 12, oder eigene Auswahl.</p>
-  <button class="btn" onclick="closeModal()">Alles klar</button>`);
+let rulesHtml = null;
+async function showRules() {
+  if (!rulesHtml) {
+    try { rulesHtml = await (await fetch('/anleitung.html')).text(); }
+    catch { rulesHtml = '<p>Anleitung konnte nicht geladen werden.</p>'; }
+  }
+  modal(`<div class="rules">${rulesHtml}</div>
+    <button class="btn rules-close" onclick="closeModal()">Alles klar</button>`, 'rules-modal');
 }
-function modal(html) { const m = $('#modal'); m.innerHTML = `<div class="modal-box">${html}</div>`; m.classList.remove('hidden'); }
+function modal(html, cls) { const m = $('#modal'); m.innerHTML = `<div class="modal-box ${cls||''}">${html}</div>`; m.classList.remove('hidden'); }
 window.closeModal = () => $('#modal').classList.add('hidden');
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
@@ -131,7 +132,9 @@ function startPolling() {
   const tick = async () => {
     try {
       const s = await api(`/api/tables/${tableId}?token=${token || ''}`);
-      for (const ev of s.events) if (!shownEvents.has(ev.id)) { shownEvents.add(ev.id); toastQueue.push(ev); }
+      // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
+      if (!eventsReady) { eventsReady = true; for (const ev of s.events) shownEvents.add(ev.id); }
+      else queueEvents(s);
       if (s.version !== lastVersion) { lastVersion = s.version; state = s; render(); }
       else state = s;
       pumpToast();
@@ -141,18 +144,27 @@ function startPolling() {
   };
   tick(); pollTimer = setInterval(tick, 900);
 }
+function queueEvents(s) {
+  for (const ev of (s.events || [])) if (!shownEvents.has(ev.id)) { shownEvents.add(ev.id); toastQueue.push(ev); }
+}
 function pumpToast() {
   if (toastBusy || !toastQueue.length) return;
   const ev = toastQueue.shift(); toastBusy = true;
   const t = $('#toast');
-  t.innerHTML = `${ev.cardId ? `<img src="${cardImg(ev.cardId)}" alt="">` : ''}<div class="ttext">${esc(ev.text)}</div>`;
-  t.classList.remove('hidden');
-  const done = () => { t.classList.add('hidden'); toastBusy = false; pumpToast(); };
-  const timer = setTimeout(done, ev.duration || 5400);
-  t.onclick = () => { clearTimeout(timer); done(); };
+  // Gespielte Karten werden nicht groß gezeigt – nur Text-Ansage.
+  // Ausnahme Werwolf: die genommene Karte wird gezeigt (wird nicht ausgespielt).
+  const show = () => {
+    t.innerHTML = `${ev.showCard && ev.cardId ? `<img src="${cardImg(ev.cardId)}" alt="">` : ''}<div class="ttext">${esc(ev.text)}</div>`;
+    t.classList.remove('hidden');
+    toastTimer = setTimeout(done, ev.duration || 5400);
+  };
+  const done = () => { clearTimeout(toastTimer); t.classList.add('hidden'); toastBusy = false; pumpToast(); };
+  t.onclick = done;
+  // Aktionskarte erst auf dem Tisch sehen lassen, dann kommt die Ansage.
+  if (ev.delay) toastTimer = setTimeout(show, ev.delay); else show();
 }
 async function act(body) {
-  try { state = await post(`/api/tables/${tableId}/action`, { token, ...body }); lastVersion = state.version; render(); }
+  try { state = await post(`/api/tables/${tableId}/action`, { token, ...body }); lastVersion = state.version; queueEvents(state); render(); pumpToast(); }
   catch (e) { showErr(e); }
 }
 // Tisch lokal verlassen: Server-Tisch bleibt für die anderen bestehen.
@@ -160,8 +172,8 @@ function leaveGame(ask = true) {
   const go = () => {
     clearInterval(pollTimer);
     if (tableId) localStorage.removeItem('wiz-token-' + tableId);
-    tableId = null; token = null; state = null; lastVersion = -1;
-    shownEvents.clear(); toastQueue = []; toastBusy = false;
+    tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
+    shownEvents.clear(); toastQueue = []; toastBusy = false; clearTimeout(toastTimer);
     $('#toast').classList.add('hidden'); closeModal();
     history.replaceState(null, '', '/');
     home(); showIntro(); // Beenden führt zurück aufs Intro, Tippen geht ins Hauptmenü
@@ -370,9 +382,10 @@ function renderGame() {
     html += `<div class="hand forehead-own"><div class="hcard static"><img src="/cards/rueckseite.webp" alt=""></div></div>`;
   } else {
     const count = me.hand.length;
-    const step = count > 1 ? Math.min(68, (Math.min(innerWidth, 560) - 82) / (count - 1)) : 68;
+    const cardW = innerHeight <= 760 ? 78 : 86;
+    const step = count > 1 ? Math.min(cardW, (Math.min(innerWidth, 560) - cardW - 8) / (count - 1)) : cardW;
     html += `<div class="hand">${me.hand.map((id,i)=>`
-      <button class="hcard ${state.legal.includes(id)?'legal':''}" data-card="${id}" style="${i?`margin-left:${(step-66).toFixed(1)}px`:''}">
+      <button class="hcard ${state.legal.includes(id)?'legal':''}" data-card="${id}" style="${i?`margin-left:${(step-cardW).toFixed(1)}px`:''}">
         <img src="${cardImg(id)}" alt="${esc(cardLabel(id))}">
         ${me.newCardId===id?'<span class="newbadge">NEU</span>':''}
       </button>`).join('')}</div>`;

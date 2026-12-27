@@ -1,11 +1,11 @@
-# Wizard mit Jochen – eigene App (PWA)
+# SHADOWTRICK – Das dunkle Stichspiel (PWA)
 
 Eigenständige Web-App außerhalb von Muse, damit Mehrspieler über einen
-Einladungslink auf mehreren Handys sauber läuft. Dunkler Wizard-Stil,
-Dennis' 72 Karten, alle Hausregeln (Bannkreis, Umkehr, Farbwechsel, Nebel,
+Einladungslink auf mehreren Handys sauber läuft. Dunkler Stil,
+72 Karten, alle Hausregeln (Bannkreis, Umkehr, Farbwechsel, Nebel,
 Dieb, +1/−1-Regel, Stirn-Karten in Runde 1).
 Spielmodi beim Tisch decken: Basis (60 Karten, nur Zauberer & Narr),
-Jubiläum (67, 7 Sonderkarten), Dennis' Deck (72, alle 12) oder eigene
+Jubiläum (67, 7 Sonderkarten), Großes Deck (72, alle 12) oder eigene
 Auswahl der Sonderkarten; Rundenzahl passt sich der Deckgröße an.
 Tischansicht wie am echten Kartentisch (oben/rechts/unten/links),
 Spielansicht ohne Scrollen.
@@ -59,8 +59,8 @@ GitHub-Repository mit diesem Ordner.
   nach Server-Neustart sind Tische weg.
 - Kein Login: Wer den Einladungslink hat, kann Platz nehmen. Link nur an
   Mitspieler schicken.
-- Rechtlich: Für den privaten Kreis gedacht. Für Verkauf/Store müsste der
-  Name „Wizard“ runter (siehe Absprache mit Jochen).
+- Name, Kartenbilder, Texte und Zusatz-Sonderkarten sind eigene
+  Schöpfungen für dieses Spiel (siehe Anleitung in der App).
 
 ## Technik
 - `engine.js` – komplette Spiel-Logik (Regeln, Bots), ohne Abhängigkeiten.
