@@ -378,4 +378,99 @@ function scenario(hands, plays, trump='rot') {
   console.log('OK Hausregel Trumpf: Wolke/Jongleur Geber-Wahl, Werwolf eigene Wahl, sonst kein Trumpf + Info');
 }
 
+{ // Werwolf: genommene Karte als NEU markiert + private Info nur für Besitzer
+  // Wie oben: Index 71 = erste ausgeteilte Karte (Platz 0), Trumpfkarte Index 65 (Wolke)
+  function werwolfRound(round) {
+    const t = E.createTable({ playerCount: 3, hostToken: 'h' });
+    t.players.forEach(p => { p.claimed = true; });
+    t.round = round - 1; t.dealer = 2;
+    let i = 71;
+    const swapAt = 71, desiredIdx = 63; // Werwolf
+    const rng = () => { const j = i === swapAt ? desiredIdx : i; const v = (j + 0.5) / (i + 1); i--; return v; };
+    E.nextRound(t, rng);
+    return t;
+  }
+  const t = werwolfRound(2);
+  assert.strictEqual(t.pending.reason, 'werwolf');
+  assert.ok(t.players[0].hand.includes('sonder-wolke'), 'Wolke genommen');
+  assert.strictEqual(t.players[0].newCardId, 'sonder-wolke', 'NEU-Markierung auf genommener Karte');
+  assert.strictEqual(E.viewFor(t, 0).players[0].newCardId, 'sonder-wolke', 'Besitzer sieht NEU');
+  assert.strictEqual(E.viewFor(t, 1).players[0].newCardId, null, 'andere sehen keine Markierung');
+  const priv = E.viewFor(t, 0).events.filter(ev => ev.text.includes('Du nimmst'));
+  assert.strictEqual(priv.length, 1, 'private Werwolf-Info für Besitzer');
+  assert.ok(priv[0].text.includes('Wolke') && priv[0].text.includes('NEU'), 'Info benennt Karte + NEU');
+  assert.ok(!E.viewFor(t, 1).events.some(ev => ev.text.includes('Du nimmst')), 'private Info nicht für andere');
+  assert.ok(E.viewFor(t, 1).events.some(ev => ev.text.includes('nimmt Wolke')), 'andere sehen kurz die genommene Karte');
+  // Runde 1 (Stirn-Karte): keine Namens-Info an Besitzer, NEU erst bei offener Hand
+  const t1 = werwolfRound(1);
+  assert.strictEqual(t1.pending.reason, 'werwolf');
+  assert.ok(!E.viewFor(t1, 0).events.some(ev => ev.text.includes('Du nimmst')), 'Runde 1: eigene Karte bleibt geheim');
+  assert.strictEqual(E.viewFor(t1, 0).players[0].newCardId, null, 'Runde 1: NEU verdeckt');
+  assert.strictEqual(E.viewFor(t1, 0).players[0].hand.length, 0, 'Runde 1: Hand verdeckt');
+  console.log('OK Werwolf: NEU-Markierung + private Info, Runde 1 bleibt verdeckt');
+}
+
+{ // Bots schlauer: gezielte Entscheidungen
+  function botScen(hands, trick, bids, tricks, trump='gruen', pot=0) {
+    const t = E.createTable({ playerCount: hands.length, hostToken: 'h' });
+    t.phase='playing'; t.round=5; t.trump=trump; t.pot=pot; t.current=hands.length-1; t.leader=0;
+    t.players.forEach((p,i)=>{ p.claimed=true; p.hand=[...hands[i]]; p.bid=bids[i]; p.tricks=tricks[i]; });
+    t.trick=trick; t.playedCards=trick.map(x=>x.cardId);
+    return t;
+  }
+  const last = hands => hands.length-1;
+  // Ansage erfüllt: Magier nicht verballern, klein abwerfen
+  let hands=[['blau-02'],['blau-03'],['rot-zauberer','rot-02']];
+  let t=botScen(hands,[{seat:0,cardId:'rot-13'},{seat:1,cardId:'rot-03'}],[1,0,1],[0,0,1]);
+  assert.strictEqual(E.botPlay(t,last(hands),rng(1)).cardId,'rot-02','Bot duckt mit erfüllter Ansage statt Magier');
+  // Stich muss her: billigste Gewinnkarte, Magier sparen
+  hands=[['blau-02'],['blau-03'],['rot-11','rot-zauberer']];
+  t=botScen(hands,[{seat:0,cardId:'rot-10'},{seat:1,cardId:'rot-03'}],[0,0,2],[0,0,0]);
+  assert.strictEqual(E.botPlay(t,last(hands),rng(1)).cardId,'rot-11','Bot gewinnt billig statt mit Magier');
+  // Bannkreis gegen Drache, wenn Stich gebraucht wird
+  hands=[['blau-02'],['blau-03'],['sonder-bannkreis','rot-02']];
+  t=botScen(hands,[{seat:0,cardId:'sonder-drache'},{seat:1,cardId:'rot-03'}],[1,0,1],[0,0,0]);
+  assert.strictEqual(E.botPlay(t,last(hands),rng(1)).cardId,'sonder-bannkreis','Bot nutzt Bannkreis gegen Drache');
+  // Bombe, um Nebel-Pott zu verweigern, wenn Ansage erfüllt
+  hands=[['blau-02'],['blau-03'],['sonder-bombe','rot-zauberer']];
+  t=botScen(hands,[{seat:0,cardId:'rot-13'},{seat:1,cardId:'rot-03'}],[1,0,1],[0,0,1],'gruen',1);
+  assert.strictEqual(E.botPlay(t,last(hands),rng(1)).cardId,'sonder-bombe','Bot sprengt Pott mit Bombe');
+  // Farbwechsel auf eigene starke Farbe
+  hands=[['blau-02'],['blau-03'],['sonder-farbwechsel','blau-13','blau-12']];
+  t=botScen(hands,[{seat:0,cardId:'rot-13'},{seat:1,cardId:'rot-03'}],[0,0,2],[0,0,0]);
+  const fw=E.botPlay(t,last(hands),rng(1));
+  assert.strictEqual(fw.cardId,'sonder-farbwechsel'); assert.strictEqual(fw.choice,'blau','Farbwechsel auf eigene Stärke');
+  console.log('OK Bot-Entscheidungen: ducken, billig gewinnen, Bannkreis, Bombe, Farbwechsel');
+}
+{ // Bot-Simulation: alle Modi/Spielerzahlen ohne Hänger + neue Bots schlagen alte
+  function playBotGame(seed, playerCount, mode, styles) {
+    const t=E.createTable({playerCount,mode,hostToken:'h'});
+    const r=rng(seed);
+    t.players[0].claimed=false;
+    E.startGame(t,r);
+    t.players.forEach((p,i)=>{ p.isBot=true; p.botStyle=styles[i%styles.length]; });
+    let guard=0;
+    while (t.phase!=='gameEnd' && guard++<50000) {
+      if (E.botStep(t,r)) continue;
+      if (t.phase==='trickPause') E.finishTrick(t);
+      else if (t.phase==='trickEnd') E.collectTrick(t,r);
+      else if (t.phase==='roundEnd') E.nextRound(t,r);
+      else throw new Error('Bot-Spiel hängt: '+t.phase);
+    }
+    assert.strictEqual(t.phase,'gameEnd','Bot-Spiel muss enden');
+    return t;
+  }
+  for (const mode of ['basis','jubilaeum','dennis','custom'])
+    for (const n of [3,4,5,6]) playBotGame(1234+n, n, mode, ['new']);
+  // Neu gegen alt, Sitzrotation gegen Platzvorteil (deterministisch)
+  let newScore=0, oldScore=0, newN=0, oldN=0;
+  for (let g=0; g<40; g++) {
+    const styles=['new','old','new','old'].map((_,i)=>['new','old','new','old'][(i+g)%4]);
+    const t=playBotGame(1000+g*7919, 4, 'dennis', styles);
+    t.players.forEach(p=>{ if(p.botStyle==='new'){newScore+=p.score;newN++;} else {oldScore+=p.score;oldN++;} });
+  }
+  console.log(`OK Bot-Simulation alle Modi/Spielerzahlen; neu Ø ${(newScore/newN).toFixed(1)} vs. alt Ø ${(oldScore/oldN).toFixed(1)} Punkte (40 Spiele)`);
+  assert.ok(newScore/newN > oldScore/oldN + 20, 'neue Bots müssen alte deutlich schlagen');
+}
+
 console.log('Alle Engine-Tests bestanden.');
