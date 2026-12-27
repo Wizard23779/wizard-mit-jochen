@@ -1,0 +1,23 @@
+name: App entpacken
+on:
+  push:
+    paths:
+      - app.zip
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ZIP entpacken
+        run: |
+          unzip -o app.zip
+          rm app.zip
+      - name: Entpackte Dateien committen
+        run: |
+          git config user.name "Jochen"
+          git config user.email "dennis.fricke@mail.de"
+          git add -A
+          git commit -m "Wizard-App hochgeladen" || echo "Nichts zu committen"
+          git push
