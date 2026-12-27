@@ -197,4 +197,53 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(t.events[0].duration, 6000, 'Gewinner-Ansage bleibt 6 s');
   console.log('OK Stichende-Pause: erst liegen, dann Gewinner-Ansage');
 }
+{ // Bombe: niemand bekommt den Stich, höchster Spieler OHNE Bombe spielt aus
+  // Bombe-Spieler (1) ist nicht der höchste – Rot 13 (0) hätte gewonnen
+  const t = scenario([['rot-13','blau-02'],['sonder-bombe','blau-03'],['rot-02','blau-04']],
+    [[0,'rot-13'],[1,'sonder-bombe'],[2,'rot-02']], 'gruen');
+  assert.strictEqual(t.lastTrick.winner, null, 'Bombe: kein Gewinner');
+  assert.strictEqual(t.lastTrick.reason, 'bombe');
+  E.collectTrick(t, rng(3));
+  assert.ok(t.players.every(p => p.tricks === 0), 'Bombe: Stich zählt für niemanden');
+  assert.strictEqual(t.leader, 0, 'höchster Spieler ohne Bombe spielt aus, nicht der Bombe-Spieler');
+  assert.strictEqual(t.current, 0);
+  console.log('OK Bombe: kein Stich, höchster ohne Bombe spielt aus');
+}
+{ // Bombe + Trumpf/Magier als höchste Karte
+  const t = scenario([['blau-13','gelb-02'],['sonder-bombe','gelb-03'],['rot-02','gelb-04']],
+    [[0,'blau-13'],[1,'sonder-bombe'],[2,'rot-02']], 'rot');
+  E.collectTrick(t, rng(3));
+  assert.strictEqual(t.leader, 2, 'Trumpf 2 hätte gewonnen und spielt aus');
+  const m = scenario([['blau-13','gelb-02'],['sonder-bombe','gelb-03'],['rot-13','gelb-04'],['gruen-zauberer','gelb-05']],
+    [[0,'blau-13'],[1,'sonder-bombe'],[2,'rot-13'],[3,'gruen-zauberer']], 'rot');
+  E.collectTrick(m, rng(3));
+  assert.strictEqual(m.leader, 3, 'Magier hätte gewonnen und spielt aus');
+  assert.ok(m.players.every(p => p.tricks === 0));
+  console.log('OK Bombe mit Trumpf/Magier als höchster Karte');
+}
+{ // Bombe + Fee/Drache und Umkehr: Wertung wie ohne Bombe
+  const t = scenario([['sonder-drache','gelb-02'],['sonder-fee','gelb-03'],['sonder-bombe','gelb-04']],
+    [[0,'sonder-drache'],[1,'sonder-fee'],[2,'sonder-bombe']]);
+  E.collectTrick(t, rng(3));
+  assert.strictEqual(t.leader, 1, 'Fee schlägt Drache – Fee-Spieler spielt aus');
+  const u = scenario([['blau-narr','gelb-02'],['sonder-drache','gelb-03'],['sonder-bombe','gelb-04'],['sonder-umkehr','gelb-05']],
+    [[0,'blau-narr'],[1,'sonder-drache'],[2,'sonder-bombe'],[3,'sonder-umkehr']]);
+  E.collectTrick(u, rng(3));
+  assert.strictEqual(u.leader, 0, 'Umkehr: erster Gaukler hätte gewonnen und spielt aus');
+  console.log('OK Bombe mit Fee/Drache und Umkehr');
+}
+{ // Nebel-Pott + Bombe: Bombe sprengt Stich UND Pott, höchster ohne Bombe spielt aus
+  const t = scenario(
+    [['sonder-nebel','rot-13','blau-05'],['blau-02','sonder-bombe','blau-03'],['gruen-02','rot-02','gruen-03']],
+    [[0,'sonder-nebel'],[1,'blau-02'],[2,'gruen-02']]);
+  E.collectTrick(t, rng(3));
+  assert.strictEqual(t.pot, 1, 'Nebel-Pott liegt');
+  E.playCard(t,0,'rot-13'); E.playCard(t,1,'sonder-bombe'); E.playCard(t,2,'rot-02');
+  E.finishTrick(t); E.collectTrick(t, rng(3));
+  assert.strictEqual(t.pot, 0, 'Bombe: Pott verfällt');
+  assert.ok(t.players.every(p => p.tricks === 0), 'Bombe: weder Stich noch Pott für jemanden');
+  assert.strictEqual(t.leader, 0, 'Rot 13 hätte gewonnen und spielt aus');
+  assert.strictEqual(t.current, 0);
+  console.log('OK Nebel-Pott + Bombe: Pott verfällt, höchster ohne Bombe spielt aus');
+}
 console.log('Alle Engine-Tests bestanden.');
