@@ -1,0 +1,10 @@
+const CACHE='wizard-v1';
+self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['/','/index.html','/app.js','/style.css','/cards.json','/manifest.webmanifest','/icon-192.png','/icon-512.png','/cards/rueckseite.webp'])).then(()=>self.skipWaiting()))});
+self.addEventListener('activate',e=>e.waitUntil(clients.claim()));
+self.addEventListener('fetch',e=>{
+  const u=new URL(e.request.url);
+  if(u.pathname.startsWith('/api/'))return; // Spielstand immer frisch vom Server
+  e.respondWith(caches.match(e.request).then(hit=>hit||fetch(e.request).then(r=>{
+    const copy=r.clone();caches.open(CACHE).then(c=>c.put(e.request,copy));return r;
+  }).catch(()=>caches.match('/index.html'))));
+});

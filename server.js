@@ -1,0 +1,134 @@
+'use strict';
+// Eigenständiger Wizard-Server: nur Node-Standardbibliothek (+ optional qrcode).
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const E = require('./engine');
+
+const PORT = process.env.PORT || 3000;
+const PUBLIC = path.join(__dirname, 'public');
+const tables = new Map();
+let QRCode = null;
+try { QRCode = require('qrcode'); } catch { /* QR optional, Link geht immer */ }
+
+const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css',
+  '.json':'application/json', '.webmanifest':'application/manifest+json', '.png':'image/png',
+  '.webp':'image/webp', '.svg':'image/svg+xml', '.ico':'image/x-icon' };
+
+function send(res, code, body, type) {
+  res.writeHead(code, { 'Content-Type': type || 'application/json; charset=utf-8', 'Cache-Control':'no-store' });
+  res.end(body);
+}
+function json(res, code, obj) { send(res, code, JSON.stringify(obj)); }
+function readBody(req) {
+  return new Promise(resolve => {
+    let d = ''; req.on('data', c => { d += c; if (d.length > 1e5) req.destroy(); });
+    req.on('end', () => { try { resolve(JSON.parse(d || '{}')); } catch { resolve({}); } });
+  });
+}
+const token = () => crypto.randomBytes(16).toString('hex');
+function seatOf(t, tok) {
+  if (!tok) return null;
+  const p = t.players.find(p => p.token && p.token === tok);
+  return p ? p.seat : null;
+}
+// Bot-Takt: ruhiges Tempo, Ansagen abwarten
+function schedule(t) {
+  if (t._timer) return;
+  const step = () => {
+    t._timer = null;
+    try {
+      if (t.phase === 'trickEnd') {
+        t._timer = setTimeout(() => { try { E.collectTrick(t); } catch {} schedule(t); }, 6000);
+        return;
+      }
+      const before = t.eventSeq;
+      if (E.botStep(t)) {
+        const ev = t.events[t.events.length-1];
+        const wait = (t.eventSeq > before && ev && ev.duration > 2600) ? ev.duration : 2600;
+        t._timer = setTimeout(step, wait);
+      }
+    } catch (e) { console.error('bot', e.message); }
+  };
+  t._timer = setTimeout(step, 900);
+}
+function touch(t) { t.lastSeen = Date.now(); schedule(t); }
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const parts = url.pathname.split('/').filter(Boolean);
+  try {
+    if (parts[0] === 'api') {
+      if (req.method === 'POST' && parts[1] === 'tables' && parts.length === 2) {
+        const b = await readBody(req);
+        const hostToken = token();
+        const t = E.createTable({ hostName: (b.name||'Dennis').slice(0,20), hostToken,
+          playerCount: b.playerCount, rounds: b.rounds });
+        tables.set(t.id, t); touch(t);
+        return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
+      }
+      const t = tables.get(parts[2]);
+      if (parts[1] === 'tables' && !t) return json(res, 404, { error: 'Tisch nicht gefunden. Link prüfen oder neuen Tisch decken.' });
+      if (req.method === 'GET' && parts.length === 3) {
+        const seat = seatOf(t, url.searchParams.get('token'));
+        return json(res, 200, E.viewFor(t, seat));
+      }
+      if (req.method === 'POST' && parts[3] === 'join') {
+        const b = await readBody(req);
+        const tok = token();
+        const p = E.joinTable(t, b.name, tok); touch(t);
+        return json(res, 200, { token: tok, seat: p.seat });
+      }
+      if (req.method === 'POST' && parts[3] === 'action') {
+        const b = await readBody(req);
+        const seat = seatOf(t, b.token);
+        if (seat === null) return json(res, 403, { error: 'Kein Platz an diesem Tisch.' });
+        switch (b.type) {
+          case 'start': if (seat !== 0) throw new Error('Nur der Gastgeber startet.'); E.startGame(t); break;
+          case 'chooseTrump': E.chooseTrump(t, seat, b.suit); break;
+          case 'bid': E.bid(t, seat, b.n); break;
+          case 'play': E.playCard(t, seat, b.cardId, b.choice); break;
+          case 'dieb': E.diebSwap(t, seat, b.target, b.giveCardId); break;
+          case 'wolke': E.wolkeAdjust(t, seat, b.delta); break;
+          case 'jongleur': E.jongleurPass(t, seat, b.cardId); break;
+          case 'collect': E.collectTrick(t); break;
+          case 'nextRound':
+            if (t.phase !== 'roundEnd') throw new Error('Runde läuft noch.');
+            E.nextRound(t); break;
+          default: throw new Error('Unbekannte Aktion.');
+        }
+        touch(t);
+        return json(res, 200, E.viewFor(t, seat));
+      }
+      if (req.method === 'GET' && parts[1] === 'qr') {
+        const text = url.searchParams.get('text') || '';
+        if (!QRCode || !text) return json(res, 501, { error: 'QR nicht verfügbar' });
+        const svg = await QRCode.toString(text, { type:'svg', margin:1, color:{ dark:'#111111', light:'#f5eeda' } });
+        return send(res, 200, svg, 'image/svg+xml');
+      }
+      return json(res, 404, { error: 'Nicht gefunden.' });
+    }
+    // Statische Dateien
+    let file = url.pathname === '/' ? '/index.html' : url.pathname;
+    const fp = path.normalize(path.join(PUBLIC, file));
+    if (!fp.startsWith(PUBLIC) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory()) {
+      // SPA-Fallback für Einladungslinks
+      const idx = path.join(PUBLIC, 'index.html');
+      return send(res, 200, fs.readFileSync(idx), MIME['.html']);
+    }
+    const ext = path.extname(fp);
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': file.startsWith('/cards/') ? 'public, max-age=604800' : 'no-cache' });
+    fs.createReadStream(fp).pipe(res);
+  } catch (e) {
+    json(res, 400, { error: e.message || 'Fehler' });
+  }
+});
+// Alte Tische aufräumen (6 Stunden ohne Aktivität)
+setInterval(() => { const now = Date.now();
+  for (const [id,t] of tables) if (now - (t.lastSeen||0) > 6*3600e3) { clearTimeout(t._timer); tables.delete(id); }
+}, 3600e3).unref();
+
+if (require.main === module) server.listen(PORT, () => console.log(`Wizard-App läuft auf Port ${PORT}`));
+module.exports = server;

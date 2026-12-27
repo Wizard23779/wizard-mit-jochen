@@ -1,0 +1,123 @@
+'use strict';
+const assert = require('assert');
+const E = require('../engine');
+// Deterministischer Zufall
+function rng(seed) { let s = seed; return () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648; }
+
+// 1) Komplette Partie: 4 Spieler, 1 Mensch simuliert + 3 Bots, volles Spiel (18 Runden)
+{
+  const t = E.createTable({ playerCount: 4, hostToken: 'h' });
+  const r = rng(42);
+  E.startGame(t, r);
+  let guard = 0;
+  while (t.phase !== 'gameEnd' && guard++ < 20000) {
+    if (E.botStep(t, r)) continue;
+    // Mensch (Platz 0) handelt wie ein Bot
+    if (t.phase === 'trumpChoice') E.chooseTrump(t, t.pending.seat, 'rot', r);
+    else if (t.phase === 'bidding') {
+      let n = Math.min(t.round, 1);
+      if (n === E.forbiddenBid(t)) n = n < t.round ? n + 1 : n - 1;
+      E.bid(t, t.current, n);
+    } else if (t.phase === 'playing') {
+      const legal = E.legalCards(t, t.current);
+      const id = legal[0], c = E.CARDS[id];
+      const choice = ['jongleur','wolke','farbwechsel'].includes(c.special) ? 'blau'
+        : c.special === 'gestaltenwandler' ? 'zauberer' : null;
+      E.playCard(t, t.current, id, choice, r);
+    } else if (t.phase === 'diebChoice') {
+      const seat = t.pending.seat;
+      const target = t.players.find(p => p.seat !== seat && p.hand.length);
+      E.diebSwap(t, seat, target.seat, t.players[seat].hand[0], r);
+    } else if (t.phase === 'wolkeChoice') E.wolkeAdjust(t, t.pending.seat, 1, r);
+    else if (t.phase === 'jongleurPass') {
+      const p = t.players.find(p => !(p.seat in t.pending.choices));
+      E.jongleurPass(t, p.seat, p.hand[0]);
+    } else if (t.phase === 'trickEnd') E.collectTrick(t, r);
+    else if (t.phase === 'roundEnd') E.nextRound(t, r);
+    else throw new Error('Phase hängt: ' + t.phase);
+  }
+  assert.strictEqual(t.phase, 'gameEnd', 'Partie muss enden');
+  assert.strictEqual(t.history.length, 18, '4 Spieler = 18 Runden');
+  console.log('OK komplette Partie 4 Spieler, Endstände:', t.players.map(p=>`${p.name} ${p.score}`).join(', '));
+}
+// 2) Spielerzahlen/Runden + kurze Variante
+for (const [n, rounds] of [[3,24],[4,18],[5,14],[6,12]]) {
+  const t = E.createTable({ playerCount: n, hostToken: 'h' });
+  assert.strictEqual(t.totalRounds, rounds);
+}
+assert.strictEqual(E.createTable({ playerCount: 4, rounds: 8, hostToken: 'h' }).totalRounds, 8);
+console.log('OK Rundenzahlen 24/18/14/12 + Kurzvariante');
+// 3) +1/−1-Regel
+{
+  const t = E.createTable({ playerCount: 3, hostToken: 'h' });
+  E.startGame(t, rng(7));
+  if (t.phase === 'trumpChoice') E.chooseTrump(t, t.pending.seat, 'rot', rng(7));
+  const order = [t.current, (t.current+1)%3, (t.current+2)%3];
+  E.bid(t, order[0], 0); E.bid(t, order[1], 0);
+  assert.strictEqual(E.forbiddenBid(t), 1, 'Ansage 1 geht genau auf');
+  assert.throws(() => E.bid(t, order[2], 1), /verboten/);
+  E.bid(t, order[2], 0);
+  console.log('OK +1/-1-Regel');
+}
+// 4) Gezielte Stich-Szenarien
+function scenario(hands, plays, trump='rot') {
+  const t = E.createTable({ playerCount: hands.length, hostToken: 'h' });
+  t.phase = 'playing'; t.round = hands[0].length; t.trump = trump; t.leader = 0; t.current = 0;
+  t.players.forEach((p,i)=>{ p.claimed=true; p.hand=[...hands[i]]; p.bid=0; });
+  for (const [seat,id,choice] of plays) { t.current = seat; E.playCard(t, seat, id, choice, rng(3)); }
+  return t;
+}
+{ // Nebel: Stich bleibt liegen, nächster Gewinner bekommt beide
+  const t = scenario([['sonder-nebel','rot-13'],['blau-02','blau-03'],['gruen-02','gruen-03']],
+    [[0,'sonder-nebel'],[1,'blau-02'],[2,'gruen-02']]);
+  assert.strictEqual(t.phase, 'trickEnd');
+  E.collectTrick(t, rng(3));
+  assert.strictEqual(t.pot, 1); assert.strictEqual(t.leader, 0);
+  E.playCard(t,0,'rot-13'); E.playCard(t,1,'blau-03'); E.playCard(t,2,'gruen-03');
+  E.collectTrick(t, rng(3));
+  assert.strictEqual(t.players[0].tricks, 2, 'Pott + Stich');
+  console.log('OK Nebel-Pott');
+}
+{ // Bannkreis zerstört Drache + Zauberer, zählt 3 Trumpf
+  const t = scenario([['sonder-drache'],['rot-zauberer'],['sonder-bannkreis']],
+    [[0,'sonder-drache'],[1,'rot-zauberer'],[2,'sonder-bannkreis']]);
+  assert.strictEqual(t.lastTrick.winner, 2);
+  console.log('OK Bannkreis zerstört Drache/Zauberer');
+}
+{ // Umkehr: erster Narr gewinnt gegen Drache
+  const t = scenario([['blau-narr'],['sonder-drache'],['sonder-umkehr']],
+    [[0,'blau-narr'],[1,'sonder-drache'],[2,'sonder-umkehr']]);
+  assert.strictEqual(t.lastTrick.winner, 0);
+  console.log('OK Umkehr');
+}
+{ // Farbwechsel rückwirkend
+  const t = scenario([['rot-05'],['blau-02'],['sonder-farbwechsel']],
+    [[0,'rot-05'],[1,'blau-02'],[2,'sonder-farbwechsel','blau']]);
+  assert.strictEqual(t.trump, 'blau'); assert.strictEqual(t.lastTrick.winner, 1);
+  console.log('OK Farbwechsel rückwirkend');
+}
+{ // Dieb: 7 Trumpf + Tausch, erhaltene Karte markiert
+  const t = scenario([['sonder-dieb','gruen-01'],['blau-09','blau-10'],['gelb-02','gelb-03']],
+    [[0,'sonder-dieb']]);
+  assert.strictEqual(t.phase, 'diebChoice');
+  E.diebSwap(t, 0, 1, 'gruen-01', rng(5));
+  assert.strictEqual(t.players[0].hand.length, 1); // Dieb gespielt, 1 abgegeben, 1 bekommen
+  assert.ok(t.players[0].newCardId, 'NEU-Markierung');
+  assert.ok(t.players[1].hand.includes('gruen-01'));
+  console.log('OK Dieb-Tausch');
+}
+{ // Jongleur 7,5 schlägt 7, verliert gegen 8; Wolke 9,5
+  const t = scenario([['rot-07'],['sonder-jongleur'],['rot-08']],
+    [[0,'rot-07'],[1,'sonder-jongleur','rot'],[2,'rot-08']]);
+  assert.strictEqual(t.lastTrick.winner, 2);
+  console.log('OK Jongleur-Wert');
+}
+{ // Hände anderer geheim, Stirn-Runde 1
+  const t = E.createTable({ playerCount: 4, hostToken: 'h' });
+  E.startGame(t, rng(11));
+  const v = E.viewFor(t, 0);
+  assert.strictEqual(v.players[0].hand.length, 0, 'eigene Stirn-Karte verdeckt');
+  assert.strictEqual(v.players[1].hand.length, 1, 'fremde Stirn-Karte sichtbar');
+  console.log('OK Stirn-Karten Runde 1');
+}
+console.log('Alle Engine-Tests bestanden.');
