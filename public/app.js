@@ -515,7 +515,7 @@ function renderGame() {
     <button class="iconbtn pause" id="pause" title="${state.paused?'Weiter':'Pause'}" aria-label="${state.paused?'Weiter':'Pause'}">${state.paused?'▶':'⏸'}</button>
     <button class="iconbtn quit" id="quit" title="Spiel beenden">✕</button>
   </div>
-  <div class="table">`;
+  <div class="table players-${n}">`;
   if (state.pot) html += `<div class="pot">🌫 Nebel-Pott: ${state.pot}</div>`;
   if (state.paused) html += `<div class="pause-overlay"><div class="pause-box">
     <div class="pause-title">⏸ Pause</div>
