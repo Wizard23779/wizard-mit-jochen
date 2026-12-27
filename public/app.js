@@ -114,6 +114,71 @@ function modeText(s) {
   return `${s.modeLabel} · ${s.deckSize} Karten${list ? ' · ' + list : ' · keine Sonderkarten'}`;
 }
 
+// ---------- App installieren (PWA) ----------
+let deferredInstallPrompt = null;
+let appInstalled = false;
+function isStandaloneApp() {
+  return appInstalled
+    || (window.matchMedia && matchMedia('(display-mode: standalone)').matches)
+    || navigator.standalone === true; // iPhone/iPad, vom Home-Bildschirm gestartet
+}
+function updateInstallButton() {
+  const btn = $('#install-app');
+  if (!btn) return;
+  if (isStandaloneApp()) {
+    btn.textContent = '✓ App ist installiert';
+    btn.disabled = true;
+  } else {
+    btn.textContent = '📱 App installieren';
+    btn.disabled = false;
+  }
+}
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); // eigenen Button im Hauptmenü anbieten statt Browser-Banner
+  deferredInstallPrompt = e;
+  updateInstallButton();
+});
+window.addEventListener('appinstalled', () => {
+  appInstalled = true;
+  deferredInstallPrompt = null;
+  updateInstallButton();
+});
+function showInstallHelp() {
+  const ua = navigator.userAgent || '';
+  const ios = /iPhone|iPad|iPod/.test(ua);
+  const steps = ios
+    ? `<p><b>iPhone / iPad (Safari):</b></p>
+       <p>1. Unten auf das Teilen-Symbol tippen (Quadrat mit Pfeil nach oben).</p>
+       <p>2. „Zum Home-Bildschirm“ wählen.</p>
+       <p>3. Oben rechts auf „Hinzufügen“ tippen – fertig, Shadowtrick liegt als App auf dem Home-Bildschirm.</p>`
+    : `<p><b>Android (Chrome):</b></p>
+       <p>1. Oben rechts auf das Browser-Menü ⋮ tippen.</p>
+       <p>2. „App installieren“ oder „Zum Startbildschirm hinzufügen“ wählen.</p>
+       <p>3. Bestätigen – fertig, Shadowtrick liegt als App auf dem Startbildschirm.</p>
+       <p><b>iPhone / iPad (Safari):</b> Teilen-Symbol → „Zum Home-Bildschirm“ → „Hinzufügen“.</p>`;
+  modal(`<h3>📱 App installieren</h3>
+    <p>Shadowtrick als App auf den Startbildschirm legen – eigenes Symbol, ohne Browser-Leiste, Updates kommen automatisch.</p>
+    <div class="install-steps">${steps}</div>
+    <button class="btn" onclick="closeModal()">Alles klar</button>`);
+}
+async function installApp() {
+  if (isStandaloneApp()) return;
+  if (deferredInstallPrompt) {
+    const promptEvent = deferredInstallPrompt;
+    deferredInstallPrompt = null; // Prompt ist nur einmal verwendbar
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      if (choice && choice.outcome === 'accepted') appInstalled = true;
+    } catch { /* Dialog nicht möglich -> Anleitung zeigen */ 
+      showInstallHelp();
+    }
+    updateInstallButton();
+    return;
+  }
+  showInstallHelp();
+}
+
 // ---------- Startseite ----------
 function home() {
   clearInterval(pollTimer); pollTimer = null;
@@ -149,7 +214,8 @@ function home() {
       <button class="btn" id="create">Spiel starten</button>
       <div class="err" id="err"></div>
     </div>
-    <button class="btn secondary menu-rules" id="rules">Regeln angucken</button>`;
+    <button class="btn secondary menu-rules" id="rules">Regeln angucken</button>
+    <button class="btn secondary menu-rules menu-install" id="install-app">📱 App installieren</button>`;
   const deckSize = () => mode === 'custom'
     ? 60 + document.querySelectorAll('[data-special]:checked').length
     : 60 + MODES[mode].specials.length;
@@ -190,6 +256,8 @@ function home() {
     } catch (e) { showErr(e); }
   };
   $('#rules').onclick = showRules;
+  $('#install-app').onclick = installApp;
+  updateInstallButton();
   checkSavedTable();
 }
 // Gespeicherten Tisch beim Server prüfen: lebt er noch und ist der Platz
