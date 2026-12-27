@@ -55,6 +55,9 @@ function emit(t, text, cardId, big, duration) {
 }
 function joinTable(t, name, token) {
   if (t.phase !== 'lobby') throw new Error('Das Spiel läuft schon.');
+  const clean = (name||'').trim().slice(0,20);
+  const existing = clean && t.players.find(p => p.claimed && !p.isBot && p.name.toLowerCase() === clean.toLowerCase());
+  if (existing) { existing.token = token; t.version++; return existing; }
   const p = t.players.find(p => !p.claimed);
   if (!p) throw new Error('Der Tisch ist voll.');
   p.claimed = true; p.name = (name||'').trim().slice(0,20) || `Spieler ${p.seat+1}`; p.token = token;

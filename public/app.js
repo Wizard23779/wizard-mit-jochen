@@ -226,7 +226,7 @@ function renderGame() {
         <div class="who">${esc(state.players[play.seat].name)}${play.choice&&SUIT_LABEL[play.choice]?' · '+SUIT_LABEL[play.choice]:''}${play.choice==='zauberer'?' · Zauberer':play.choice==='narr'?' · Narr':''}</div>
       </div>`).join('')}</div>`;
   } else {
-    html += `<div style="color:#b8a888;padding:30px 0">${state.pot?`🌫 Nebel-Pott: ${state.pot} Stich(e) liegen im Nebel`:'Der Tisch ist leer.'}</div>`;
+    html += `<div style="color:#b8a888;padding:14px 0">${state.pot?`🌫 Nebel-Pott: ${state.pot} Stich(e) liegen im Nebel`:'Der Tisch ist leer.'}</div>`;
   }
   html += `</div><div class="status">${esc(statusText())}</div><div class="err" id="err"></div>`;
   // Aktionen
@@ -252,7 +252,7 @@ function renderGame() {
   // Eigene Hand
   html += `<div class="mybar">${esc(me.name)} · Ansage ${me.bid??'–'} · ${me.score} Pkt ${dots(me)}</div>`;
   if (forehead) {
-    html += `<div style="text-align:center;margin-top:10px"><img src="/cards/rueckseite.webp" style="width:130px;border-radius:9px;border:2px solid #8a713f">
+    html += `<div style="text-align:center;margin-top:10px"><img src="/cards/rueckseite.webp" style="width:84px;border-radius:9px;border:2px solid #8a713f">
       <div style="color:#e6c877">Deine Stirn-Karte</div></div>`;
   } else {
     html += `<div class="hand">${me.hand.map(id=>`
