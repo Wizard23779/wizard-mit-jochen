@@ -353,6 +353,7 @@ function lobbyPayload(profileId = '', opts = {}) {
     onlineGames: activeTables.length,
     waitingGames: activeTables.filter(t => t.phase === 'lobby').length,
     runningGames: activeTables.filter(t => t.phase !== 'lobby').length,
+    openGames: openGamesList(),
   };
   // Hauptmenü-Polling braucht nur Zähler, Chat-Polling keine Profil-Liste
   // mit Selfie-Avataren. So bleibt der Datenverkehr klein.
@@ -564,6 +565,45 @@ function schedule(t) {
     : (FAST ? BOT_MS : 900);
   arm(step, firstDelay, 'step');
 }
+// Offene (wartende) Spiele: nur Lobbys, die noch nicht gestartet sind,
+// mit einem Gastgeber-Menschen. Keine Tokens oder privaten Daten.
+function openGamesList() {
+  const now = Date.now();
+  return [...tables.values()]
+    .filter(t => t.phase === 'lobby' && now - (t.lastSeen || 0) < 30 * 60e3
+      && (t.players || []).some(p => p.claimed && !p.isBot))
+    .map(t => {
+      const host = (t.players || [])[0] || {};
+      const humans = (t.players || []).filter(p => p.claimed && !p.isBot).length;
+      return { tableId: t.id, hostName: host.name || 'Spieler', hostTitle: host.title || '',
+        hostProfileId: host.profileId || '', playerCount: t.playerCount,
+        humans, freeSeats: Math.max(0, t.playerCount - humans),
+        totalRounds: t.totalRounds, mode: t.mode, modeLabel: t.modeLabel,
+        specials: t.specials, deckSize: t.deckSize, difficultyLabel: t.difficultyLabel || '' };
+    })
+    .filter(g => g.freeSeats > 0);
+}
+// Einladungen leben nur so lange wie ihre Lobby: Tisch weg, Spiel
+// gestartet oder Lobby geschlossen -> Einladung verfällt und wird aus
+// dem Store geräumt. Pro Gastgeber sieht ein Eingeladener nur die
+// neueste Einladung (keine drei offenen Spiele desselben Hosts).
+function pruneInvites() {
+  const now = Date.now();
+  const before = (ranking.invites || []).length;
+  const live = (ranking.invites || []).filter(i => {
+    if (now - i.at >= 3600e3) return false;
+    const t = tables.get(i.tableId);
+    return !!t && t.phase === 'lobby';
+  });
+  const newest = new Map();
+  for (const inv of live) {
+    const key = inv.to + '|' + inv.from;
+    if (!newest.has(key) || newest.get(key).at < inv.at) newest.set(key, inv);
+  }
+  ranking.invites = [...newest.values()];
+  if (ranking.invites.length !== before) saveRanking();
+  return ranking.invites;
+}
 function touch(t) {
   t.lastSeen = Date.now();
   saveSoon();
@@ -660,6 +700,9 @@ const server = http.createServer(async (req, res) => {
         }
         if (active) notePresence({ sessionId, deviceId, profileId:prof.profileId });
         const out = R.heartbeat(ranking, { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack }, Date.now(), { presence:active });
+        // Einladungen nur für noch lebende Lobbys ausliefern (Geister-Spiele
+        // verschwinden damit beim Eingeladenen von selbst aus dem Hauptmenü).
+        if (out) out.invites = pruneInvites().filter(i => i.to === prof.profileId);
         saveRanking(); return json(res, 200, out);
       }
       if (req.method === 'GET' && parts[1] === 'lobby' && parts.length === 2)
@@ -703,9 +746,13 @@ const server = http.createServer(async (req, res) => {
             thread: R.dmThread(ranking, prof.profileId, String(b.friendId || '')) });
         } catch (e) { return json(res, 400, { error: e.message }); }
       }
+      if (req.method === 'GET' && parts[1] === 'open-games' && parts.length === 2)
+        return json(res, 200, { games: openGamesList() });
       if (req.method === 'GET' && parts[1] === 'friends' && parts.length === 2) {
         prunePresenceSessions();
-        return json(res, 200, R.friendsData(ranking, url.searchParams.get('profileId') || '', url.searchParams.get('q') || ''));
+        const data = R.friendsData(ranking, url.searchParams.get('profileId') || '', url.searchParams.get('q') || '');
+        data.openGames = openGamesList();
+        return json(res, 200, data);
       }
       if (req.method === 'POST' && parts[1] === 'friends' && parts.length === 2) {
         const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
@@ -714,10 +761,23 @@ const server = http.createServer(async (req, res) => {
         if (b.action === 'invite') {
           const inv = R.addInvite(ranking, prof.profileId, b.friendId, b.tableId);
           if (!inv) return json(res, 400, { error:'Einladung nicht möglich.' });
+          pruneInvites();
+        } else if (b.action === 'add') {
+          // Freundschaft nur noch als Anfrage – Freund wird man erst
+          // nach Annahme durch die andere Seite.
+          const out = R.requestFriend(ranking, prof.profileId, b.friendId);
+          if (!out.ok) return json(res, 400, { error:'Anfrage nicht möglich.' });
+        } else if (b.action === 'accept' || b.action === 'decline') {
+          if (!R.respondFriendRequest(ranking, prof.profileId, b.friendId, b.action === 'accept'))
+            return json(res, 400, { error:'Keine offene Anfrage gefunden.' });
+        } else if (b.action === 'remove') {
+          R.removeFriendship(ranking, prof.profileId, b.friendId);
         } else if (!R.setFriend(ranking, prof.profileId, b.friendId, b.action !== 'remove'))
           return json(res, 400, { error:'Freund nicht gefunden.' });
         saveRanking();
-        return json(res, 200, R.friendsData(ranking, prof.profileId, ''));
+        const data = R.friendsData(ranking, prof.profileId, '');
+        data.openGames = openGamesList();
+        return json(res, 200, data);
       }
       const t = tables.get(parts[2]);
       if (parts[1] === 'tables' && !t) return json(res, 404, { error: 'Spiel nicht gefunden. Link prüfen oder neues Spiel starten.' });

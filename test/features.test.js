@@ -33,7 +33,8 @@ assert.strictEqual(dailyHands('x').rounds, 8);
   t.players[1].hand=['sonder-drache','rot-02'];
   t.players[2].hand=['blau-13','rot-03'];
   t.players.forEach(p=>{p.bid=1;p.tricks=0;});
-  E.playCard(t,0,'sonder-bannkreis'); E.playCard(t,1,'sonder-drache'); E.playCard(t,2,'blau-13');
+  // Bannkreis ohne Trumpf als erste Karte: Farbe wird gewählt (neue Regel).
+  E.playCard(t,0,'sonder-bannkreis','rot'); E.playCard(t,1,'sonder-drache'); E.playCard(t,2,'rot-03');
   E.finishTrick(t);
   assert.strictEqual(t.players[0].stats.bannVsDrache, true);
   assert.strictEqual(t.trickHistory.length, 1);
@@ -55,7 +56,13 @@ assert.strictEqual(dailyHands('x').rounds, 8);
   assert.ok(ach.unlockedCardBacks.includes('phoenix'));
   assert.strictEqual(R.recordGame(store,t), null); // keine Doppelwertung
   R.upsertProfile(store,{id:'p2',name:'Sophia'});
+  // Freundschaft nur mit Annahme: „add“ schickt erst eine Anfrage.
   assert.strictEqual(R.setFriend(store,'p1','p2',true), true);
+  assert.strictEqual(R.friendState(store,'p1','p2'), 'outgoing');
+  assert.strictEqual(R.friendsData(store,'p1','').friends.length, 0);
+  assert.strictEqual(R.friendsData(store,'p2','').requestsIn[0].name, 'Dennis');
+  assert.strictEqual(R.respondFriendRequest(store,'p2','p1',true), true);
+  assert.strictEqual(R.friendState(store,'p1','p2'), 'friends');
   assert.strictEqual(R.friendsData(store,'p1','soph').friends[0].name, 'Sophia');
   const hb = R.heartbeat(store,{id:'p2',name:'Sophia'});
   assert.ok(hb.ok);
@@ -138,6 +145,11 @@ console.log('features.test.js OK');
   assert.strictEqual(lobby.profileCount, 3, 'Profil-Zähler falsch');
   assert.strictEqual(lobby.profiles.length, 3, 'Nicht alle Profile gelistet');
   assert.strictEqual(lobby.profiles.find(p=>p.id==='p1').own, true);
+  // Vor der Annahme keine Freundschaft, nur offene Anfrage.
+  assert.strictEqual(lobby.profiles.find(p=>p.id==='p2').friend, false);
+  assert.strictEqual(lobby.profiles.find(p=>p.id==='p2').friendState, 'outgoing');
+  R.respondFriendRequest(store, 'p2', 'p1', true);
+  lobby = R.lobbyData(store, 'p1', now);
   assert.strictEqual(lobby.profiles.find(p=>p.id==='p2').friend, true);
   assert.strictEqual(lobby.profiles.find(p=>p.id==='p3').online, false);
   assert.strictEqual(lobby.canChat, true);
@@ -434,12 +446,23 @@ console.log('features.test.js OK');
   R.upsertProfile(store, { id:'p-dm-3', name:'Dritter' });
   // Ohne Freundschaft kein Schreiben:
   assert.throws(() => R.sendDm(store, { id:'p-dm-1', name:'Dennis' }, 'p-dm-2', 'Hallo', 100000), /Nur Freunden/);
+  // Auch eine offene Anfrage reicht nicht – erst nach Annahme Freunde:
   R.setFriend(store, 'p-dm-1', 'p-dm-2', true);
+  assert.throws(() => R.sendDm(store, { id:'p-dm-1', name:'Dennis' }, 'p-dm-2', 'Hallo', 100000), /Nur Freunden/);
+  R.respondFriendRequest(store, 'p-dm-2', 'p-dm-1', true);
   const msg = R.sendDm(store, { id:'p-dm-1', name:'Dennis' }, 'p-dm-2', 'Hallo Sophia, privat!', 100000);
   assert.strictEqual(msg.text, 'Hallo Sophia, privat!');
   assert.strictEqual(msg.own, true);
+  // Benachrichtigung: Empfängerin hat 1 ungelesene DM, Zähler geht nach
+  // dem Lesen auf 0 zurück.
+  let unread = R.unreadDm(store, 'p-dm-2');
+  assert.strictEqual(unread.total, 1, 'Ungelesene DM wird nicht gezählt');
+  assert.strictEqual(unread.byFriend['p-dm-1'], 1);
+  assert.strictEqual(unread.latest.fromName, 'Dennis');
+  assert.strictEqual(R.unreadDm(store, 'p-dm-1').total, 0, 'Absender hat keine ungelesene DM');
   // Empfängerin sieht die Nachricht, ein Dritter sieht nichts:
   const inThread = R.dmThread(store, 'p-dm-2', 'p-dm-1');
+  assert.strictEqual(R.unreadDm(store, 'p-dm-2').total, 0, 'DM-Zähler nach Lesen nicht zurückgesetzt');
   assert.strictEqual(inThread.messages.length, 1, 'Empfängerin sieht private Nachricht nicht');
   assert.strictEqual(inThread.messages[0].own, false);
   assert.strictEqual(inThread.messages[0].text, 'Hallo Sophia, privat!');
@@ -449,6 +472,12 @@ console.log('features.test.js OK');
   // Spam-Schutz: zu schnell + Wiederholung werden abgelehnt.
   assert.throws(() => R.sendDm(store, { id:'p-dm-1', name:'Dennis' }, 'p-dm-2', 'Nochmal', 101000), /Kurz warten/);
   assert.throws(() => R.sendDm(store, { id:'p-dm-1', name:'Dennis' }, 'p-dm-2', 'Hallo Sophia, privat!', 110000), /schon geschickt/);
+  // Ablehnung: Anfrage weg, keine Freundschaft, kein Schreiben.
+  R.requestFriend(store, 'p-dm-3', 'p-dm-1');
+  assert.strictEqual(R.friendState(store, 'p-dm-1', 'p-dm-3'), 'incoming');
+  assert.strictEqual(R.respondFriendRequest(store, 'p-dm-1', 'p-dm-3', false), true);
+  assert.strictEqual(R.friendState(store, 'p-dm-1', 'p-dm-3'), 'none', 'Abgelehnte Anfrage bleibt bestehen');
+  assert.throws(() => R.sendDm(store, { id:'p-dm-3', name:'Dritter' }, 'p-dm-1', 'Hallo?', 130000), /Nur Freunden/);
   R.setFriend(store, 'p-dm-2', 'p-dm-1', true);
   const reply = R.sendDm(store, { id:'p-dm-2', name:'Sophia' }, 'p-dm-1', 'Moin Dennis!', 120000);
   assert.strictEqual(reply.own, true, 'Antwort der Freundin geht nicht (Gegenrichtung)');

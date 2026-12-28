@@ -122,7 +122,7 @@ const CHAT_MAX_LENGTH = 240;
 const CHAT_MIN_INTERVAL_MS = 2500;
 const PRESENCE_TTL_MS = 15000;
 function emptyStore() {
-  return { players: {}, countedGames: {}, daily: {}, friends: {}, invites: [], presence: {}, chat: [], chatSeq: 0, dms: {}, ladderVersion: LADDER_VERSION };
+  return { players: {}, countedGames: {}, daily: {}, friends: {}, friendRequests: [], invites: [], presence: {}, chat: [], chatSeq: 0, dms: {}, dmRead: {}, ladderVersion: LADDER_VERSION };
 }
 function ensureStore(store) {
   store.players = store.players || {}; store.countedGames = store.countedGames || {};
@@ -138,6 +138,24 @@ function ensureStore(store) {
     store.ladderVersion = LADDER_VERSION;
   }
   store.daily = store.daily || {}; store.friends = store.friends || {};
+  store.friendRequests = Array.isArray(store.friendRequests) ? store.friendRequests : [];
+  store.dmRead = store.dmRead || {};
+  if (!store.friendsMutualV2) {
+    // Migration auf Freundschaft nur mit Annahme: Bisherige Einträge
+    // waren einseitige Freundeslisten (man konnte jemanden einfach
+    // „als Freund“ eintragen). Bestehende Einträge werden als bereits
+    // bestehende Freundschaften behandelt und gegenseitig gemacht,
+    // damit niemand seine Freunde verliert. Neue Freundschaften
+    // entstehen ab jetzt nur noch über Anfrage + Annahme.
+    for (const [a, list] of Object.entries(store.friends)) {
+      for (const b of Array.isArray(list) ? list : []) {
+        if (b === a || !store.players[b]) continue;
+        const back = new Set(store.friends[b] || []);
+        back.add(a); store.friends[b] = [...back];
+      }
+    }
+    store.friendsMutualV2 = true;
+  }
   store.dms = store.dms || {};
   store.invites = store.invites || []; store.presence = store.presence || {};
   store.chat = Array.isArray(store.chat) ? store.chat.slice(-CHAT_MAX_MESSAGES) : [];
@@ -592,21 +610,85 @@ function heartbeat(store, profile, now = Date.now(), opts = {}) {
   else if (!store.presence[p.id]) delete store.presence[p.id];
   const invites = store.invites.filter(i=>i.to===p.id && now-i.at < 3600e3);
   return { ok:true, invites, profile:publicProfile(store, p.id, now), progress:progressForXp(p.xp), ladder:{ ...p.ladder },
-    snapshot:progressSnapshotOf(p) };
+    snapshot:progressSnapshotOf(p),
+    // Für Badge/Overlay beim Empfänger: ungelesene private Nachrichten
+    // und offene Freundschaftsanfragen.
+    unreadDm: unreadDm(store, p.id),
+    friendRequestsIn: (store.friendRequests || []).filter(r => r.to === p.id).length };
+}
+// --- Freundschaften nur mit Annahme ---
+// „Freund“ ist man erst, wenn eine Anfrage angenommen wurde. Anfragen
+// liegen in store.friendRequests ({from,to,at}); bestätigte Freunde
+// stehen gegenseitig in store.friends. Niemand kann sich eine
+// Freundschaft mehr einseitig erzwingen.
+function friendState(store, profileId, otherId) {
+  if (!profileId || !otherId || profileId === otherId) return 'none';
+  if (((store.friends || {})[profileId] || []).includes(otherId)) return 'friends';
+  const reqs = store.friendRequests || [];
+  if (reqs.some(r => r.from === profileId && r.to === otherId)) return 'outgoing';
+  if (reqs.some(r => r.from === otherId && r.to === profileId)) return 'incoming';
+  return 'none';
+}
+function linkFriends(store, a, b) {
+  for (const [x, y] of [[a, b], [b, a]]) {
+    const set = new Set(store.friends[x] || []);
+    set.add(y); store.friends[x] = [...set];
+  }
+  store.friendRequests = (store.friendRequests || [])
+    .filter(r => !(r.from === a && r.to === b) && !(r.from === b && r.to === a));
+}
+function requestFriend(store, profileId, friendId) {
+  ensureStore(store);
+  if (!profileId || !friendId || profileId === friendId || !store.players[friendId] || !store.players[profileId])
+    return { ok:false, status:'invalid' };
+  const state = friendState(store, profileId, friendId);
+  if (state === 'friends') return { ok:true, status:'friends' };
+  if (state === 'outgoing') return { ok:true, status:'outgoing' };
+  if (state === 'incoming') { // Gegen-Anfrage = Annahme
+    linkFriends(store, profileId, friendId);
+    return { ok:true, status:'accepted' };
+  }
+  store.friendRequests.push({ from: profileId, to: friendId, at: Date.now() });
+  return { ok:true, status:'outgoing' };
+}
+function respondFriendRequest(store, profileId, fromId, accept) {
+  ensureStore(store);
+  const idx = (store.friendRequests || []).findIndex(r => r.from === fromId && r.to === profileId);
+  if (idx < 0) return false;
+  store.friendRequests.splice(idx, 1);
+  if (accept) linkFriends(store, profileId, fromId);
+  return true;
+}
+function removeFriendship(store, profileId, friendId) {
+  ensureStore(store);
+  if (!profileId || !friendId) return false;
+  for (const [x, y] of [[profileId, friendId], [friendId, profileId]]) {
+    store.friends[x] = (store.friends[x] || []).filter(id => id !== y);
+  }
+  store.friendRequests = (store.friendRequests || [])
+    .filter(r => !(r.from === profileId && r.to === friendId) && !(r.from === friendId && r.to === profileId));
+  return true;
 }
 function friendsData(store, profileId, query, now = Date.now()) {
   ensureStore(store); prunePresence(store, now);
   const mine = new Set(store.friends[profileId] || []);
-  const all = Object.keys(store.players).filter(id=>id!==profileId).map(id=>({ ...publicProfile(store,id,now), friend:mine.has(id) }));
+  const all = Object.keys(store.players).filter(id=>id!==profileId).map(id=>({
+    ...publicProfile(store,id,now), friend:mine.has(id),
+    friendState: friendState(store, profileId, id) }));
   const q = String(query||'').trim().toLowerCase();
-  return { friends: all.filter(p=>p.friend), candidates: (q ? all.filter(p=>p.name.toLowerCase().includes(q)) : all).slice(0,30) };
+  const requestsIn = (store.friendRequests || []).filter(r => r.to === profileId)
+    .map(r => ({ ...publicProfile(store, r.from, now), friend:false, friendState:'incoming', requestAt:r.at }))
+    .filter(p => p.id);
+  const requestsOut = (store.friendRequests || []).filter(r => r.from === profileId)
+    .map(r => r.to);
+  return { friends: all.filter(p=>p.friend), candidates: (q ? all.filter(p=>p.name.toLowerCase().includes(q)) : all).slice(0,30),
+    requestsIn, requestsOut };
 }
 function setFriend(store, profileId, friendId, add) {
-  ensureStore(store);
-  if (!profileId || !friendId || profileId===friendId || !store.players[friendId]) return false;
-  const set = new Set(store.friends[profileId] || []);
-  if (add) set.add(friendId); else set.delete(friendId);
-  store.friends[profileId] = [...set]; return true;
+  // Alter Einstieg (Kompatibilität): „add“ schickt jetzt eine Anfrage,
+  // „remove“ beendet Freundschaft/Anfrage beidseitig.
+  if (add) return requestFriend(store, profileId, friendId).ok;
+  return removeFriendship(store, profileId, friendId);
 }
 function addInvite(store, fromId, toId, tableId) {
   ensureStore(store);
@@ -649,6 +731,7 @@ function lobbyData(store, profileId = '', now = Date.now()) {
     .map(id => ({
       ...publicProfile(store, id, now),
       friend: mine.has(id),
+      friendState: friendState(store, profileId, id),
       own: !!profileId && id === profileId,
     }))
     .sort((a, b) => Number(b.online) - Number(a.online)
@@ -724,7 +807,39 @@ function dmThread(store, profileId, friendId) {
   const thread = store.dms[dmKey(profileId, friendId)] || [];
   const canWrite = ((store.friends || {})[profileId] || []).includes(friendId);
   if (!canWrite && !thread.length) return { messages: [], canWrite: false };
+  // Lesen markiert den Verlauf für diesen Spieler als gelesen
+  // (Benachrichtigungs-Zähler für ungelesene DMs geht zurück).
+  const last = thread[thread.length - 1];
+  if (last) {
+    store.dmRead[profileId] = store.dmRead[profileId] || {};
+    store.dmRead[profileId][friendId] = Math.max(store.dmRead[profileId][friendId] || 0, last.id);
+  }
   return { messages: thread.slice(-80).map(m => publicDmMessage(store, m, profileId)), canWrite };
+}
+// Ungelesene private Nachrichten eines Spielers: Gesamtzahl, pro Freund
+// und die neueste Nachricht (für Badge + Hinweis-Overlay beim Empfänger).
+function unreadDm(store, profileId) {
+  ensureStore(store);
+  const out = { total: 0, byFriend: {}, latest: null };
+  if (!profileId || !store.players[profileId]) return out;
+  const read = (store.dmRead || {})[profileId] || {};
+  for (const [key, thread] of Object.entries(store.dms || {})) {
+    const ids = key.split('|');
+    if (!ids.includes(profileId)) continue;
+    const other = ids.find(id => id !== profileId);
+    const lastRead = read[other] || 0;
+    const unread = (thread || []).filter(m => m.profileId === other && m.id > lastRead);
+    if (!unread.length) continue;
+    out.byFriend[other] = unread.length;
+    out.total += unread.length;
+    const newest = unread[unread.length - 1];
+    if (!out.latest || newest.id > out.latest.id) {
+      const prof = store.players[other] || {};
+      out.latest = { id: newest.id, fromId: other, fromName: prof.name || newest.name || 'Spieler',
+        text: newest.text, at: newest.at };
+    }
+  }
+  return out;
 }
 function sendDm(store, profile, friendId, text, now = Date.now()) {
   ensureStore(store); prunePresence(store, now);
@@ -878,4 +993,4 @@ function leaderboard(store, profileId = '') {
   }
   return result;
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, DM_MAX_MESSAGES };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES };

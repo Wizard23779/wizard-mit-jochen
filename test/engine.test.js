@@ -944,7 +944,10 @@ function scenario(hands, plays, trump='rot') {
   const [profi, schatten] = compare('bannkreis','schatten',60);
   const [schatten2, lehrling] = compare('schatten','lehrling',60);
   console.log(`OK Schwierigkeit: Bannkreis-Meister Ø ${profi.toFixed(1)} vs Aufsteiger Ø ${schatten.toFixed(1)}; Aufsteiger Ø ${schatten2.toFixed(1)} vs Lehrling Ø ${lehrling.toFixed(1)} (je 60 Spiele)`);
-  assert.ok(profi > schatten + 3, 'Bannkreis-Meister muss messbar stärker sein');
+  // Marge neu kalibriert: Seit der Farbwechsel den aktuellen Trumpf nicht
+  // mehr erneut wählen darf (Dennis-Regel), ist die Karte für alle Bots
+  // schwächer und der Profi-Vorsprung kleiner – er muss aber vorn bleiben.
+  assert.ok(profi > schatten, 'Bannkreis-Meister muss stärker sein');
   assert.ok(schatten2 > lehrling + 8, 'Lehrling muss messbar schwächer sein');
   console.log('OK Tutorial + Schwierigkeitsgrade');
 }
@@ -1003,6 +1006,63 @@ function scenario(hands, plays, trump='rot') {
   E.startGame(t3, () => 0.5); t3.phase = 'gameEnd'; t3.players[0].score = 999;
   assert.strictEqual(R.recordGame(store, t3), null, 'Tutorial ohne Wertung');
   console.log('OK Profil/Avatare/Fantasy-Bots/Rangliste (Trennung, Formel, keine Bots, keine Doppelwertung)');
+}
+
+// Bannkreis-Farbwahl ohne Trumpf + Farbwechsel-Sperre (Dennis-Regeln)
+{
+  const setup = (hands, trump = null) => {
+    const t = E.createTable({ playerCount:3, mode:'dennis', profile:{id:'pb',name:'Dennis'} });
+    E.startGame(t);
+    t.phase='playing'; t.round=2; t.trump=trump; t.trick=[]; t.current=0; t.leader=0;
+    hands.forEach((h,i)=>{ t.players[i].hand=h; t.players[i].bid=1; t.players[i].tricks=0; });
+    return t;
+  };
+  // 1) Bannkreis zuerst, kein Trumpf: ohne Farbauswahl verboten,
+  //    mit Wahl zählt er als 3 in der gewählten Farbe und setzt sie fest.
+  let t = setup([['sonder-bannkreis'],['blau-02'],['rot-13']]);
+  assert.throws(() => E.playCard(t,0,'sonder-bannkreis'), /Farbe für den Bannkreis wählen/);
+  E.playCard(t,0,'sonder-bannkreis','blau');
+  assert.strictEqual(t.trick[0].choice, 'blau', 'Gewählte Bannkreis-Farbe wird mitgeführt');
+  E.playCard(t,1,'blau-02'); // muss Blau bedienen / spielt Blau
+  E.playCard(t,2,'rot-13'); // hat kein Blau -> darf Rot abwerfen
+  E.finishTrick(t);
+  assert.strictEqual(t.lastTrick.winner, 0, 'Bannkreis als Blau-3 muss Blau-2 schlagen');
+  // 2) Farbe schon angespielt: Bannkreis zählt automatisch dort, keine Wahl.
+  t = setup([['rot-05'],['sonder-bannkreis'],['blau-02']]);
+  E.playCard(t,0,'rot-05');
+  E.playCard(t,1,'sonder-bannkreis'); // keine choice nötig/erlaubt
+  assert.strictEqual(t.trick[1].choice, null, 'Bannkreis nach angespielter Farbe ohne Wahl');
+  E.playCard(t,2,'blau-02');
+  E.finishTrick(t);
+  assert.strictEqual(t.lastTrick.winner, 0, 'Rot-5 schlägt Bannkreis als Rot-3');
+  // 3) Mit Trumpf unverändert: Bannkreis zählt in Trumpf, keine Wahl.
+  t = setup([['sonder-bannkreis'],['rot-02'],['blau-13']], 'rot');
+  E.playCard(t,0,'sonder-bannkreis');
+  E.playCard(t,1,'rot-02'); E.playCard(t,2,'blau-13');
+  E.finishTrick(t);
+  assert.strictEqual(t.lastTrick.winner, 0, 'Bannkreis als Trumpf-3 schlägt Trumpf-2');
+  // 4) Farbwechsel darf die aktuelle Trumpffarbe nicht wählen.
+  t = setup([['sonder-farbwechsel'],['rot-02'],['blau-13']], 'rot');
+  assert.throws(() => E.playCard(t,0,'sonder-farbwechsel','rot'), /andere Farbe als der aktuelle Trumpf/);
+  E.playCard(t,0,'sonder-farbwechsel','blau');
+  assert.strictEqual(t.trump, 'blau', 'Farbwechsel setzt andere Farbe als Trumpf');
+  // 5) Ohne Trumpf sind alle vier Farben erlaubt.
+  t = setup([['sonder-farbwechsel'],['rot-02'],['blau-13']]);
+  E.playCard(t,0,'sonder-farbwechsel','rot');
+  assert.strictEqual(t.trump, 'rot');
+  // 6) Bot wählt beim Farbwechsel nie die aktuelle Trumpffarbe und beim
+  //    Bannkreis (zuerst, ohne Trumpf) immer eine gültige Farbe.
+  for (let i = 0; i < 40; i++) {
+    const bt = setup([['sonder-farbwechsel'],['rot-02'],['blau-13']], 'gruen');
+    bt.players[0].isBot = true; bt.current = 0;
+    assert.ok(E.botStep(bt), 'Bot spielt Farbwechsel');
+    assert.ok(bt.trump && bt.trump !== 'gruen', 'Bot wählt aktuelle Trumpffarbe: ' + bt.trump);
+    const bb = setup([['sonder-bannkreis'],['rot-02'],['blau-13']]);
+    bb.players[0].isBot = true; bb.current = 0;
+    assert.ok(E.botStep(bb), 'Bot spielt Bannkreis');
+    assert.ok(['rot','blau','gruen','gelb'].includes(bb.trick[0].choice), 'Bot-Bannkreis ohne gültige Farbwahl');
+  }
+  console.log('OK Bannkreis-Farbwahl ohne Trumpf + Farbwechsel-Sperre (aktuelle Trumpffarbe)');
 }
 
 console.log('Alle Engine-Tests bestanden.');

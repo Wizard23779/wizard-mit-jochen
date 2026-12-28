@@ -180,8 +180,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v78'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=78') && swJs.includes('/style.css?v=78'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v79'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=79') && swJs.includes('/style.css?v=79'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -494,7 +494,7 @@ for (const marker of ['id="lobby-box"', 'Spieler online', 'Spiele online',
   'id="lobby-chat-list"', 'id="lobby-chat-input"', 'id="lobby-chat-send"',
   'id="lobby-profile-list"', 'Als Gast kannst du mitlesen', 'function stopLobbyChat',
   'function startLobbyPolling', '/api/lobby', '/api/chat', 'guestPresenceId',
-  'data-lobby-add', 'data-lobby-invite', 'presenceSessionId',
+  'data-friend-add', 'data-friend-invite', 'data-friend-accept', 'data-friend-decline', 'presenceSessionId',
   'wiz-presence-session-id', 'deviceId', 'leavePresence', "window.addEventListener('pagehide', leavePresence)",
   'setInterval(heartbeat, 5000)', 'presenceVersion:2', 'presenceIsActive', "screen:presenceScreen()", 'Gerade online', 'Gast (ohne Profil)'])
   assert.ok(appJs.includes(marker), `Lobby-Marker fehlt: ${marker}`);
@@ -514,7 +514,7 @@ console.log('OK Client: Hauptmenü-Lobby mit Symbol-Leiste, Sozialmenü und Prof
     "['chat', 'online', 'all', 'friends'].includes(tab)",
     "lobbyTab === 'online'", "lobbyTab === 'all'", "lobbyTab === 'friends'",
     'id="lobby-friends-pane"', 'function loadLobbyFriends', 'function socialFriendRow',
-    'data-socialf-add', 'data-socialf-remove', 'data-socialf-invite', 'data-socialf-dm',
+    'data-friend-add', 'data-friend-remove', 'data-friend-invite', 'data-friend-dm', 'data-friend-join',
     "$('#menu-players').onclick = () => openLobby('online')",
     "$('#menu-chat').onclick = () => openLobby('chat')"])
     assert.ok(appJs.includes(marker), `Lobby-Reiter-Marker fehlt: ${marker}`);
@@ -669,7 +669,7 @@ console.log('OK Client: Fortschritts-Backup lokal + Restore');
 
 // Private Nachrichten an Freunde: Button in „Alle Profile“ und im
 // Freunde-Menü, eigenes Chat-Fenster mit Verlauf und Senden.
-for (const marker of ['data-lobby-dm', 'data-dm-friend', 'function openDm',
+for (const marker of ['data-friend-dm', 'data-fo-dm', 'function openDm',
   'function loadDm', '/api/dm', '✉ Nachricht', 'Privat – das seht nur ihr beide'])
   assert.ok(appJs.includes(marker), `DM-Marker fehlt: ${marker}`);
 console.log('OK Client: Private Nachrichten an Freunde');
@@ -1027,4 +1027,55 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   gctx.state.einfarbig = false;
   assert.strictEqual(gctx.cls('rot-05'), '', 'Ohne Fluch darf nichts grau werden');
   console.log('OK Client: Einfarben-Fluch – nur Zahlenwert, Zahlenkarten grau, kein Trumpf-Text');
+}
+
+// Lobby-Einstellungszeile: nur Paketname, Aufzählung nur bei Eigener Mischung.
+{
+  const labelSrc = appJs.match(/const SPECIAL_LABEL = \{[^}]*\};/)[0];
+  const mtSrc = appJs.match(/function modeText\(s\) \{[\s\S]*?\n\}/)[0];
+  const ctx = {};
+  vm.runInNewContext(labelSrc + '\n' + mtSrc + '; this.modeText = modeText;', ctx);
+  assert.strictEqual(ctx.modeText({ mode:'dennis', modeLabel:'Das Große Ritual', deckSize:72, specials:['drache','fee','bombe'] }),
+    'Das Große Ritual · 72 Karten', 'Standard-Paket zählt Sonderkarten auf');
+  assert.strictEqual(ctx.modeText({ mode:'basis', modeLabel:'Grunddeck', deckSize:60, specials:[] }),
+    'Grunddeck · 60 Karten', 'Grunddeck ohne Paketname/Aufzählung falsch');
+  assert.strictEqual(ctx.modeText({ mode:'jubilaeum', modeLabel:'Schattenpakt', deckSize:67, specials:['drache'] }),
+    'Schattenpakt · 67 Karten', 'Schattenpakt zählt Sonderkarten auf');
+  const custom = ctx.modeText({ mode:'custom', modeLabel:'Eigene Mischung', deckSize:62, specials:['drache','nebel'] });
+  assert.ok(custom.includes('Urwyrm') && custom.includes('Nebel'), 'Eigene Mischung ohne Karten-Aufzählung: ' + custom);
+  console.log('OK Client: Lobby zeigt nur Paketname, Aufzählung nur bei Eigener Mischung');
+}
+
+// Freundeslisten-Layout: Name mit Mindestbreite, Buttons umbrechen statt
+// den Namen zeichenweise senkrecht zu zerlegen.
+for (const marker of ['.friend-name{flex:1 1 150px;min-width:150px', 'flex-wrap:wrap',
+  '.friend-name b{overflow-wrap:break-word;word-break:normal}', '.friend-row .btn{margin:0;padding:9px 10px;flex:0 0 auto}'])
+  assert.ok(css.includes(marker), `Freunde-Layout-CSS fehlt: ${marker}`);
+console.log('OK Client: Freundesliste – Name waagerecht mit Mindestbreite, Buttons umbrechen');
+
+// Freundschaftsanfragen, DM-Benachrichtigung, Beitreten, Lobby-Invite,
+// Weitergabe-Markierung, Farb-Badges, Bannkreis-/Farbwechsel-Auswahl.
+for (const marker of ['function friendButtons', 'function bindFriendButtons', 'function friendRequestsHtml',
+  'data-friend-add', 'data-friend-accept', 'data-friend-decline', 'data-friend-remove', 'data-friend-join',
+  'Freundschaftsanfragen', 'Anfrage gesendet',
+  'function updateDmNotice', 'function showDmToast', 'dm-toast', 'Neue Nachricht von', 'clearDmUnreadLocal',
+  'id="menu-join"', 'function openGamesMenu', '/api/open-games', 'portal-join', 'data-open-join',
+  'function loadLobbyInviteFriends', 'data-lobby2-invite', 'Freunde einladen',
+  'give-selected', 'give-badge', 'id="give-confirm"', 'id="dieb-confirm"', 'let giveSelection',
+  'function suitChoiceBadge', 'suit-choice-badge', 'function choiceSuffix', 'data-zoom-choice',
+  'function bannkreisNeedsChoice', 'excludeSuit', 'Aktueller Trumpf ist'])
+  assert.ok(appJs.includes(marker), `Neuer Client-Marker fehlt: ${marker}`);
+for (const marker of ['.hcard.give-selected{', '.suit-choice-badge.suit-rot{', '.dm-badge{', '.dm-toast{',
+  '.btn.main-btn.portal-join{', '@keyframes joinPulse', '.open-game-row{'])
+  assert.ok(css.includes(marker), `Neues Client-CSS fehlt: ${marker}`);
+// Weitergabe-Schritte dürfen keinen Zoom öffnen: handTap behandelt
+// jongleurPass/diebChoice VOR dem cardZoom-Fallthrough und markiert nur.
+{
+  const ht = appJs.slice(appJs.indexOf('function handTap'), appJs.indexOf('function choiceModal'));
+  const passAt = ht.indexOf("state.phase==='jongleurPass'");
+  const diebAt = ht.indexOf("state.phase==='diebChoice'");
+  const zoomAt = ht.indexOf('cardZoom(id, why)');
+  assert.ok(passAt >= 0 && diebAt >= 0 && zoomAt > diebAt, 'Weitergabe-Schritte laufen noch in den Zoom');
+  assert.ok(ht.includes('giveSelection = id'), 'Weitergabe-Auswahl wird nicht markiert');
+  console.log('OK Client: Weitergabe markiert statt Zoom, Bestätigungs-Buttons verdrahtet');
 }

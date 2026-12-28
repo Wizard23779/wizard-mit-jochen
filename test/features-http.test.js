@@ -12,6 +12,15 @@ const server=require('../server');
  await post('/api/profile',{profile:{...prof,id:'p-http-2',name:'Sophia'}});
  await post('/api/presence',{profile:{...prof,id:'p-http-2',name:'Sophia'},sessionId:'sophia-main',deviceId:'sophia-device',presenceVersion:2,active:true,screen:'main'});
  let friends=await post('/api/friends',{profile:prof,friendId:'p-http-2',action:'add'});
+ // Anfrage allein macht noch keine Freundschaft:
+ assert.strictEqual(friends.friends.length,0,'Anfrage ohne Annahme erzeugt Freundschaft');
+ assert.strictEqual(friends.candidates.find(p=>p.id==='p-http-2').friendState,'outgoing');
+ const sophiaProf={...prof,id:'p-http-2',name:'Sophia'};
+ const reqView=await get('/api/friends?profileId=p-http-2');
+ assert.strictEqual(reqView.requestsIn[0].name,'Dennis','Empfänger sieht Anfrage nicht');
+ friends=await post('/api/friends',{profile:sophiaProf,friendId:'p-http-1',action:'accept'});
+ assert.strictEqual(friends.friends[0].name,'Dennis','Annahme erzeugt keine Freundschaft');
+ friends=await get('/api/friends?profileId=p-http-1');
  assert.strictEqual(friends.friends[0].online,true);
  assert.strictEqual(friends.friends[0].level,1,'Freund ohne Level');
  assert.strictEqual(friends.friends[0].ladderPoints,20,'Freund ohne Ladder-Start');
@@ -174,6 +183,38 @@ const server=require('../server');
  const dmThird=await get('/api/dm?profileId=p-http-3&friendId=p-http-1');
  assert.strictEqual(dmThird.messages.length,0,'Dritter sieht private Nachrichten über HTTP');
  assert.strictEqual(dmThird.canWrite,false);
+ // Offene Spiele + Einladungs-Lebensdauer + Lobby-Invite + Freund-Beitreten
+ const og1=await post('/api/tables',{name:'Dennis',profile:prof,playerCount:4,rounds:8,mode:'dennis'});
+ let ogList=await get('/api/open-games');
+ const ogame=ogList.games.find(g=>g.tableId===og1.tableId);
+ assert.ok(ogame,'Offenes Spiel wird nicht gelistet');
+ assert.strictEqual(ogame.hostName,'Dennis');
+ assert.strictEqual(ogame.hostProfileId,'p-http-1');
+ assert.strictEqual(ogame.modeLabel,'Das Große Ritual');
+ assert.strictEqual(ogame.freeSeats,3,'Freie Plätze falsch');
+ assert.ok(!('token' in ogame),'Offene-Spiele-Liste leakt Token');
+ // Freund sieht das offene Spiel des Freundes (Beitreten-Button-Daten):
+ let fdata=await get('/api/friends?profileId=p-http-2');
+ assert.ok((fdata.openGames||[]).some(g=>g.tableId===og1.tableId),'Freund sieht offenes Spiel nicht');
+ // Einladung direkt aus der Lobby an einen Freund kommt an:
+ await post('/api/friends',{profile:prof,friendId:'p-http-2',action:'invite',tableId:og1.tableId});
+ let hbS=await post('/api/presence',{profile:sophiaProf,sessionId:'sophia-main',deviceId:'sophia-device',presenceVersion:2,active:true,screen:'main'});
+ assert.ok((hbS.invites||[]).some(i=>i.tableId===og1.tableId),'Lobby-Einladung kommt nicht an');
+ // Zweites Spiel desselben Hosts: Eingeladene sieht nur die neueste Einladung.
+ const og2=await post('/api/tables',{name:'Dennis',profile:prof,playerCount:4,rounds:8,mode:'dennis'});
+ await post('/api/friends',{profile:prof,friendId:'p-http-2',action:'invite',tableId:og2.tableId});
+ hbS=await post('/api/presence',{profile:sophiaProf,sessionId:'sophia-main',deviceId:'sophia-device',presenceVersion:2,active:true,screen:'main'});
+ const fromDennis=(hbS.invites||[]).filter(i=>i.from==='p-http-1');
+ assert.strictEqual(fromDennis.length,1,'Doppelte Geister-Einladungen desselben Hosts');
+ assert.strictEqual(fromDennis[0].tableId,og2.tableId,'Nicht die neueste Einladung');
+ // Spiel startet -> Einladung verfällt, Spiel nicht mehr offen gelistet.
+ await post(`/api/tables/${og2.tableId}/action`,{token:og2.token,type:'start'});
+ hbS=await post('/api/presence',{profile:sophiaProf,sessionId:'sophia-main',deviceId:'sophia-device',presenceVersion:2,active:true,screen:'main'});
+ assert.ok(!(hbS.invites||[]).some(i=>i.tableId===og2.tableId),'Einladung lebt nach Spielstart weiter');
+ ogList=await get('/api/open-games');
+ assert.ok(!ogList.games.some(g=>g.tableId===og2.tableId),'Gestartetes Spiel noch als offen gelistet');
+ assert.ok(ogList.games.some(g=>g.tableId===og1.tableId),'Wartendes Spiel fälschlich entfernt');
+ console.log('OK HTTP: Offene Spiele, Lobby-Invite, Einladungen verfallen bei Spielstart, keine Geister');
  console.log('features-http.test.js OK');
  server.close(); process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});

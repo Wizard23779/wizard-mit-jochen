@@ -78,9 +78,9 @@ const CARD_INFO = {
   jongleur:'Klingentänzer: Wert 7½, Farbe beim Spielen wählen. Danach gibt jeder eine Karte nach links.',
   wolke:'Sturmwirbel: Wert 9½, Farbe beim Spielen wählen. Wer den Stich mit dem Sturmwirbel gewinnt, muss seine Vorhersage um 1 ändern.',
   gestaltenwandler:'Doppelgänger: beim Spielen als Magier oder Gaukler ansagen.',
-  bannkreis:'Bannkreis: zählt als 3 in Trumpf, ohne Trumpf als 3 in der aufgespielten Farbe, und zerstört Magier und Sonderkarten im Stich (außer Farbwechsel).',
+  bannkreis:'Bannkreis: zählt als 3 in Trumpf, ohne Trumpf als 3 in der aufgespielten Farbe; spielst du ihn ohne Trumpf als erste Karte, wählst du selbst die Farbe, in der er als 3 zählt. Zerstört Magier und Sonderkarten im Stich (außer Farbwechsel).',
   umkehr:'Umkehr: der erste Gaukler im Stich gewinnt alles.',
-  farbwechsel:'Farbwechsel: neue Trumpffarbe bestimmen, gilt sofort und rückwirkend.',
+  farbwechsel:'Farbwechsel: neue Trumpffarbe bestimmen (nicht die aktuelle Trumpffarbe), gilt sofort und rückwirkend.',
   nebel:'Nebel: der Stich bleibt liegen, wer den nächsten gewinnt, bekommt beide.',
   dieb:'Dieb: zählt als 7 in Trumpf, ohne Trumpf als 7 in der aufgespielten Farbe, dazu eine Handkarte mit einem Mitspieler tauschen.',
   fluchweberin:'Fluchweberin: verflucht den Stich – die niedrigste Zahlenkarte gewinnt (Magier/Urwyrm bleiben unberührt).',
@@ -125,6 +125,15 @@ function tableLabel(id, play) {
   }
   return label;
 }
+// Gewählte Farbe direkt an der Karte zeigen (Klingentänzer, Sturmwirbel,
+// Farbwechsel, Bannkreis-Farbwahl): farbiges Badge mit Farbname.
+function suitChoiceBadge(play) {
+  if (!play || !play.choice || !SUIT_LABEL[play.choice]) return '';
+  return `<span class="suit-choice-badge suit-${play.choice}"><i></i>${SUIT_LABEL[play.choice]}</span>`;
+}
+function choiceSuffix(play) {
+  return play && play.choice && SUIT_LABEL[play.choice] ? ` · Farbe: ${SUIT_LABEL[play.choice]}` : '';
+}
 async function api(path, opts) {
   const r = await fetch(path, opts);
   const d = await r.json().catch(() => ({}));
@@ -135,12 +144,17 @@ const post = (path, body) => api(path, { method:'POST', headers:{'Content-Type':
 function showErr(e) { const el = $('#err'); if (el) el.textContent = e.message; else alert(e.message); }
 function modeText(s) {
   if (!s || !s.mode) return '';
-  const list = (s.specials || []).map(x => SPECIAL_LABEL[x]).join(', ');
+  // Nur der Paketname, keine Aufzählung der enthaltenen Sonderkarten –
+  // außer bei der Eigenen Mischung: Da stehen die gewählten Karten dabei.
+  const list = s.mode === 'custom'
+    ? (s.specials || []).map(x => SPECIAL_LABEL[x]).join(', ')
+    : '';
   const bid = s.bidModeLabel ? ` · ${s.bidModeLabel}` : '';
   const pm = s.bidMode === 'offen' ? (s.plusMinus ? ' · Kein Gleichstand an' : ' · Kein Gleichstand aus') : '';
   const extra = [s.daily?'Tägliche Herausforderung':null, s.series?`Turnier Spiel ${s.series.current}/${s.series.games}`:null, s.tutorial?'Tutorial':null, s.difficultyLabel||null, s.tournament?'Schatten-Turnier':null, s.einfarbig?'Einfarben-Fluch':null,
     s.grossmagier?'Großmagier-Modus':null, s.trumpFirstRound?'Runde 1 mit Trumpf':null].filter(Boolean).join(' · ');
-  return `${s.modeLabel} · ${s.deckSize} Karten${list ? ' · ' + list : ' · keine Sonderkarten'}${bid}${pm}${extra?' · '+extra:''}`;
+  const customPart = s.mode === 'custom' ? (list ? ' · ' + list : ' · keine Sonderkarten') : '';
+  return `${s.modeLabel} · ${s.deckSize} Karten${customPart}${bid}${pm}${extra?' · '+extra:''}`;
 }
 
 // ---------- App installieren (PWA) ----------
@@ -1327,6 +1341,8 @@ async function heartbeat() {
     if (bk && out.progress && (bk.xp || 0) > (out.progress.xp || 0)) restoreProgressBackup(true);
     else if (!progressRestoreDone) restoreProgressBackup();
     pendingInvites = out.invites || [];
+    if (out.unreadDm) updateDmNotice(out.unreadDm);
+    updateFriendRequestBadge(out.friendRequestsIn || 0);
     const box = $('#invite-box');
     if (box) {
       box.innerHTML = pendingInvites.map(inv=>`<div class="invite-row">📩 <b>${esc(displayName({ name:inv.fromName, title:inv.fromTitle, level:inv.fromLevel }))}</b> lädt dich ein!
@@ -1336,6 +1352,50 @@ async function heartbeat() {
     }
     if (currentScreen === 'main') updateLobbyBox();
   } catch {}
+}
+// Ungelesene private Nachrichten: Badge am Freunde-Symbol in der Leiste
+// plus Hinweis-Overlay „Neue Nachricht von X“, auch wenn das DM-Fenster
+// zu ist. Gelesen wird serverseitig beim Öffnen des Verlaufs markiert.
+let lastDmToastId = 0;
+function setStripBadge(btn, n, label) {
+  if (!btn) return;
+  let badge = btn.querySelector('.dm-badge');
+  if (n > 0) {
+    if (!badge) { badge = document.createElement('span'); badge.className = 'dm-badge'; btn.appendChild(badge); }
+    badge.textContent = n;
+    if (label) btn.title = label;
+  } else if (badge) badge.remove();
+}
+function updateDmNotice(unread) {
+  lastUnreadDm = unread || { total:0, byFriend:{} };
+  setStripBadge($('#menu-friends-online'), lastUnreadDm.total || 0,
+    `${lastUnreadDm.total} ungelesene private Nachricht(en)`);
+  const latest = lastUnreadDm.latest;
+  if (!latest) return;
+  if (dmFriendId) { lastDmToastId = Math.max(lastDmToastId, latest.id); return; }
+  if (latest.id > lastDmToastId) {
+    lastDmToastId = latest.id;
+    showDmToast(latest);
+  }
+}
+function showDmToast(latest) {
+  const old = $('#dm-toast'); if (old) old.remove();
+  const el = document.createElement('button');
+  el.type = 'button'; el.className = 'dm-toast'; el.id = 'dm-toast';
+  el.innerHTML = `✉ <span><b>Neue Nachricht von ${esc(latest.fromName)}</b><br>${esc(String(latest.text || '').slice(0, 60))}</span>`;
+  el.onclick = () => { el.remove(); stopLobbyChat(); openDm(latest.fromId, latest.fromName); };
+  document.body.appendChild(el);
+  setTimeout(() => { if (el.parentNode) el.remove(); }, 7000);
+}
+function clearDmUnreadLocal(friendId) {
+  if (!lastUnreadDm.byFriend || !(friendId in lastUnreadDm.byFriend)) return;
+  delete lastUnreadDm.byFriend[friendId];
+  lastUnreadDm.total = Object.values(lastUnreadDm.byFriend).reduce((a, b) => a + b, 0);
+  if (!lastUnreadDm.total) lastUnreadDm.latest = null;
+  setStripBadge($('#menu-friends-online'), lastUnreadDm.total || 0, '');
+}
+function updateFriendRequestBadge(n) {
+  setStripBadge($('#menu-players'), n || 0, n ? `${n} Freundschaftsanfrage(n) offen` : 'Sozialmenü');
 }
 function startPresence() {
   heartbeat();
@@ -1467,16 +1527,12 @@ function renderLobbyModal(data) {
         : '<div class="hint lobby-empty">Gerade ist niemand online.</div>');
   } else if (profileList && lobbyTab === 'all') {
     // Nur eine Liste: alle angelegten Profile.
+    knownOpenGames = data.openGames || knownOpenGames;
     profileList.innerHTML = '<h3 class="menu-subheading">Alle Profile</h3>' + (data.profiles.length ? data.profiles.map(p => `
       <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
         <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p, { own:p.own }))}</b>${leagueBadge(p)}
         <br><small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
-        ${p.own ? '<span class="chip">DU</span>'
-          : !hasProfile() ? ''
-          : p.friend ? `<button class="btn slim" data-lobby-dm="${esc(p.id)}">✉ Nachricht</button>
-              <button class="btn slim" data-lobby-invite="${esc(p.id)}">Einladen</button>
-              <button class="btn slim secondary" data-lobby-remove="${esc(p.id)}">Entfernen</button>`
-          : `<button class="btn slim" data-lobby-add="${esc(p.id)}">➕ Freund</button>`}
+        ${p.own ? '<span class="chip">DU</span>' : !hasProfile() ? '' : friendButtons(p)}
       </div>`).join('')
       : '<div class="hint lobby-empty">Noch keine Profile angelegt.</div>')
       + '<div class="hint">Alle angelegten Profile im Spiel. Grün heißt: gerade online.</div>';
@@ -1485,36 +1541,7 @@ function renderLobbyModal(data) {
 }
 function bindLobbyProfileActions() {
   if (!hasProfile()) return;
-  const prof = getProfile();
-  document.querySelectorAll('[data-lobby-add]').forEach(b => b.onclick = async () => {
-    try {
-      await post('/api/friends', { profile:prof, friendId:b.dataset.lobbyAdd, action:'add' });
-      renderLobbyModal(await fetchLobby());
-    } catch (e) { showLobbyError(e); }
-  });
-  document.querySelectorAll('[data-lobby-remove]').forEach(b => b.onclick = async () => {
-    try {
-      await post('/api/friends', { profile:prof, friendId:b.dataset.lobbyRemove, action:'remove' });
-      renderLobbyModal(await fetchLobby());
-    } catch (e) { showLobbyError(e); }
-  });
-  document.querySelectorAll('[data-lobby-invite]').forEach(b => b.onclick = async () => {
-    try {
-      const ident = gameIdentity();
-      const d = await post('/api/tables', { name:ident.name, profile:ident.profile, playerCount:4, rounds:8,
-        mode:'dennis', difficulty:getOptions().difficulty, tempo:getOptions().tempo, announce:getOptions().announce });
-      await post('/api/friends', { profile:ident.profile, friendId:b.dataset.lobbyInvite, action:'invite', tableId:d.tableId });
-      closeModal();
-      tableId = d.tableId; token = d.token; saveSeat(tableId, token);
-      pushBackGuard('/?t=' + tableId); startPolling();
-    } catch (e) { showLobbyError(e); }
-  });
-  document.querySelectorAll('[data-lobby-dm]').forEach(b => b.onclick = () => {
-    const row = b.closest('.friend-row');
-    const nameEl = row ? row.querySelector('.friend-name b') : null;
-    stopLobbyChat();
-    openDm(b.dataset.lobbyDm, nameEl ? nameEl.textContent : 'Freund');
-  });
+  bindFriendButtons(async () => { try { renderLobbyModal(await fetchLobby()); } catch {} });
 }
 // Einladung an einen Freund: neues Spiel anlegen, Einladung schicken
 // und selbst in die Lobby des neuen Spiels gehen.
@@ -1554,15 +1581,18 @@ function openFriendsOnline() {
 function renderFriendsOnlineList(data) {
   const list = $('#friends-online-list');
   if (!list) return;
+  knownOpenGames = data.openGames || knownOpenGames;
   const on = (data.profiles || []).filter(p => p.friend && p.online && !p.own);
-  list.innerHTML = on.length ? on.map(p => `
+  list.innerHTML = on.length ? on.map(p => { const og = openGameFor(p.id); return `
     <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
       <span class="friend-name"><span class="online-dot on"></span><b>${esc(displayName(p, { own:p.own }))}</b>
-      <br><small>Online</small></span>
-      <button class="btn slim" data-fo-dm="${esc(p.id)}">✉ Nachricht</button>
+      <br><small>Online${og ? ' · wartet in einer Lobby' : ''}</small></span>
+      <button class="btn slim" data-fo-dm="${esc(p.id)}">✉ Nachricht${dmBadgeFor(p.id)}</button>
+      ${og ? `<button class="btn slim" data-fo-join="${esc(og.tableId)}">🎮 Beitreten</button>` : ''}
       <button class="btn slim" data-fo-invite="${esc(p.id)}">Einladen</button>
-    </div>`).join('')
+    </div>`; }).join('')
     : '<div class="hint lobby-empty">Gerade ist keiner deiner Freunde online.</div>';
+  document.querySelectorAll('[data-fo-join]').forEach(b => b.onclick = () => joinTableById(b.dataset.foJoin));
   document.querySelectorAll('[data-fo-dm]').forEach(b => b.onclick = () => {
     const p = on.find(x => x.id === b.dataset.foDm);
     openDm(b.dataset.foDm, p ? p.name : 'Freund');
@@ -1572,17 +1602,70 @@ function renderFriendsOnlineList(data) {
     catch (e) { const l = $('#friends-online-list'); if (l) l.innerHTML = `<div class="err">${esc(e.message || 'Einladen hat nicht geklappt.')}</div>`; }
   });
 }
+// --- Freunde: Zustände und Buttons (überall gleich) ---
+// Freundschaft entsteht nur per Anfrage + Annahme. Zustände:
+// friends / outgoing (Anfrage gesendet) / incoming (Anfrage erhalten,
+// Annehmen/Ablehnen) / none (Anfrage schicken).
+let knownOpenGames = [], lastUnreadDm = { total:0, byFriend:{} };
+function openGameFor(profileId) {
+  return (knownOpenGames || []).find(g => g.hostProfileId === profileId) || null;
+}
+function dmBadgeFor(profileId) {
+  const n = (lastUnreadDm.byFriend || {})[profileId] || 0;
+  return n ? ` <span class="dm-badge" style="position:static;display:inline-block">${n}</span>` : '';
+}
+function friendButtons(p) {
+  if (!p || p.own) return '<span class="chip">DU</span>';
+  const st = p.friendState || (p.friend ? 'friends' : 'none');
+  const nm = esc(p.name || 'Freund');
+  if (st === 'friends') {
+    const og = openGameFor(p.id);
+    return `<button class="btn slim" data-friend-dm="${esc(p.id)}" data-friend-name="${nm}">✉ Nachricht${dmBadgeFor(p.id)}</button>
+      <button class="btn slim" data-friend-invite="${esc(p.id)}">Einladen</button>
+      ${og ? `<button class="btn slim" data-friend-join="${esc(og.tableId)}">🎮 Beitreten</button>` : ''}
+      <button class="btn slim secondary" data-friend-remove="${esc(p.id)}">Entfernen</button>`;
+  }
+  if (st === 'outgoing') return '<span class="chip">🕐 Anfrage gesendet</span>';
+  if (st === 'incoming') return `<button class="btn slim" data-friend-accept="${esc(p.id)}">✓ Annehmen</button>
+    <button class="btn slim secondary" data-friend-decline="${esc(p.id)}">✕ Ablehnen</button>`;
+  return `<button class="btn slim" data-friend-add="${esc(p.id)}">➕ Freundschaft anfragen</button>`;
+}
+function friendRequestsHtml(data) {
+  const reqs = (data && data.requestsIn) || [];
+  if (!reqs.length) return '';
+  return `<div class="friend-request-box"><h3 class="menu-subheading">📩 Freundschaftsanfragen (${reqs.length})</h3>`
+    + reqs.map(p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
+      <span class="friend-name"><b>${esc(displayName(p))}</b><br><small>möchte dein Freund sein</small></span>
+      ${friendButtons({ ...p, friendState:'incoming' })}</div>`).join('') + '</div>';
+}
+function bindFriendButtons(refresh) {
+  if (!hasProfile()) return;
+  const prof = getProfile();
+  const act = async (b, action, friendId) => {
+    try { await post('/api/friends', { profile:prof, friendId, action }); if (refresh) refresh(); }
+    catch (e) { if ($('#lobby-error')) showLobbyError(e); else showErr(e); }
+  };
+  document.querySelectorAll('[data-friend-add]').forEach(b => b.onclick = () => act(b, 'add', b.dataset.friendAdd));
+  document.querySelectorAll('[data-friend-accept]').forEach(b => b.onclick = () => act(b, 'accept', b.dataset.friendAccept));
+  document.querySelectorAll('[data-friend-decline]').forEach(b => b.onclick = () => act(b, 'decline', b.dataset.friendDecline));
+  document.querySelectorAll('[data-friend-remove]').forEach(b => b.onclick = () => act(b, 'remove', b.dataset.friendRemove));
+  document.querySelectorAll('[data-friend-dm]').forEach(b => b.onclick = () => {
+    stopLobbyChat(); stopDmPolling();
+    openDm(b.dataset.friendDm, b.dataset.friendName || 'Freund');
+  });
+  document.querySelectorAll('[data-friend-invite]').forEach(b => b.onclick = async () => {
+    try { await inviteFriendFlow(b.dataset.friendInvite); } catch (e) { showErr(e); }
+  });
+  document.querySelectorAll('[data-friend-join]').forEach(b => b.onclick = () => joinTableById(b.dataset.friendJoin));
+}
 // Freunde-Reiter im Sozialmenü: Suche, meine Freunde, alle Spieler –
-// mit Adden/Entfernen, Einladen und privater Nachricht wie gehabt.
+// mit Anfragen, Einladen, Beitreten und privater Nachricht.
 let lobbyFriendsQuery = '', lobbyFriendsData = null;
 function socialFriendRow(p) {
   return `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
     <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>${leagueBadge(p)}
     <br><small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
-    ${p.friend ? `<button class="btn slim" data-socialf-dm="${esc(p.id)}">✉ Nachricht</button>
-      <button class="btn slim" data-socialf-invite="${esc(p.id)}">Einladen</button>
-      <button class="btn slim secondary" data-socialf-remove="${esc(p.id)}">Entfernen</button>`
-    : `<button class="btn slim" data-socialf-add="${esc(p.id)}">➕ Freund</button>`}</div>`;
+    ${friendButtons(p)}</div>`;
 }
 async function loadLobbyFriends() {
   const fl = $('#lobby-friend-list'), fc = $('#lobby-friend-candidates');
@@ -1601,28 +1684,12 @@ async function loadLobbyFriends() {
       + '&q=' + encodeURIComponent(lobbyFriendsQuery || ''));
     if (!$('#lobby-friend-list')) return;
     lobbyFriendsData = data;
-    fl.innerHTML = data.friends.length ? data.friends.map(socialFriendRow).join('')
-      : '<div class="hint">Noch keine Freunde. Suche oben einen Spieler und füge ihn hinzu.</div>';
+    knownOpenGames = data.openGames || [];
+    fl.innerHTML = friendRequestsHtml(data) + (data.friends.length ? data.friends.map(socialFriendRow).join('')
+      : '<div class="hint">Noch keine Freunde. Suche oben einen Spieler und schick ihm eine Freundschaftsanfrage.</div>');
     fc.innerHTML = data.candidates.length ? data.candidates.map(socialFriendRow).join('')
       : '<div class="hint">Keine Spieler gefunden. Freunde müssen die App einmal geöffnet und ein Profil haben.</div>';
-    document.querySelectorAll('[data-socialf-add]').forEach(b => b.onclick = async () => {
-      try { await post('/api/friends', { profile:prof, friendId:b.dataset.socialfAdd, action:'add' }); loadLobbyFriends(); }
-      catch (e) { showLobbyError(e); }
-    });
-    document.querySelectorAll('[data-socialf-remove]').forEach(b => b.onclick = async () => {
-      try { await post('/api/friends', { profile:prof, friendId:b.dataset.socialfRemove, action:'remove' }); loadLobbyFriends(); }
-      catch (e) { showLobbyError(e); }
-    });
-    document.querySelectorAll('[data-socialf-invite]').forEach(b => b.onclick = async () => {
-      try { await inviteFriendFlow(b.dataset.socialfInvite); }
-      catch (e) { showLobbyError(e); }
-    });
-    document.querySelectorAll('[data-socialf-dm]').forEach(b => b.onclick = () => {
-      const all = (data.friends || []).concat(data.candidates || []);
-      const p = all.find(x => x.id === b.dataset.socialfDm);
-      stopLobbyChat();
-      openDm(b.dataset.socialfDm, p ? p.name : 'Freund');
-    });
+    bindFriendButtons(loadLobbyFriends);
   } catch { fl.innerHTML = '<div class="err">Freundesliste nicht erreichbar.</div>'; }
 }
 function showLobbyError(e) {
@@ -1673,7 +1740,7 @@ async function loadDm() {
   try {
     const data = await api('/api/dm?profileId=' + encodeURIComponent(getProfile().id)
       + '&friendId=' + encodeURIComponent(dmFriendId));
-    if ($('#dm-list')) renderDmMessages(data);
+    if ($('#dm-list')) { renderDmMessages(data); clearDmUnreadLocal(dmFriendId); }
   } catch { /* alter Stand bleibt sichtbar */ }
 }
 function openDm(friendId, friendLabel) {
@@ -1864,30 +1931,15 @@ async function friendsMenu(query='') {
   const row = p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
     <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>${leagueBadge(p)}
     <br><small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
-    ${p.friend?`<button class="btn slim" data-dm-friend="${p.id}">✉ Nachricht</button>
-      <button class="btn slim" data-invite-friend="${p.id}">Einladen</button>
-      <button class="btn slim secondary" data-remove-friend="${p.id}">Entfernen</button>`
-      :`<button class="btn slim" data-add-friend="${p.id}">➕ Freund</button>`}</div>`;
+    ${friendButtons(p)}</div>`;
   const load = async q => {
     try {
       const data = await api('/api/friends?profileId='+encodeURIComponent(prof.id)+'&q='+encodeURIComponent(q||''));
       const fl=$('#friend-list'), fc=$('#friend-candidates'); if(!fl||!fc) return;
-      fl.innerHTML = data.friends.length ? data.friends.map(row).join('') : '<div class="hint">Noch keine Freunde. Suche unten einen Spieler und füge ihn hinzu.</div>';
+      knownOpenGames = data.openGames || [];
+      fl.innerHTML = friendRequestsHtml(data) + (data.friends.length ? data.friends.map(row).join('') : '<div class="hint">Noch keine Freunde. Suche unten einen Spieler und schick ihm eine Freundschaftsanfrage.</div>');
       fc.innerHTML = data.candidates.length ? data.candidates.map(row).join('') : '<div class="hint">Keine Spieler gefunden. Freunde müssen die App einmal geöffnet und ein Profil haben.</div>';
-      document.querySelectorAll('[data-add-friend]').forEach(b=>b.onclick=async()=>{ await post('/api/friends',{profile:prof,friendId:b.dataset.addFriend,action:'add'}); friendsMenu(q); });
-      document.querySelectorAll('[data-remove-friend]').forEach(b=>b.onclick=async()=>{ await post('/api/friends',{profile:prof,friendId:b.dataset.removeFriend,action:'remove'}); friendsMenu(q); });
-      document.querySelectorAll('[data-dm-friend]').forEach(b=>b.onclick=()=>{
-        const p=(data.friends||[]).concat(data.candidates||[]).find(x=>x.id===b.dataset.dmFriend);
-        openDm(b.dataset.dmFriend, p ? p.name : 'Freund');
-      });
-      document.querySelectorAll('[data-invite-friend]').forEach(b=>b.onclick=async()=>{
-        try {
-          const ident=gameIdentity();
-          const d=await post('/api/tables',{name:ident.name,profile:ident.profile,playerCount:4,rounds:8,mode:'dennis',difficulty:getOptions().difficulty,tempo:getOptions().tempo,announce:getOptions().announce});
-          await post('/api/friends',{profile:ident.profile,friendId:b.dataset.inviteFriend,action:'invite',tableId:d.tableId});
-          tableId=d.tableId; token=d.token; saveSeat(tableId,token); pushBackGuard('/?t='+tableId); startPolling();
-        } catch(e){ showErr(e); }
-      });
+      bindFriendButtons(() => friendsMenu(q));
     } catch { const fl=$('#friend-list'); if(fl) fl.innerHTML='<div class="err">Freundesliste nicht erreichbar.</div>'; }
   };
   $('#friend-search-btn').onclick=()=>load($('#friend-q').value);
@@ -1915,6 +1967,35 @@ function portalToSetup(btn) {
     finally { portalTransitionBusy = false; }
   }, 900);
 }
+// „Spiel beitreten“: Liste offener, wartender Lobbys (Server-Endpunkt
+// /api/open-games). Beitreten führt direkt in die Lobby des Spiels.
+async function openGamesMenu() {
+  modal(`<div id="open-games-content">
+    <h3>🚪 Offene Spiele</h3>
+    <div id="open-games-list"><div class="hint">Lade offene Spiele …</div></div>
+    <button type="button" class="btn secondary" onclick="closeModal()">Schließen</button>
+  </div>`, 'lobby-modal');
+  try {
+    const data = await api('/api/open-games');
+    const list = $('#open-games-list');
+    if (!list) return;
+    const games = data.games || [];
+    knownOpenGames = games;
+    list.innerHTML = games.length ? games.map(g => `
+      <div class="open-game-row">
+        <span class="friend-name"><b>${esc(g.hostTitle ? g.hostTitle + ' ' : '')}${esc(g.hostName)}</b>
+        <br><small>${esc(modeText(g))} · ${g.humans} von ${g.playerCount} Plätzen besetzt · ${g.freeSeats} frei</small></span>
+        <button class="btn slim" data-open-join="${esc(g.tableId)}">Beitreten</button>
+      </div>`).join('')
+      : '<div class="hint lobby-empty">Gerade wartet kein offenes Spiel. Starte selbst eins oder lade Freunde ein.</div>';
+    list.querySelectorAll('[data-open-join]').forEach(b => b.onclick = () => {
+      closeModal(); joinTableById(b.dataset.openJoin);
+    });
+  } catch {
+    const list = $('#open-games-list');
+    if (list) list.innerHTML = '<div class="err">Offene Spiele gerade nicht erreichbar.</div>';
+  }
+}
 function mainMenu() {
   clearInterval(pollTimer); pollTimer = null;
   app.className = 'home menu-top'; document.body.className = 'menu-bg';
@@ -1937,6 +2018,7 @@ function mainMenu() {
       <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
       <div class="hint hidden" id="rejoin-hint"></div>
       <button class="btn main-btn primary portal-play" id="menu-play"><span class="portal-play-label">▶ Spiel starten</span></button>
+      <button class="btn main-btn portal-join" id="menu-join">🚪 Spiel beitreten</button>
       <div class="menu-grid">
         <button class="btn main-btn" id="menu-profile">👤 Profil</button>
         <button class="btn main-btn" id="menu-ranking">🏆 Rangliste & Liga</button>
@@ -1950,6 +2032,7 @@ function mainMenu() {
       </div>
     </div>`;
   $('#menu-play').onclick = e => portalToSetup(e.currentTarget);
+  $('#menu-join').onclick = openGamesMenu;
   $('#menu-chat').onclick = () => openLobby('chat');
   $('#menu-players').onclick = () => openLobby('online');
   $('#menu-friends-online').onclick = () => openFriendsOnline();
@@ -3035,14 +3118,44 @@ function renderLobby() {
   app.innerHTML = `${bannerHtml(true, `${humans} von ${state.playerCount} Plätzen mit Menschen besetzt · ${state.totalRounds} Runden<br>${esc(modeText(state))}`)}
     <div class="players">${state.players.map(playerBox).join('')}</div>
     ${shareBlock()}
+    ${hasProfile() ? `<div class="panel lobby-invite-panel">
+      <h3 class="menu-subheading">👥 Freunde einladen</h3>
+      <div id="lobby-invite-list"><div class="hint">Lade Freunde …</div></div>
+    </div>` : ''}
     ${state.mySeat===0
       ? `<button class="btn" id="start">Spiel starten (Bots füllen auf)</button>`
       : `<div class="status">Warte, bis der Gastgeber startet …</div>`}
     <button class="btn secondary quit-btn" id="quit">✕ Spiel verlassen</button>
     <div class="err" id="err"></div>`;
   bindShare(); bindQuit();
+  if (hasProfile()) loadLobbyInviteFriends();
   const st = $('#start'); if (st) st.onclick = () => act({ type:'start' });
   enterScreen('lobby');
+}
+// Freunde direkt in der Spiel-Lobby einladen (nicht nur übers
+// Freunde-Menü): Liste meiner Freunde, Einladung geht an DIESEN Tisch.
+async function loadLobbyInviteFriends() {
+  const box = $('#lobby-invite-list');
+  if (!box || !hasProfile()) return;
+  try {
+    const prof = getProfile();
+    const data = await api('/api/friends?profileId=' + encodeURIComponent(prof.id));
+    if (!$('#lobby-invite-list')) return;
+    const friends = data.friends || [];
+    box.innerHTML = friends.length ? friends.map(p => `
+      <div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
+        <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>
+        <br><small>${p.online ? 'Online' : 'Offline'}</small></span>
+        <button class="btn slim" data-lobby2-invite="${esc(p.id)}">Einladen</button>
+      </div>`).join('')
+      : '<div class="hint">Noch keine Freunde – im Sozialmenü kannst du Freundschaftsanfragen schicken.</div>';
+    box.querySelectorAll('[data-lobby2-invite]').forEach(b => b.onclick = async () => {
+      try {
+        await post('/api/friends', { profile:prof, friendId:b.dataset.lobby2Invite, action:'invite', tableId });
+        b.textContent = '✓ Eingeladen'; b.disabled = true;
+      } catch (e) { showErr(e); }
+    });
+  } catch { if (box) box.innerHTML = '<div class="err">Freunde gerade nicht erreichbar.</div>'; }
 }
 // Trumpfwahl: Grund anzeigen, damit klar ist, WARUM jemand die Farbe
 // bestimmen darf (Dennis fragte genau das bei aufgedecktem Magier).
@@ -3115,6 +3228,9 @@ const SEATS = {
 function renderGame() {
   app.className = 'game'; document.body.className = '';
   applyReduceMotion();
+  // Weitergabe-Auswahl nur in den Auswahl-Phasen behalten.
+  if (state.phase !== 'jongleurPass' && state.phase !== 'diebChoice') giveSelection = null;
+  if (state.phase !== 'diebChoice') diebTarget = null;
   const me = state.players[state.mySeat];
   const n = state.playerCount;
   const bidsSum = state.players.reduce((s,p)=>s+(p.bid||0),0);
@@ -3188,8 +3304,8 @@ function renderGame() {
       const winner = state.phase==='trickEnd' && state.lastTrick && state.lastTrick.winner===p.seat;
       const justPlayed = state.trick.length && state.trick[state.trick.length-1].seat===p.seat && ['playing','trickPause'].includes(state.phase);
       const tag = tableLabel(play.cardId, play);
-      cardHtml = `<button type="button" class="seat-card zoomable ${winner?'winner':''} ${justPlayed?'just-played':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">
-        ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}${winner?'<span class="crown">👑</span>':''}</button>`;
+      cardHtml = `<button type="button" class="seat-card zoomable ${winner?'winner':''} ${justPlayed?'just-played':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">
+        ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}${suitChoiceBadge(play)}${winner?'<span class="crown">👑</span>':''}</button>`;
     } else if (forehead && p.seat !== state.mySeat && p.hand.length) {
       const tag = tableLabel(p.hand[0]);
       cardHtml = `<button type="button" class="seat-card zoomable" data-zoom-card="${p.hand[0]}" data-zoom-owner="Verdeckte Karte von ${esc(displayName(p))}" aria-label="Verdeckte Karte von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(p.hand[0])}" src="${cardImg(p.hand[0])}" alt="">
@@ -3214,10 +3330,14 @@ function renderGame() {
     const myBid = state.players[state.mySeat].bid;
     html += `<div class="choice-row"><button class="suit-gruen" id="wolke-plus" ${myBid>=(state.cardsThisRound || state.round)?'disabled':''}>Vorhersage +1</button>
       <button class="suit-rot" id="wolke-minus" ${myBid<=0?'disabled':''}>Vorhersage −1</button></div>`;
+  } else if (state.phase==='jongleurPass' && !(state.pending.choices||[]).includes(state.mySeat)) {
+    html += `<div class="dieb-row"><span>Karte zum Weitergeben antippen – sie wird gold markiert:</span>
+      <button class="btn slim" id="give-confirm" ${giveSelection?'':'disabled'}>✓ Weitergeben</button></div>`;
   } else if (state.phase==='diebChoice' && state.pending.seat===state.mySeat) {
-    html += `<div class="dieb-row"><span>Mit wem tauschen? Dann Karte antippen:</span><div class="choice-row">${
+    html += `<div class="dieb-row"><span>Mit wem tauschen? Dann deine Tauschkarte antippen (gold markiert):</span><div class="choice-row">${
       state.players.filter(p=>p.seat!==state.mySeat&&p.handCount>0).map(p=>
-        `<button class="suit-blau" data-dieb-target="${p.seat}">${esc(displayName(p))}</button>`).join('')}</div></div>`;
+        `<button class="suit-blau" data-dieb-target="${p.seat}" ${diebTarget===p.seat?'style="outline:3px solid #f2c531"':''}>${esc(displayName(p))}</button>`).join('')}</div>
+      <button class="btn slim" id="dieb-confirm" ${diebTarget!==null && giveSelection?'':'disabled'}>✓ Tauschen</button></div>`;
   } else if (state.phase==='trickEnd') {
     html += `<button class="btn secondary slim" id="collect">Weiter</button>`;
   } else if (state.phase==='roundEnd') {
@@ -3244,9 +3364,10 @@ function renderGame() {
     // In Ansage-/Trumpfwahl-Phase Handkarten hell und klar zeigen –
     // abgedunkelt wird nur, wer im Spielzug nicht legen darf.
     html += `<div class="hand ${state.phase==='playing' ? '' : 'hand-bright'}">${me.hand.map((id,i)=>`
-      <button class="hcard ${state.legal.includes(id)?'legal':''}" data-card="${id}" style="${i?`margin-left:${(step-cardW).toFixed(1)}px`:''}">
+      <button class="hcard ${state.legal.includes(id)?'legal':''} ${giveSelection===id?'give-selected':''}" data-card="${id}" style="${i?`margin-left:${(step-cardW).toFixed(1)}px`:''}">
         <img class="${grayCardCls(id)}" src="${cardImg(id)}" alt="${esc(cardLabel(id))}">
         ${me.newCardId===id?'<span class="newbadge">NEU</span>':''}
+        ${giveSelection===id?'<span class="newbadge give-badge">✓ Weitergeben</span>':''}
       </button>`).join('')}</div>`;
   }
   app.innerHTML = html;
@@ -3317,8 +3438,8 @@ function bindGame() {
     if (!lt) return modal('<p>Noch kein Stich gespielt.</p><button class="btn" onclick="closeModal()">Schließen</button>');
     const ltTitle = lt.round && lt.round !== state.round ? `Letzter Stich (Runde ${lt.round})` : 'Letzter Stich';
     modal(`<h3>${ltTitle}</h3><div class="trick">${lt.plays.map(play=>`
-      <button type="button" class="slot zoomable ${lt.winner===play.seat?'winner':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(state.players[play.seat]))} hat gespielt" aria-label="${esc(cardLabel(play.cardId))} groß ansehen"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">
-      <span class="who">${esc(displayName(state.players[play.seat]))}<br>${esc(cardLabel(play.cardId))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</span></button>`).join('')}</div>
+      <button type="button" class="slot zoomable ${lt.winner===play.seat?'winner':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(state.players[play.seat]))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" aria-label="${esc(cardLabel(play.cardId))} groß ansehen"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">
+      <span class="who">${esc(displayName(state.players[play.seat]))}<br>${esc(cardLabel(play.cardId))}${esc(choiceSuffix(play))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</span>${suitChoiceBadge(play)}</button>`).join('')}</div>
       <button class="btn" onclick="closeModal()">Schließen</button>`);
     bindZoomCards();
   };
@@ -3329,9 +3450,17 @@ function bindGame() {
   if (wm) wm.onclick=()=>act({type:'wolke',delta:-1});
   document.querySelectorAll('[data-dieb-target]').forEach(b=>b.onclick=()=>{
     diebTarget=+b.dataset.diebTarget;
-    document.querySelectorAll('[data-dieb-target]').forEach(x=>x.style.outline='');
-    b.style.outline='3px solid #f2c531';
+    render();
   });
+  const gc=$('#give-confirm'); if (gc) gc.onclick=()=>{
+    if (!giveSelection) return;
+    const id=giveSelection; giveSelection=null; sfxCard(); act({type:'jongleur', cardId:id});
+  };
+  const dc=$('#dieb-confirm'); if (dc) dc.onclick=()=>{
+    if (diebTarget===null || !giveSelection) return;
+    const target=diebTarget, id=giveSelection; diebTarget=null; giveSelection=null;
+    sfxCard(); act({type:'dieb', target, giveCardId:id});
+  };
   const col=$('#collect'); if (col) col.onclick=()=>act({type:'collect'});
   const nx=$('#next'); if (nx) nx.onclick=()=>act({type:'nextRound'});
   const ag=$('#again'); if (ag) ag.onclick=()=>leaveGame(false);
@@ -3372,22 +3501,43 @@ function showHistory() {
   const trickHtml = tricks.length ? `<h4>Stiche</h4>` + tricks.map((tr,i)=>`<div class="history-trick">
     <b>Runde ${tr.round}, Stich ${tricks.filter(x=>x.round===tr.round).indexOf(tr)+1}</b>
     ${tr.pot?` · Nebel-Pott ${tr.pot}`:''}<br>
-    ${tr.plays.map(pl=>`${esc(displayName(state.players[pl.seat]))}: ${esc(cardLabel(pl.cardId))}${tr.winner===pl.seat?' 👑':''}`).join(' · ')}
+    ${tr.plays.map(pl=>`${esc(displayName(state.players[pl.seat]))}: ${esc(cardLabel(pl.cardId))}${esc(choiceSuffix(pl))}${tr.winner===pl.seat?' 👑':''}`).join(' · ')}
     <br><small>${tr.winner!==null&&tr.winner!==undefined?esc(displayName(state.players[tr.winner]))+' gewinnt':'Niemand bekommt den Stich'}${tr.bids&&tr.bids.some(b=>b!==null)?' · Ansagen: '+tr.bids.map((b,seat)=>esc(displayName(state.players[seat]))+' '+(b??'–')).join(', '):''}</small></div>`).join('')
     : '<div class="hint">Noch keine Stiche gespielt.</div>';
   modal(`<h3>📜 Spielverlauf</h3><div class="history-box">${roundHtml}${trickHtml}</div>
     <button class="btn" onclick="closeModal()">Schließen</button>`, 'history-modal');
 }
+// Auswahl zum Weitergeben/Tauschen: Antippen markiert die Karte nur
+// (goldener Rahmen + „Weitergeben“-Zeichen, KEINE Großansicht). Erst der
+// Bestätigungs-Button gibt sie wirklich ab; Antippen einer anderen
+// Karte wechselt die Auswahl.
+let giveSelection = null;
+function clientLedSuit() {
+  for (const play of (state.trick || [])) {
+    const c = CARDS[play.cardId];
+    if (!c) continue;
+    if (c.kind === 'suit') return c.suit;
+    if (c.special === 'jongleur' || c.special === 'wolke') return play.choice;
+    if (c.special === 'bannkreis' && play.choice) return play.choice;
+    if ((c.special === 'bannkreis' || c.special === 'dieb' || c.special === 'bluttrinker') && state.trump) return state.trump;
+  }
+  return null;
+}
+function bannkreisNeedsChoice(c) {
+  return c && c.special === 'bannkreis' && !state.trump && !state.einfarbig && !clientLedSuit();
+}
 function handTap(id) {
   const c = CARDS[id];
   if (state.paused) return cardZoom(id, 'Pause – erst auf Weiter tippen, dann geht es weiter.');
-  // Jongleur-Weitergeben: Antippen gibt die Karte direkt nach links
+  // Klingentänzer-Weitergabe: Antippen wählt die Karte nur an (Markierung),
+  // weitergegeben wird erst mit dem Bestätigungs-Button. Kein Zoom.
   if (state.phase==='jongleurPass' && !(state.pending.choices||[]).includes(state.mySeat)) {
-    sfxCard(); act({type:'jongleur', cardId:id}); return;
+    giveSelection = id; sfxCard(); render(); return;
   }
-  // Dieb-Tausch: Ziel schon gewählt -> Antippen tauscht direkt
+  // Dieb-Tausch: Ziel gewählt -> Antippen markiert die Tauschkarte,
+  // getauscht wird erst mit dem Bestätigungs-Button. Kein Zoom.
   if (state.phase==='diebChoice' && state.pending.seat===state.mySeat) {
-    if (diebTarget!==null) { const target=diebTarget; diebTarget=null; sfxCard(); act({type:'dieb',target,giveCardId:id}); }
+    if (diebTarget!==null) { giveSelection = id; sfxCard(); render(); }
     else cardZoom(id, 'Erst oben den Mitspieler wählen, mit dem du tauschst – dann Karte antippen.');
     return;
   }
@@ -3398,7 +3548,9 @@ function handTap(id) {
   }
   if (myTurn && state.legal.includes(id)) {
     // Direkt spielen; nur Auswahl-Karten öffnen direkt ihre Auswahl (ohne Großansicht)
-    if (c.special==='jongleur'||c.special==='wolke'||c.special==='farbwechsel') return choiceModal(id, 'Farbe wählen:');
+    if (c.special==='jongleur'||c.special==='wolke') return choiceModal(id, 'Farbe wählen:');
+    if (c.special==='farbwechsel') return choiceModal(id, 'Farbe wählen:', { excludeSuit: state.trump || null });
+    if (bannkreisNeedsChoice(c)) return choiceModal(id, 'Keine Trumpffarbe und noch keine Farbe angespielt – in welcher Farbe zählt dein Bannkreis als 3?');
     if (c.special==='gestaltenwandler') return choiceModal(id, 'Als was spielst du ihn?');
     sfxOwnCard(id); act({type:'play', cardId:id}); return;
   }
@@ -3409,13 +3561,16 @@ function handTap(id) {
   else if (state.phase==='bidding') why = 'Erst ansagen, dann wird gespielt.';
   cardZoom(id, why);
 }
-function choiceModal(id, title) {
+function choiceModal(id, title, opts2 = {}) {
   const c = CARDS[id];
+  const exclude = opts2.excludeSuit || null;
   const opts = c.special==='gestaltenwandler'
     ? `<button class="suit-blau" data-play-choice="zauberer">Als Magier</button>
        <button class="suit-rot" data-play-choice="narr">Als Gaukler</button>`
-    : Object.keys(SUIT_LABEL).map(su=>`<button class="suit-${su}" data-play-choice="${su}">${SUIT_LABEL[su]}</button>`).join('');
+    : Object.keys(SUIT_LABEL).filter(su => su !== exclude)
+        .map(su=>`<button class="suit-${su}" data-play-choice="${su}">${SUIT_LABEL[su]}</button>`).join('');
   modal(`<h3>${esc(cardLabel(id))}</h3><p>${esc(title)}</p>
+    ${exclude ? `<p class="hint">Aktueller Trumpf ist ${esc(SUIT_LABEL[exclude])} – der Farbwechsel muss eine andere Farbe nehmen.</p>` : ''}
     <div class="choice-row">${opts}</div>
     <button class="btn secondary" onclick="closeModal()">Abbrechen</button>`);
   document.querySelectorAll('[data-play-choice]').forEach(b=>b.onclick=()=>{
@@ -3425,11 +3580,12 @@ function choiceModal(id, title) {
 // Großansicht für Hand-, Tisch-, verdeckte und Trumpfkarten. Das Modal liegt
 // über dem Spiel; Polling/Ansagen laufen dahinter weiter, Schließen per
 // ✕, Schließen-Button oder Antippen daneben.
-function cardZoom(id, why, owner) {
+function cardZoom(id, why, owner, choiceSuit) {
   const c = CARDS[id];
   const special = c && c.kind !== 'suit'; // Magier, Gaukler, alle Sonderkarten
   modal(`<button type="button" class="modal-x" onclick="closeModal()" aria-label="Schließen">✕</button>
     <img class="big${grayCardCls(id)}" src="${cardImg(id)}" alt=""><h3>${esc(cardLabel(id))}</h3>
+    ${choiceSuit && SUIT_LABEL[choiceSuit] ? `<p class="card-owner">Gewählte Farbe: ${suitChoiceBadge({ choice:choiceSuit })}</p>` : ''}
     ${owner?`<p class="card-owner">${esc(owner)}</p>`:''}
     ${why?`<p class="card-why">${esc(why)}</p>`:''}
     ${special
@@ -3446,7 +3602,7 @@ function cardZoom(id, why, owner) {
 }
 function bindZoomCards() {
   document.querySelectorAll('[data-zoom-card]').forEach(b => b.onclick = () =>
-    cardZoom(b.dataset.zoomCard, '', b.dataset.zoomOwner || ''));
+    cardZoom(b.dataset.zoomCard, '', b.dataset.zoomOwner || '', b.dataset.zoomChoice || ''));
 }
 
 // ---------- Intro (nur Startseite, nicht bei Einladungslink) ----------

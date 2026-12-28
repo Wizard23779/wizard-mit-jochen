@@ -521,9 +521,15 @@ tr.own-row{background:rgba(242,197,49,.16);outline:1px solid rgba(242,197,49,.6)
 .cardback-btn.sel{border-color:#f2c531;box-shadow:0 0 10px rgba(242,197,49,.7)}
 .cardback-btn:disabled{opacity:.45;cursor:not-allowed}
 .friend-search{display:flex;gap:8px}.friend-search input{flex:1}.friend-search .btn{margin:0}
-.friend-row{display:flex;align-items:center;gap:9px;background:rgba(36,27,13,.75);border:1px solid #55431f;
+.friend-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;background:rgba(36,27,13,.75);border:1px solid #55431f;
   border-radius:12px;padding:8px;margin:7px 0;font-size:16px}
-.friend-name{flex:1;text-align:left}.friend-row .btn{margin:0;padding:9px 10px}
+/* Name nie auf eine Zeichen-Spalte quetschen: Er bekommt eine echte
+   Mindestbreite und bricht an Wortgrenzen um; die Buttons rutschen
+   lieber in die nächste Zeile, statt den Namen senkrecht zu zerlegen. */
+.friend-name{flex:1 1 150px;min-width:150px;text-align:left;overflow-wrap:break-word;word-break:normal}
+.friend-name b{overflow-wrap:break-word;word-break:normal}
+.friend-row .btn{margin:0;padding:9px 10px;flex:0 0 auto}
+.friend-row .chip{flex:0 0 auto}
 .online-dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:#777;margin-right:6px}
 .online-dot.on{background:#5fd35f;box-shadow:0 0 7px #5fd35f}
 .invite-row{background:rgba(58,44,18,.95);border:1px solid #f2c531;border-radius:12px;padding:10px;margin:8px 0;font-size:16px}
@@ -619,11 +625,11 @@ table.scores.score-table td.score-player{text-align:left}
 .lobby-empty{font-size:15px;line-height:1.45;padding:18px 8px}
 .lobby-profile-list .friend-row{margin:0 0 7px}
 .lobby-profile-row .avatar.small{width:38px;height:38px}
-.lobby-profile-row .friend-name{min-width:0;overflow-wrap:anywhere}
+.lobby-profile-row .friend-name{flex:1 1 150px;min-width:150px;overflow-wrap:break-word;word-break:normal}
 .lobby-profile-row .btn{flex:0 0 auto}
 @media (max-width:390px){
   .lobby-profile-row{flex-wrap:wrap}
-  .lobby-profile-row .friend-name{flex:1 1 calc(100% - 56px)}
+  .lobby-profile-row .friend-name{flex:1 1 calc(100% - 56px);min-width:170px}
   .lobby-profile-row .btn{margin-left:auto}
   .lobby-box{gap:7px;padding:8px}
 }
@@ -719,8 +725,43 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 
 /* Titel vor Name, Level hinter Name + EP/Ladder */
 .profile-name{overflow-wrap:anywhere;line-height:1.15}
-.friend-name{min-width:0;overflow-wrap:anywhere}
 .friend-name small{color:#cfc0a0}
+
+/* --- Weitergabe-Auswahl (Klingentänzer/Dieb): markiert statt Zoom --- */
+.hcard.give-selected{outline:3px solid #f2c531;outline-offset:2px;box-shadow:0 0 16px rgba(242,197,49,.85);transform:translateY(-8px)}
+.give-badge{background:#f2c531!important;color:#241b0d!important}
+
+/* --- Gewählte Farbe an gespielter Karte (Badge in der Wunschfarbe) --- */
+.suit-choice-badge{display:inline-flex;align-items:center;gap:4px;margin-top:3px;padding:1px 7px;border-radius:999px;
+  font-size:12.5px;font-weight:bold;color:#fff;background:rgba(10,8,5,.82);border:2px solid #888;white-space:nowrap}
+.suit-choice-badge i{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+.suit-choice-badge.suit-rot{border-color:#e0483e}.suit-choice-badge.suit-rot i{background:#e0483e}
+.suit-choice-badge.suit-blau{border-color:#4a90d9}.suit-choice-badge.suit-blau i{background:#4a90d9}
+.suit-choice-badge.suit-gruen{border-color:#57b24a}.suit-choice-badge.suit-gruen i{background:#57b24a}
+.suit-choice-badge.suit-gelb{border-color:#e8c33a}.suit-choice-badge.suit-gelb i{background:#e8c33a}
+
+/* --- Hauptmenü: großer „Spiel beitreten“-Button, animiert --- */
+.btn.main-btn.portal-join{position:relative;width:92%;max-width:100%;margin:2px auto 10px;min-height:64px;padding:12px;
+  font-size:19px;letter-spacing:1.2px;color:#dff3ff;background:linear-gradient(180deg,rgba(8,20,38,.25),rgba(4,10,24,.72)),
+  radial-gradient(ellipse 70% 90% at 50% 110%,rgba(64,140,220,.5),transparent 70%),#0a1424;
+  border:1.5px solid rgba(140,190,255,.8);border-radius:16px;box-shadow:0 8px 24px rgba(0,0,0,.7),0 0 16px rgba(74,144,217,.35);
+  animation:joinPulse 2.6s ease-in-out infinite}
+@keyframes joinPulse{0%,100%{box-shadow:0 8px 24px rgba(0,0,0,.7),0 0 10px rgba(74,144,217,.25)}
+  50%{box-shadow:0 8px 24px rgba(0,0,0,.7),0 0 26px rgba(74,144,217,.6)}}
+body.reduce-motion .btn.main-btn.portal-join{animation:none}
+@media (prefers-reduced-motion:reduce){.btn.main-btn.portal-join{animation:none}}
+.open-game-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;background:rgba(36,27,13,.75);border:1px solid #55431f;border-radius:12px;padding:9px;margin:7px 0;font-size:16px;text-align:left}
+.open-game-row .friend-name{flex:1 1 150px;min-width:150px}
+
+/* --- DM-Benachrichtigung: Badge an der Leiste + Hinweis-Overlay --- */
+.dm-badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;border-radius:999px;background:#e0483e;color:#fff;
+  font-size:12.5px;font-weight:bold;line-height:20px;text-align:center;padding:0 5px;box-shadow:0 2px 6px rgba(0,0,0,.6)}
+.strip-icon{position:relative}
+.dm-toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:90;
+  display:flex;align-items:center;gap:10px;max-width:min(92vw,430px);background:rgba(24,17,7,.97);border:1.5px solid #f2c531;
+  border-radius:14px;padding:10px 12px;color:#f0e6d2;font-size:16px;box-shadow:0 10px 30px rgba(0,0,0,.75);cursor:pointer;text-align:left}
+.dm-toast b{color:#f2d98c}
+.friend-request-box{background:rgba(58,44,18,.6);border:1px solid #8a713f;border-radius:12px;padding:8px 10px;margin:8px 0}
 .ranking-player span{min-width:0;overflow-wrap:anywhere}
 .level-box{background:rgba(36,27,13,.82);border:1px solid #8a713f;border-radius:13px;
   padding:10px 12px;margin:10px 0;text-align:left}

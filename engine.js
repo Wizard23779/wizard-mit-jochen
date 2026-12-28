@@ -338,6 +338,10 @@ function ledSuit(t) {
     if (c.special === 'jongleur' || c.special === 'wolke')
       return t.einfarbig ? (t.trump || 'einfarbig') : play.choice;
     if (c.special === 'bannkreis' || c.special === 'dieb' || c.special === 'bluttrinker') {
+      // Bannkreis mit selbst gewählter Farbe (kein Trumpf, noch keine
+      // Farbe angespielt): Die gewählte Farbe ist die aufgespielte Farbe.
+      if (c.special === 'bannkreis' && play.choice && SUITS.includes(play.choice))
+        return t.einfarbig ? (t.trump || 'einfarbig') : play.choice;
       // Mit Trumpf setzen sie die Trumpffarbe als aufgespielte Farbe.
       // Ohne Trumpf setzen sie selbst keine Farbe: Die erste Zahlenkarte
       // (oder Jongleur/Wolke) danach bestimmt die aufgespielte Farbe,
@@ -474,6 +478,17 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
   const c = CARDS[cardId];
   if ((c.special==='jongleur' || c.special==='wolke' || c.special==='farbwechsel') && !SUITS.includes(choice))
     throw new Error('Bitte eine Farbe wählen.');
+  // Farbwechsel darf die aktuell gültige Trumpffarbe nicht erneut wählen
+  // (auch nicht, wenn sie erst in diesem Stich per Farbwechsel gesetzt wurde).
+  if (c.special==='farbwechsel' && t.trump && choice === t.trump)
+    throw new Error('Farbwechsel muss eine andere Farbe als der aktuelle Trumpf nehmen.');
+  // Bannkreis ohne Trumpf und ohne angespielte Farbe: Wer ihn als erste
+  // (farblose) Karte spielt, wählt selbst die Farbe, in der er als 3 zählt.
+  // Ist schon eine Farbe angespielt, zählt er automatisch in dieser Farbe.
+  const bannNeedsChoice = c.special==='bannkreis' && !t.trump && !t.einfarbig && !ledSuit(t);
+  if (bannNeedsChoice && !SUITS.includes(choice))
+    throw new Error('Bitte eine Farbe für den Bannkreis wählen.');
+  if (c.special==='bannkreis' && !bannNeedsChoice) choice = null;
   if (c.special==='gestaltenwandler' && !['zauberer','narr'].includes(choice))
     throw new Error('Bitte Magier oder Gaukler wählen.');
   // Fehlfarbe ableiten (öffentlich): Wer eine andere Zahlenfarbe spielt,
@@ -494,7 +509,10 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
   } else if (c.special === 'bannkreis') {
     const dead = t.trick.filter(x=>x.cardId!==cardId && (CARDS[x.cardId].kind==='special'||CARDS[x.cardId].kind==='zauberer') && CARDS[x.cardId].special!=='farbwechsel')
       .map(x=>CARDS[x.cardId].name);
-    emit(t, dead.length ? `Bannkreis! ${p.name} zerstört: ${dead.join(', ')}.` : `Bannkreis! ${p.name} spielt die ${trumpValueText(t, 3)}.`, cardId, false, 5400, ACTION_DELAY);
+    const choiceText = choice ? ` ${p.name} wählt ${SUIT_LABEL[choice]} – der Bannkreis zählt als 3 in ${SUIT_LABEL[choice]}.` : '';
+    emit(t, dead.length ? `Bannkreis! ${p.name} zerstört: ${dead.join(', ')}.${choiceText}`
+      : choice ? `Bannkreis!${choiceText}`
+      : `Bannkreis! ${p.name} spielt die ${trumpValueText(t, 3)}.`, cardId, false, 5400, ACTION_DELAY);
   }
   else if (c.special === 'bombe') emit(t, `Berstkugel! ${p.name} sprengt den Stich – niemand bekommt ihn.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen – wer den nächsten gewinnt, bekommt beide.`, cardId, false, 5400, ACTION_DELAY);
@@ -700,10 +718,15 @@ function botPlayOld(t, seat, rng) {
   }).sort((a,b)=>b.s-a.s);
   const id = scored[0].id, c = CARDS[id];
   let choice = null;
-  if (c.special==='jongleur'||c.special==='wolke'||c.special==='farbwechsel') {
+  if (c.special==='jongleur'||c.special==='wolke'||c.special==='farbwechsel'
+      || (c.special==='bannkreis' && !t.trump && !t.einfarbig && !ledSuit(t))) {
     const counts = {}; for (const h of p.hand) { const hc=CARDS[h]; if (hc.kind==='suit') counts[hc.suit]=(counts[hc.suit]||0)+1; }
     choice = [...SUITS].sort((a,b)=>(counts[b]||0)-(counts[a]||0))[0];
-    if (c.special==='farbwechsel') choice = SUITS.reduce((best,s)=>(counts[s]||0)>(counts[best]||0)?s:best, SUITS[0]);
+    if (c.special==='farbwechsel') {
+      // Nie die aktuelle Trumpffarbe wählen – sie ist gesperrt.
+      const allowed = SUITS.filter(s => s !== t.trump);
+      choice = allowed.reduce((best,s)=>(counts[s]||0)>(counts[best]||0)?s:best, allowed[0]);
+    }
   }
   if (c.special==='gestaltenwandler') choice = need>0?'zauberer':'narr';
   return { cardId:id, choice };
@@ -974,7 +997,14 @@ function botPlay(t, seat, rng, level) {
   const moves = [];
   for (const id of legal) {
     const c = CARDS[id];
-    if (c.special==='jongleur' || c.special==='wolke' || c.special==='farbwechsel')
+    if (c.special==='jongleur' || c.special==='wolke')
+      for (const s of SUITS) moves.push({ cardId:id, choice:s });
+    else if (c.special==='farbwechsel')
+      // Aktuelle Trumpffarbe ist gesperrt – Bots wählen nur andere Farben.
+      for (const s of SUITS.filter(x => x !== t.trump)) moves.push({ cardId:id, choice:s });
+    else if (c.special==='bannkreis' && !t.trump && !t.einfarbig && !ledSuit(t))
+      // Ohne Trumpf und ohne angespielte Farbe wählt der Bot seine
+      // stärkste Farbe selbst (alle vier als Varianten durchspielen).
       for (const s of SUITS) moves.push({ cardId:id, choice:s });
     else if (c.special==='gestaltenwandler') { moves.push({cardId:id,choice:'zauberer'}); moves.push({cardId:id,choice:'narr'}); }
     else moves.push({ cardId:id, choice:null });
