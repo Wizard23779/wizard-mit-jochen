@@ -774,28 +774,56 @@ function enterScreen(name) {
 }
 
 // ---------- Handy-Zurück-Taste abfangen ----------
-// Dennis: Zurück darf das Spiel nicht beenden. Dafür liegt immer ein
-// Wächter-Eintrag in der Browser-Historie: Zurück löst popstate aus,
-// wir behandeln es je nach Bildschirm und legen den Wächter sofort
-// wieder obendrauf. So gibt es keine Endlosschleife (pushState löst
-// kein popstate aus) und man fliegt nie aus Spiel/App. Beenden geht
-// nur über den sichtbaren ✕-Button bzw. „Spiel beenden“ in der Pause
-// und die Bestätigung. Einladungslink (?t=) und Wiedereinstieg bleiben:
-// Die URL wird im Wächter-Eintrag mitgeführt, der gespeicherte Platz
-// wird beim Zurück aus Lobby/Beitritt nicht gelöscht.
+// Dennis: Zurück darf das Spiel nicht beenden. Dafür liegen immer
+// mehrere Wächter-Einträge in der Browser-Historie: Zurück löst
+// popstate aus, wir behandeln es je nach Bildschirm und füllen den
+// Stapel sofort wieder auf. So wirft auch schnelles zweimaliges
+// Zurück nie aus Spiel/App (pushState löst kein popstate aus).
+// Beenden geht nur über „✕ Beenden“ oben rechts bzw. „Spiel beenden“
+// in der Pause und die Bestätigung. Einladungslink (?t=) und
+// Wiedereinstieg bleiben: Die URL wird in den Wächter-Einträgen
+// mitgeführt, der gespeicherte Platz wird beim Zurück aus
+// Lobby/Beitritt nicht gelöscht.
 function desiredBackGuardUrl() {
   if (tableId && !['main','setup','options'].includes(currentScreen))
     return '/?t=' + tableId;
   return '/';
 }
+const BACK_GUARD_DEPTH = 8;
+let backGuardDepth = 0;
+let quitDialogAt = 0; // Zeitpunkt der Beenden-Bestätigung (Doppel-Zurück-Schutz)
 function pushBackGuard(url) {
-  try { history.pushState({ shadowtrickGuard:true }, '', url || desiredBackGuardUrl()); } catch {}
+  try {
+    history.pushState({ shadowtrickGuard:true }, '', url || desiredBackGuardUrl());
+    backGuardDepth++;
+  } catch {}
+}
+function replenishBackGuard() {
+  // Stapel sofort wieder auffüllen, damit auch ein zweites schnelles
+  // Zurück noch einen Wächter trifft statt die Seite zu verlassen.
+  while (backGuardDepth < BACK_GUARD_DEPTH) {
+    const before = backGuardDepth;
+    pushBackGuard();
+    if (backGuardDepth === before) break; // pushState nicht möglich
+  }
+  // Sicherheitshalber gleich noch einmal: falls mehrere Zurücks
+  // schneller kamen, als der erste popstate verarbeitet wurde.
+  setTimeout(replenishBackGuardSoon, 0);
+  setTimeout(replenishBackGuardSoon, 60);
+}
+function replenishBackGuardSoon() {
+  while (backGuardDepth < BACK_GUARD_DEPTH) {
+    const before = backGuardDepth;
+    pushBackGuard();
+    if (backGuardDepth === before) break;
+  }
 }
 function armBackGuard() {
   // Aktuellen Eintrag (auch Einladungslink) markieren und einen
-  // Wächter darüberlegen, den die Zurück-Taste zuerst trifft.
+  // ganzen Stapel Wächter darüberlegen, den die Zurück-Taste trifft.
   try { history.replaceState({ shadowtrickGuard:true }, '', desiredBackGuardUrl()); } catch {}
-  pushBackGuard();
+  backGuardDepth = 0;
+  replenishBackGuard();
 }
 function detachToMainPreservingSeat() {
   // Aus Lobby/Beitritt eine Ebene zurück ins Hauptmenü, ohne den
@@ -806,15 +834,15 @@ function detachToMainPreservingSeat() {
   $('#toast').classList.add('hidden'); closeModal();
   home();
 }
-function showMainBackHint() {
-  modal(`<h3>Du bist im Hauptmenü</h3>
-    <p>Die Zurück-Taste beendet Shadowtrick nicht – so fliegst du nie aus Versehen raus. Ein laufendes Spiel beendest du nur über den ✕-Button im Spiel.</p>
-    <button class="btn" onclick="closeModal()">Im Hauptmenü bleiben</button>`);
-}
 function handleBackButton() {
+  backGuardDepth = Math.max(0, backGuardDepth - 1);
   // 1. Offener Dialog (Regeln, Karten-Großansicht, Bestätigung …):
-  //    Zurück schließt nur den Dialog.
-  if (modalOpen) closeModal();
+  //    Zurück schließt nur den Dialog. Ausnahme: Die gerade erst
+  //    durch Zurück geöffnete Beenden-Bestätigung bleibt bei einem
+  //    schnellen zweiten Zurück offen (Doppel-Tipp = ein Wille).
+  if (modalOpen && document.querySelector('#quit-yes')
+      && Date.now() - quitDialogAt < 900) { /* Dialog bleibt */ }
+  else if (modalOpen) closeModal();
   // 2. Intro: stehen bleiben, nicht rauswerfen.
   else if (introVisible) { /* Intro bleibt */ }
   // 3. Laufendes Spiel: Bestätigung statt Rauswurf. Nur
@@ -825,10 +853,11 @@ function handleBackButton() {
   else if (tableId) detachToMainPreservingSeat();
   // 5. Untermenüs: eine Ebene zurück ins Hauptmenü.
   else if (currentScreen === 'setup' || currentScreen === 'options') mainMenu();
-  // 6. Hauptmenü: Hinweis statt sofort raus.
-  else showMainBackHint();
-  // Wächter wieder obendrauf, damit auch das nächste Zurück hier landet.
-  pushBackGuard();
+  // 6. Hauptmenü: einfach hier bleiben, kein Dialog.
+  else { /* Hauptmenü bleibt */ }
+  // Wächter-Stapel wieder auffüllen, damit auch das nächste
+  // (und übernächste) Zurück hier landet.
+  replenishBackGuard();
 }
 function bannerHtml(small, sub) {
   return `<div class="menu-banner ${small ? 'small' : ''}">
@@ -1243,6 +1272,7 @@ function leaveGame(ask = true) {
     home(); // Beenden führt ins Hauptmenü zurück (Intro nur beim ersten Laden)
   };
   if (!ask) return go();
+  quitDialogAt = Date.now();
   modal(`<h3>Spiel wirklich beenden?</h3>
     <p>Du verlässt das Spiel.</p>
     <button class="btn danger" id="quit-yes">Spiel beenden</button>
@@ -1521,7 +1551,7 @@ function renderGame() {
     <button class="iconbtn" id="lasttrick" title="Letzter Stich" aria-label="Letzter Stich"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="11" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" transform="rotate(8 13.5 10.5)"/><rect x="4" y="6" width="11" height="15" rx="2" fill="#241b0d" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 10.2a3.4 3.4 0 1 1-3 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6.2 11.2l3.2 3.6 3.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(-.6 -.4)"/></svg></button>
     <button class="iconbtn" id="rules" title="Regeln">📖</button>
     <button class="iconbtn pause" id="pause" title="${state.paused?'Weiter':'Pause'}" aria-label="${state.paused?'Weiter':'Pause'}">${state.paused?'▶':'⏸'}</button>
-    <button class="iconbtn quit" id="quit" title="Spiel beenden" aria-label="Spiel beenden">✕</button>
+    <button class="iconbtn quit" id="quit" title="Spiel beenden" aria-label="Spiel beenden">✕ Beenden</button>
   </div>
   ${(state.einfarbig || state.grossmagier) ? `<div class="mode-strip">${[
       state.einfarbig ? '⚠ Einfarben-Fluch aktiv – nur der Zahlenwert zählt' : null,
