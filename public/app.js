@@ -1668,8 +1668,12 @@ function profileMenu() {
     <div class="panel menu-panel">
       <h2 class="menu-heading">👤 Profil</h2>
       <div class="profile-head profile-view-head">${avatarHtml(prof.avatar, prof.color, 'big', prof.avatarImg)}
-        <div><div class="profile-name" id="profile-display-name">${esc(displayName(prof))}</div>
-        <div class="profile-title" id="profile-level-line">${prof.level ? 'Level ' + prof.level : 'Level wird geladen …'}</div></div></div>
+        <div class="profile-head-main">
+          <div class="profile-name" id="profile-display-name">${esc(displayName(prof))}</div>
+          <div class="profile-level-line" id="profile-level-line">${prof.level ? '⭐ Level ' + prof.level : 'Level wird geladen …'}</div>
+          <div class="level-bar profile-ep-bar"><span id="profile-ep-fill" style="width:0%"></span></div>
+          <div class="profile-ep-sub" id="profile-ep-sub"></div>
+        </div></div>
       <div id="profile-stats"><div class="hint">Lade Statistiken …</div></div>
       <button class="btn primary" id="prof-edit">✏️ Profil bearbeiten</button>
     </div>
@@ -1701,7 +1705,12 @@ async function loadProfileStats(prof) {
   if (headName) headName.textContent = displayName({ ...prof, level:progress.level });
   const headLevel = $('#profile-level-line');
   const myLeague = (serverProfile && serverProfile.league) || leagueForPoints(ladder.points);
-  if (headLevel) headLevel.textContent = `Level ${progress.level} · ${progress.xp} EP · ${ladder.points} Punkte · ${myLeague.icon} ${myLeague.label}`;
+  // Kopf-Karte: nur Level + EP-Fortschritt (Liga/Punkte stehen in der Liga-Karte).
+  if (headLevel) headLevel.textContent = `⭐ Level ${progress.level} · ${progress.xp} EP`;
+  const epFill = $('#profile-ep-fill');
+  if (epFill) epFill.style.width = progress.progressPercent + '%';
+  const epSub = $('#profile-ep-sub');
+  if (epSub) epSub.textContent = `${progress.intoLevel} / ${progress.nextLevelXp - progress.currentLevelXp} EP in diesem Level · noch ${progress.neededForNext} EP bis Level ${progress.level + 1}`;
   const tot = { games:0, wins:0, bestPlace:null, bestStreak:0 };
   for (const key of Object.keys(cats)) {
     const c = cats[key]; if (!c) continue;
@@ -1713,28 +1722,26 @@ async function loadProfileStats(prof) {
   const quote = tot.games ? Math.round(100 * tot.wins / tot.games) : 0;
   const stat = (v, label) => `<div class="profile-stat"><b>${v}</b><span>${label}</span></div>`;
   el.innerHTML = `
-    <div class="level-box">
-      <div class="level-head"><b>⭐ Level ${progress.level}</b><span>${progress.xp} EP</span></div>
-      <div class="level-bar"><span style="width:${progress.progressPercent}%"></span></div>
-      <div class="level-sub">${progress.intoLevel} / ${progress.nextLevelXp - progress.currentLevelXp} EP in diesem Level · noch ${progress.neededForNext} EP bis Level ${progress.level + 1}</div>
-    </div>
-    <div class="level-box league-box">
-      <div class="level-head"><b>${myLeague.icon} Liga ${myLeague.label}</b><span>${ladder.points} Punkte</span></div>
-      <div class="level-sub">${myLeague.nextAt ? `Noch ${myLeague.pointsToNext} Punkte bis ${leagueForPoints(ladder.points + myLeague.pointsToNext).label} · Staffel 1 ist die unterste, Staffel 3 die oberste einer Liga` : 'Oberste Staffel erreicht – Obsidian 3, stärker geht nicht!'}</div>
+    <div class="level-box league-box profile-league-box">
+      <div class="league-status-head">${leagueLogo(myLeague.id)}
+        <div class="league-status-text">
+          <div class="level-head"><b>Liga ${myLeague.label}</b><span>${ladder.points} Punkte</span></div>
+          <div class="level-sub">${myLeague.nextAt ? `Noch ${myLeague.pointsToNext} Punkte bis ${leagueForPoints(ladder.points + myLeague.pointsToNext).label}` : 'Oberste Staffel erreicht – Obsidian 3, stärker geht nicht!'}</div>
+        </div></div>
       <button class="btn slim secondary league-open-btn" id="profile-leagues">🏆 Rangliste & Liga: alle Stufen & Punkte</button>
     </div>
     <div class="profile-stats">
-      ${stat(progress.level, 'Level')}${stat(progress.xp, 'EP gesamt')}
-      ${stat(ladder.points, 'Punkte')}${stat(myLeague.icon + ' ' + myLeague.label, 'Liga')}${stat(tot.games, 'Spiele')}
+      ${stat(tot.games, 'Spiele')}
       ${stat(tot.wins, 'Siege')}${stat(losses, 'Niederlagen')}
       ${stat(quote + '%', 'Siegquote')}
-      ${stat(tot.bestPlace ? '#' + tot.bestPlace : '–', 'Bester Ranglistenplatz')}
       ${stat(tot.bestStreak || '–', 'Beste Siegesserie')}
+      ${stat(tot.bestPlace ? '#' + tot.bestPlace : '–', 'Bester Ranglistenplatz')}
     </div>
     <table class="scores profile-cat-table"><tr><th>Wertung</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Platz</th></tr>
     ${RANKING_TABS.map(([key,label]) => { const c = cats[key];
       const points = key === 'ladder' ? ladder.points : (c ? c.points : 0);
-      return `<tr><td>${label}</td><td><b>${points}</b></td><td>${c ? c.wins : 0}</td><td>${c ? c.games : 0}</td><td>${c ? '#' + c.place : '–'}</td></tr>`; }).join('')}
+      const catLabel = key === 'ladder' ? '⚔️ Online gegen Menschen' : label;
+      return `<tr><td>${catLabel}</td><td><b>${points}</b></td><td>${c ? c.wins : 0}</td><td>${c ? c.games : 0}</td><td>${c ? '#' + c.place : '–'}</td></tr>`; }).join('')}
     </table>
     <div class="hint">EP gibt es pro Spiel für Teilnahme, Platzierung und genaue Ansagen, Erfolge geben je 50 EP. Punkte gibt es nur gegen andere Spieler nach Platzierung – alle Ligen und Grenzen stehen im Menü „Rangliste & Liga“ im Reiter „Liga-Stufen“.</div>
     ${tot.games ? '' : '<div class="hint">Noch keine gewerteten Spiele. Gewinne ein Spiel, dann füllt sich deine Statistik!</div>'}`;

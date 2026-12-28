@@ -138,8 +138,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v68'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=68') && swJs.includes('/style.css?v=68'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v69'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=69') && swJs.includes('/style.css?v=69'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -262,6 +262,40 @@ for (const marker of ['selfie-retry', 'selfie-settings', 'Einstellungen öffnen'
   'Berechtigungen → Kamera → Zulassen'])
   assert.ok(appJs.includes(marker), `Selfie-Rechte-Marker fehlt: ${marker}`);
 console.log('OK Client: Selfie-Rechte mit Einstellungen-Button und Retry');
+
+// Profil-Ansicht aufgeräumt: Level+EP kompakt in der Kopf-Karte, EINE
+// Liga-Karte, Statistik-Raster ohne Dubletten, Wertung „Online gegen
+// Menschen“ statt „Ladder · …“, kein Staffel-Erklärsatz im Profil.
+{
+  const menuSrc = appJs.slice(appJs.indexOf('function profileMenu()'),
+    appJs.indexOf('function loadProfileStats'));
+  const headAt = menuSrc.indexOf('profile-view-head');
+  assert.ok(headAt >= 0 && menuSrc.indexOf('profile-level-line') > headAt
+    && menuSrc.indexOf('profile-ep-fill') > headAt,
+    'Profil-Kopf: Level-Zeile und EP-Balken müssen in der Kopf-Karte stehen');
+  const statsSrc = appJs.slice(appJs.indexOf('function loadProfileStats'),
+    appJs.indexOf('function profileEditMenu'));
+  assert.ok(!statsSrc.includes('<div class="level-box">'),
+    'Profil: separate Level-Box ist noch da');
+  assert.strictEqual((statsSrc.match(/<div class="level-box league-box/g) || []).length, 1,
+    'Profil: genau eine Liga-Karte erwartet');
+  for (const marker of ['profile-league-box', 'leagueLogo(myLeague.id)',
+    'Liga ${myLeague.label}', 'Noch ${myLeague.pointsToNext} Punkte bis',
+    "key === 'ladder' ? '⚔️ Online gegen Menschen'"])
+    assert.ok(statsSrc.includes(marker), `Profil-Liga/Wertung-Marker fehlt: ${marker}`);
+  for (const gone of ['EP gesamt', "stat(progress.level,", "stat(progress.xp,",
+    "stat(ladder.points,", 'stat(myLeague.icon', 'Ladder · Online',
+    'Staffel 1 ist die unterste'])
+    assert.ok(!statsSrc.includes(gone), `Profil-Dublette/Altlast noch da: ${gone}`);
+  for (const tile of ["stat(tot.games, 'Spiele')", "stat(tot.wins, 'Siege')",
+    "stat(losses, 'Niederlagen')", "stat(quote + '%', 'Siegquote')",
+    "'Beste Siegesserie'", "'Bester Ranglistenplatz'"])
+    assert.ok(statsSrc.includes(tile), `Profil-Statistik-Kachel fehlt: ${tile}`);
+  for (const marker of ['.profile-head-main{', '.profile-level-line{', '.profile-ep-bar{',
+    '.profile-ep-sub{', '.profile-league-box .league-open-btn{'])
+    assert.ok(css.includes(marker), `Profil-Kopf-Stil fehlt: ${marker}`);
+  console.log('OK Client: Profil-Ansicht aufgeräumt, keine Dubletten');
+}
 
 // Automatischer Selfie-Filter: düsterer Hintergrund, Kontrast, Goldring.
 for (const marker of ['loadAvatarBg', 'avatar-bg-feuerberge.webp', 'contrast(1.22)', 'destination-in', 'getImageData',
@@ -523,7 +557,7 @@ for (const marker of ['function displayName', 'Magierjäger Dennis · Lv. 7',
   'displayName(m, { own:m.own })', 'displayName(p, { own:p.own })',
   'displayName(r, { own:r.id===me.id })', 'displayName(state.players[a.seat])',
   "['ladder','⚔️ Ladder · Online gegen Menschen']", "rankingMenu('ladder')",
-  'level-box', 'level-bar', 'EP gesamt', '${ladder.points} Punkte', 'Levelaufstieg',
+  'level-box', 'level-bar', '${ladder.points} Punkte', 'Levelaufstieg',
   '⭐ EP:', '⚔️ Punkte:', 'cacheOwnProgress', 'progressFromXp',
   'Gast · ohne EP/Punkte', 'jeder Erfolg gibt +'])
   assert.ok(appJs.includes(marker), `Titel/Level/Ladder-Marker fehlt: ${marker}`);
