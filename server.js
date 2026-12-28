@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const E = require('./engine');
+const R = require('./ranking');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -75,6 +76,35 @@ function loadState() {
     if (tables.size) console.log(`Shadowtrick: ${tables.size} Spiel(e) aus Sicherung wiederhergestellt`);
   } catch (e) { console.error('Sicherung laden fehlgeschlagen:', e.message); }
 }
+// --- Rangliste (serverseitig, atomar in Datei) ---
+// Ehrlich: Render Free hat eine flüchtige Platte – bei Deploy/neuer Instanz
+// kann die Rangliste verloren gehen, wie die Spiel-Sicherung auch.
+const RANKING_FILE = process.env.SHADOWTRICK_RANKING_FILE
+  || (require.main === module ? path.join(__dirname, 'ranking-state.json') : null);
+let ranking = R.emptyStore();
+function loadRanking() {
+  if (!RANKING_FILE) return;
+  try {
+    if (fs.existsSync(RANKING_FILE)) {
+      const data = JSON.parse(fs.readFileSync(RANKING_FILE, 'utf8'));
+      if (data && data.players && data.countedGames) ranking = data;
+    }
+  } catch (e) { console.error('Rangliste laden fehlgeschlagen:', e.message); }
+}
+function saveRanking() {
+  if (!RANKING_FILE) return;
+  try {
+    const tmp = RANKING_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(ranking));
+    fs.renameSync(tmp, RANKING_FILE);
+  } catch (e) { console.error('Rangliste sichern fehlgeschlagen:', e.message); }
+}
+// Beendetes Spiel genau einmal werten (recordGame prüft Tutorial/Doppel).
+function maybeRecordRanking(t) {
+  const award = R.recordGame(ranking, t);
+  if (award) { t.rankingAward = award; saveRanking(); saveSoon(); }
+  return award;
+}
 // Bot-Takt: ruhiges Tempo, Ansagen abwarten.
 // Wichtig: Jeder Timer muss sich beim Feuern selbst löschen (t._timer = null),
 // sonst blockiert der abgelaufene Timer jeden weiteren Bot-Schritt und das
@@ -114,6 +144,7 @@ function noteCardPlayed(t) {
   if (t.phase === 'trickPause' && !t._trickPauseUntil) t._trickPauseUntil = now + pc.trick;
 }
 function view(t, seat) {
+  maybeRecordRanking(t);
   const v = E.viewFor(t, seat);
   v.paceWaitMs = Math.max(0, (t._paceUntil || 0) - Date.now());
   const pc = pace(t);
@@ -226,11 +257,21 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         const hostToken = token();
         const t = E.createTable({ hostName: (b.name||'Spieler 1').slice(0,20), hostToken,
-          playerCount: b.playerCount, rounds: b.rounds, mode: b.mode, specials: b.specials,
+          profile: b.profile, playerCount: b.playerCount, rounds: b.rounds, mode: b.mode, specials: b.specials,
           bidMode: b.bidMode, plusMinus: b.plusMinus,
           einfarbig: b.einfarbig, grossmagier: b.grossmagier, difficulty: b.difficulty, tempo: b.tempo, announce: b.announce, tutorial: b.tutorial === true });
         tables.set(t.id, t); touch(t);
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
+      }
+      if (req.method === 'GET' && parts[1] === 'ranking' && parts.length === 2)
+        return json(res, 200, R.leaderboard(ranking));
+      if (req.method === 'POST' && parts[1] === 'profile' && parts.length === 2) {
+        const b = await readBody(req);
+        const prof = E.normalizeProfile(b.profile, b.name);
+        if (!prof.profileId) return json(res, 400, { error: 'Profil-ID fehlt.' });
+        R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, title: prof.title, color: prof.color });
+        saveRanking();
+        return json(res, 200, { ok: true });
       }
       const t = tables.get(parts[2]);
       if (parts[1] === 'tables' && !t) return json(res, 404, { error: 'Spiel nicht gefunden. Link prüfen oder neues Spiel starten.' });
@@ -242,7 +283,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && parts[3] === 'join') {
         const b = await readBody(req);
         const tok = token();
-        const p = E.joinTable(t, b.name, tok); touch(t);
+        const p = E.joinTable(t, b.name, tok, b.profile); touch(t);
         return json(res, 200, { token: tok, seat: p.seat });
       }
       if (req.method === 'POST' && parts[3] === 'action') {
@@ -295,6 +336,7 @@ const server = http.createServer(async (req, res) => {
         if (t.trick.length > trickBefore || t.phase === 'trickPause' || t.phase === 'diebChoice')
           noteCardPlayed(t);
         holdForAnnouncements(t, beforeSeq);
+        maybeRecordRanking(t);
         touch(t);
         return json(res, 200, view(t, seat));
       }
@@ -331,10 +373,13 @@ setInterval(() => { const now = Date.now();
 }, 3600e3).unref();
 
 loadState();
+loadRanking();
 for (const t of tables.values()) schedule(t);
 if (require.main === module) {
   // Render schickt vor Neustart/Einschlafen SIGTERM: noch schnell sichern.
-  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { saveStateNow(); process.exit(0); });
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { saveStateNow(); saveRanking(); process.exit(0); });
   server.listen(PORT, () => console.log(`Shadowtrick-App läuft auf Port ${PORT}`));
 }
+server._ranking = () => ranking;
+server._maybeRecordRanking = maybeRecordRanking;
 module.exports = server;

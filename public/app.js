@@ -329,6 +329,53 @@ function applyReduceMotion() {
   document.body.classList.toggle('reduce-motion', getOptions().reduceMotion);
 }
 
+// ---------- Profil (Name, Avatar, Titel, Farbe) ----------
+// Lokal gespeichert, Profil-ID wird einmalig generiert (kein Passwort).
+// Avatare sind vorhandene Kartenmotive, rund zugeschnitten.
+const AVATARS = [
+  ['rot-zauberer','Feuermagier'],['blau-zauberer','Meermagier'],['gruen-zauberer','Waldmagier'],['gelb-zauberer','Sonnenmagier'],
+  ['rot-narr','Feuergaukler'],['blau-narr','Meergaukler'],['gruen-narr','Waldgaukler'],['gelb-narr','Wüstengaukler'],
+  ['sonder-drache','Drache'],['sonder-fee','Fee'],['sonder-werwolf','Werwolf'],['sonder-dieb','Dieb'],
+  ['sonder-jongleur','Jongleur'],['sonder-gestaltenwandler','Gestaltenwandler'],['sonder-bannkreis','Bannkreis'],
+  ['sonder-umkehr','Umkehr'],['sonder-fluchweberin','Fluchweberin'],['sonder-bluttrinker','Bluttrinker'],
+  ['rot-13','Phönix'],['blau-13','Leviathan'],['gruen-13','Baumriese'],['gelb-13','Riesenadler'],
+];
+const PROFILE_TITLES = ['Schattenwanderer','Bannkreis-Novize','Stichjäger','Nebelkind',
+  'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke'];
+const PROFILE_COLORS = ['#e6c877','#e0664f','#7a9cc6','#8fd0a8','#b48ce0','#e8e3d5'];
+function getProfile() {
+  let id = localStorage.getItem('wiz-profile-id');
+  if (!id) {
+    id = 'p-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+    try { localStorage.setItem('wiz-profile-id', id); } catch {}
+  }
+  const avatar = localStorage.getItem('wiz-avatar');
+  const title = localStorage.getItem('wiz-title');
+  const color = localStorage.getItem('wiz-color');
+  return {
+    id,
+    name: (localStorage.getItem('wiz-name') || '').trim(),
+    avatar: AVATARS.some(a => a[0] === avatar) ? avatar : 'rot-zauberer',
+    title: PROFILE_TITLES.includes(title) ? title : PROFILE_TITLES[0],
+    color: PROFILE_COLORS.includes(color) ? color : PROFILE_COLORS[0],
+  };
+}
+function saveProfile(prof) {
+  try {
+    localStorage.setItem('wiz-name', (prof.name || '').trim());
+    localStorage.setItem('wiz-avatar', prof.avatar);
+    localStorage.setItem('wiz-title', prof.title);
+    localStorage.setItem('wiz-color', prof.color);
+  } catch {}
+  // Profil serverseitig bekannt machen (für die Rangliste), Fehler egal.
+  post('/api/profile', { profile: getProfile() }).catch(() => {});
+}
+function avatarHtml(avatar, color, cls) {
+  const id = AVATARS.some(a => a[0] === avatar) ? avatar : 'rot-zauberer';
+  return `<img class="avatar ${cls || ''}" src="${cardImg(id)}" alt="" style="border-color:${esc(color || '#e6c877')}">`;
+}
+function playerAvatarHtml(p, cls) { return avatarHtml(p && p.avatar, p && p.color, cls); }
+
 // ---------- Musik + Geräusche (alles selbst generiert, keine Samples) ----------
 // Intro: melodisches, dunkles Streicher-Stück (musik-intro-v2.ogg/mp3,
 // 12 s) mit Cello-Melodie, Harfen-Arpeggios, weichem Chor und nur
@@ -743,7 +790,7 @@ document.addEventListener('change', e => {
 // nicht erneut. Eingaben bleiben die ganze Zeit möglich (kein Overlay,
 // kein pointer-events-Block), Spielen selbst wird nicht verzögert.
 let currentScreen = null;
-const SCREEN_DEPTH = { main:1, setup:2, options:2, join:2, lobby:3, game:4 };
+const SCREEN_DEPTH = { main:1, setup:2, options:2, profile:2, ranking:2, join:2, lobby:3, game:4 };
 function motionReduced() {
   return getOptions().reduceMotion
     || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -785,7 +832,7 @@ function enterScreen(name) {
 // mitgeführt, der gespeicherte Platz wird beim Zurück aus
 // Lobby/Beitritt nicht gelöscht.
 function desiredBackGuardUrl() {
-  if (tableId && !['main','setup','options'].includes(currentScreen))
+  if (tableId && !['main','setup','options','profile','ranking'].includes(currentScreen))
     return '/?t=' + tableId;
   return '/';
 }
@@ -852,7 +899,7 @@ function handleBackButton() {
   // 4. Lobby / Beitritt: eine Ebene zurück ins Hauptmenü, Platz bleibt.
   else if (tableId) detachToMainPreservingSeat();
   // 5. Untermenüs: eine Ebene zurück ins Hauptmenü.
-  else if (currentScreen === 'setup' || currentScreen === 'options') mainMenu();
+  else if (['setup','options','profile','ranking'].includes(currentScreen)) mainMenu();
   // 6. Hauptmenü: einfach hier bleiben, kein Dialog.
   else { /* Hauptmenü bleibt */ }
   // Wächter-Stapel wieder auffüllen, damit auch das nächste
@@ -872,7 +919,8 @@ async function startTutorial() {
     const opts = getOptions();
     const name = opts.name.trim() || 'Spieler 1';
     localStorage.setItem('wiz-name', name);
-    const d = await post('/api/tables', { name, tutorial: true, tempo: opts.tempo, announce: opts.announce });
+    const prof = getProfile(); prof.name = name; saveProfile(prof);
+    const d = await post('/api/tables', { name, profile: prof, tutorial: true, tempo: opts.tempo, announce: opts.announce });
     tableId = d.tableId; token = d.token;
     saveSeat(tableId, token);
     tutorialSeen.clear(); tutorialTableId = tableId;
@@ -908,14 +956,20 @@ function mainMenu() {
       <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
       <div class="hint hidden" id="rejoin-hint"></div>
       <button class="btn main-btn primary" id="menu-play">▶ Spiel starten</button>
-      <button class="btn main-btn" id="menu-scan">📷 QR-Code scannen</button>
-      <button class="btn main-btn" id="menu-tutorial">🎓 Tutorial spielen</button>
-      <button class="btn main-btn" id="menu-rules">📖 Regeln</button>
-      <button class="btn main-btn" id="menu-options">⚙ Optionen</button>
+      <div class="menu-grid">
+        <button class="btn main-btn" id="menu-profile">👤 Profil</button>
+        <button class="btn main-btn" id="menu-ranking">🏆 Rangliste</button>
+        <button class="btn main-btn" id="menu-scan">📷 QR-Code scannen</button>
+        <button class="btn main-btn" id="menu-tutorial">🎓 Tutorial spielen</button>
+        <button class="btn main-btn" id="menu-rules">📖 Regeln</button>
+        <button class="btn main-btn" id="menu-options">⚙ Optionen</button>
+      </div>
       ${isStandaloneApp() ? '' : '<button class="btn main-btn menu-install" id="install-app">📱 App installieren</button>'}
       <div class="err" id="err"></div>
     </div>`;
   $('#menu-play').onclick = setupMenu;
+  $('#menu-profile').onclick = profileMenu;
+  $('#menu-ranking').onclick = () => rankingMenu('online');
   $('#menu-scan').onclick = openQrScanner;
   $('#menu-tutorial').onclick = startTutorial;
   $('#menu-rules').onclick = showRules;
@@ -926,6 +980,102 @@ function mainMenu() {
   updateInstallButton();
   enterScreen('main');
   checkSavedTable();
+}
+
+function profileMenu() {
+  clearInterval(pollTimer); pollTimer = null;
+  app.className = 'home'; document.body.className = 'menu-bg';
+  applyReduceMotion();
+  const prof = getProfile();
+  app.innerHTML = `
+    ${bannerHtml(true)}
+    <div class="panel menu-panel">
+      <h2 class="menu-heading">👤 Profil</h2>
+      <div class="profile-head" id="profile-head">${avatarHtml(prof.avatar, prof.color, 'big')}
+        <div><div class="profile-name">${esc(prof.name || 'Spieler')}</div>
+        <div class="profile-title">${esc(prof.title)}</div></div></div>
+      <label>Dein Name</label>
+      <input id="prof-name" value="${esc(prof.name)}" placeholder="Dein Name" maxlength="20">
+      <label>Avatar</label>
+      <div class="avatar-grid">${AVATARS.map(([id,label])=>`
+        <button type="button" class="avatar-btn ${id===prof.avatar?'sel':''}" data-avatar="${id}" title="${esc(label)}" aria-label="Avatar ${esc(label)}">${avatarHtml(id, prof.color)}</button>`).join('')}
+      </div>
+      <label>Titel</label>
+      <select id="prof-title">${PROFILE_TITLES.map(t=>`<option ${t===prof.title?'selected':''}>${t}</option>`).join('')}</select>
+      <label>Farbe</label>
+      <div class="color-row">${PROFILE_COLORS.map(c=>`
+        <button type="button" class="color-btn ${c===prof.color?'sel':''}" data-color="${c}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}
+      </div>
+      <div class="hint" id="prof-saved">Wird automatisch gespeichert und bei jedem Spiel genutzt. Dein Avatar steht klein neben deinem Namen im Spiel, in der Lobby und in der Punkte-Tabelle.</div>
+    </div>
+    <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
+  const refreshHead = () => {
+    const p2 = getProfile();
+    $('#profile-head').innerHTML = `${avatarHtml(p2.avatar, p2.color, 'big')}
+      <div><div class="profile-name">${esc(p2.name || 'Spieler')}</div>
+      <div class="profile-title">${esc(p2.title)}</div></div>`;
+    const el = $('#prof-saved'); if (el) el.textContent = '✓ Profil gespeichert.';
+  };
+  $('#prof-name').oninput = e => { const p2 = getProfile(); p2.name = e.target.value.trim(); saveProfile(p2); refreshHead(); };
+  document.querySelectorAll('[data-avatar]').forEach(b => b.onclick = () => {
+    const p2 = getProfile(); p2.avatar = b.dataset.avatar; saveProfile(p2);
+    document.querySelectorAll('[data-avatar]').forEach(x => x.classList.toggle('sel', x.dataset.avatar === p2.avatar));
+    refreshHead();
+  });
+  $('#prof-title').onchange = e => { const p2 = getProfile(); p2.title = e.target.value; saveProfile(p2); refreshHead(); };
+  document.querySelectorAll('[data-color]').forEach(b => b.onclick = () => {
+    const p2 = getProfile(); p2.color = b.dataset.color; saveProfile(p2);
+    document.querySelectorAll('[data-color]').forEach(x => x.classList.toggle('sel', x.dataset.color === p2.color));
+    document.querySelectorAll('.avatar-btn .avatar').forEach(img => img.style.borderColor = p2.color);
+    refreshHead();
+  });
+  $('#back-main').onclick = mainMenu;
+  enterScreen('profile');
+}
+const RANKING_TABS = [
+  ['online','🌐 Online gegen Menschen'],
+  ['bots-lehrling','🤖 Bots · Gaukler-Lehrling'],
+  ['bots-schatten','🤖 Bots · Schatten-Spieler'],
+  ['bots-bannkreis','🤖 Bots · Bannkreis-Meister'],
+];
+async function rankingMenu(tab) {
+  clearInterval(pollTimer); pollTimer = null;
+  app.className = 'home'; document.body.className = 'menu-bg';
+  applyReduceMotion();
+  const me = getProfile();
+  app.innerHTML = `
+    ${bannerHtml(true)}
+    <div class="panel menu-panel">
+      <h2 class="menu-heading">🏆 Rangliste</h2>
+      <div class="ranking-tabs">${RANKING_TABS.map(([k,label])=>`
+        <button type="button" class="ranking-tab ${k===tab?'sel':''}" data-ranking-tab="${k}">${label}</button>`).join('')}
+      </div>
+      <div id="ranking-list"><div class="hint">Lade Rangliste …</div></div>
+      <div class="hint">Punkte gibt es für gewonnene Spiele (Platz 1): 100 Basis + 20 je Spieler über 3 + 5 je Runde + Bonus (online 75, Bots: Lehrling 0, Schatten 50, Bannkreis 100) + Vorsprung-Bonus bis 50. Bots stehen nicht in der Liste, das Tutorial zählt nicht.</div>
+    </div>
+    <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
+  document.querySelectorAll('[data-ranking-tab]').forEach(b => b.onclick = () => rankingMenu(b.dataset.rankingTab));
+  $('#back-main').onclick = mainMenu;
+  enterScreen('ranking');
+  try {
+    const data = await api('/api/ranking');
+    const list = (data.lists && data.lists[tab]) || [];
+    const el = $('#ranking-list');
+    if (!el) return;
+    if (!list.length) {
+      el.innerHTML = `<div class="hint">Noch keine gewerteten Spiele in dieser Liste. Gewinne ein Spiel, dann stehst du hier${me.name ? ', ' + esc(me.name) : ''}!</div>`;
+      return;
+    }
+    el.innerHTML = `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Quote</th></tr>
+      ${list.map((r,i)=>`<tr class="${r.id===me.id?'own-row':''}">
+        <td>${i+1}</td>
+        <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small')}<span>${esc(r.name)}${r.id===me.id?' (du)':''}${r.title?`<br><small>${esc(r.title)}</small>`:''}</span></td>
+        <td><b>${r.points}</b></td><td>${r.wins}</td><td>${r.games}</td><td>${r.winRate}%</td></tr>`).join('')}
+      </table>`;
+  } catch (e) {
+    const el = $('#ranking-list');
+    if (el) el.innerHTML = '<div class="err">Rangliste gerade nicht erreichbar. Später nochmal versuchen.</div>';
+  }
 }
 function optionsMenu() {
   clearInterval(pollTimer); pollTimer = null;
@@ -1123,7 +1273,8 @@ function setupMenu() {
       localStorage.setItem('wiz-name', name);
       const specials = mode === 'custom'
         ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
-      const d = await post('/api/tables', { name, playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
+      const prof = getProfile(); prof.name = name; saveProfile(prof);
+      const d = await post('/api/tables', { name, profile: prof, playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
         einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce });
       tableId = d.tableId; token = d.token;
       saveSeat(tableId, token);
@@ -1349,7 +1500,7 @@ function badge(p) {
     p.isBot ? '<span class="chip">BOT</span>' : '',
   ].join('');
   return `<div class="badge ${turn?'turn':''} ${leader?'leader':''} ${leader && p.seat===state.mySeat?'own-leader':''}">
-    <div class="bname">${esc(p.name)} <span class="bscore">${p.score}</span></div>
+    <div class="bname">${playerAvatarHtml(p,'small')}<span class="bname-text">${esc(p.name)}</span> <span class="bscore">${p.score}</span></div>
     <div class="bbid">${p.bid!==null ? 'Ansage '+p.bid
       : p.bidDone ? (state.bidMode==='geheim' ? 'Ansage geheim' : 'Ansage ✓')
       : 'Ansage –'} ${dots(p)}</div>
@@ -1357,8 +1508,9 @@ function badge(p) {
   </div>`;
 }
 function playerBox(p) { // Lobby-Kacheln
-  return `<div class="player"><div class="pname">${esc(p.name)}${p.isBot?' <span class="chip">BOT</span>':''}</div>
-    <div class="pbid">${p.claimed ? (p.isBot ? 'Bot' : 'Mensch') : 'frei – Bot füllt auf'}</div></div>`;
+  return `<div class="player">${p.claimed ? playerAvatarHtml(p,'lobby') : ''}
+    <div class="pname">${esc(p.name)}${p.isBot?' <span class="chip">BOT</span>':''}</div>
+    <div class="pbid">${p.claimed ? (p.title ? esc(p.title) : (p.isBot ? 'Bot' : 'Mensch')) : 'frei – Bot füllt auf'}</div></div>`;
 }
 // ---------- Tutorial-Einblendungen ----------
 // Kleine Erklärungen, jede einmal pro Tutorial, wegklickbar.
@@ -1429,7 +1581,8 @@ function renderJoin() {
     try {
       const name = $('#name').value.trim() || 'Spieler';
       localStorage.setItem('wiz-name', name);
-      const d = await post(`/api/tables/${tableId}/join`, { name });
+      const prof = getProfile(); prof.name = name; saveProfile(prof);
+      const d = await post(`/api/tables/${tableId}/join`, { name, profile: prof });
       token = d.token; saveSeat(tableId, token);
       lastVersion = -1; eventsReady = false; startPolling();
     } catch (e) { showErr(e); }
@@ -1635,9 +1788,11 @@ function scoreTable() {
   if (last) for (const r of last.rows) roundPts[r.seat] = r.points;
   const cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : 'zero';
   const fmt = v => v > 0 ? '+' + v : String(v);
-  return `<div class="panel"><h3 style="color:#d8b96a;margin:4px 0">Punkte</h3>
+  const award = state.phase === 'gameEnd' && state.rankingAward
+    ? `<div class="hint">🏆 Rangliste (${esc(state.rankingAward.categoryLabel)}): ${state.rankingAward.awards.filter(a=>a.won).map(a=>`${esc(state.players[a.seat].name)} +${a.points} Punkte`).join(', ') || 'kein Sieger'}</div>` : '';
+  return `<div class="panel"><h3 style="color:#d8b96a;margin:4px 0">Punkte</h3>${award}
     <table class="scores"><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th>${last?'<th>Runde</th>':''}<th>Punkte</th></tr>
-    ${rows.map(p=>`<tr><td>${esc(p.name)}</td><td>${p.bid??'–'}</td><td>${p.tricks}</td>${
+    ${rows.map(p=>`<tr><td class="ranking-player">${playerAvatarHtml(p,'small')}<span>${esc(p.name)}</span></td><td>${p.bid??'–'}</td><td>${p.tricks}</td>${
       last?`<td class="${cls(roundPts[p.seat] ?? 0)}">${fmt(roundPts[p.seat] ?? 0)}</td>`:''}
       <td class="${cls(p.score)}"><b>${p.score}</b></td></tr>`).join('')}
     </table></div>`;

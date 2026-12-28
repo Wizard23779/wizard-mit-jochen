@@ -11,7 +11,34 @@ const NAMES = {
 const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'];
 const GROSSES_DECK = SPECIALS.slice(0, 12);
 const SPECIAL_LABEL = { drache:'Drache', fee:'Fee', bombe:'Bombe', werwolf:'Werwolf', jongleur:'Jongleur', wolke:'Wolke', gestaltenwandler:'Gestaltenwandler', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
-const BOT_NAMES = ['Jochen','Kalle','Uwe','Horst','Manni'];
+// Bots mit Fantasy-Namen und eigenen Avataren (Kartenmotive).
+const BOT_PROFILES = [
+  { name:'Tharok', avatar:'sonder-werwolf', title:'Mondjäger', color:'#7a9cc6' },
+  { name:'Morgana', avatar:'sonder-fee', title:'Nebelfee', color:'#b48ce0' },
+  { name:'Fenris', avatar:'rot-05', title:'Höllenhund', color:'#e0664f' },
+  { name:'Lilith', avatar:'sonder-fluchweberin', title:'Fluchweberin', color:'#8fd0a8' },
+  { name:'Kael', avatar:'sonder-dieb', title:'Schattenhand', color:'#e6c877' },
+];
+const BOT_NAMES = BOT_PROFILES.map(b => b.name);
+// Wählbare Avatare (vorhandene Kartenmotive, rund zugeschnitten) + Titel/Farben.
+const AVATARS = ['rot-zauberer','blau-zauberer','gruen-zauberer','gelb-zauberer',
+  'rot-narr','blau-narr','gruen-narr','gelb-narr','sonder-drache','sonder-fee',
+  'sonder-werwolf','sonder-dieb','sonder-jongleur','sonder-gestaltenwandler',
+  'sonder-bannkreis','sonder-umkehr','sonder-fluchweberin','sonder-bluttrinker',
+  'rot-13','blau-13','gruen-13','gelb-13'];
+const PROFILE_TITLES = ['Schattenwanderer','Bannkreis-Novize','Stichjäger','Nebelkind',
+  'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke'];
+const PROFILE_COLORS = ['#e6c877','#e0664f','#7a9cc6','#8fd0a8','#b48ce0','#e8e3d5'];
+function normalizeProfile(profile, fallbackName) {
+  const pr = profile && typeof profile === 'object' ? profile : {};
+  return {
+    profileId: pr.id ? String(pr.id).slice(0,64) : null,
+    name: (String(pr.name || fallbackName || '').trim().slice(0,20)) || 'Spieler',
+    avatar: AVATARS.includes(pr.avatar) ? pr.avatar : 'rot-zauberer',
+    title: PROFILE_TITLES.includes(pr.title) ? pr.title : PROFILE_TITLES[0],
+    color: PROFILE_COLORS.includes(pr.color) ? pr.color : PROFILE_COLORS[0],
+  };
+}
 const JUBILAEUM = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler'];
 const MODES = {
   basis: { label:'Basis', specials: [] },
@@ -107,11 +134,15 @@ function createTable(opts = {}) {
     playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], pending:null, version:0, paused:false, pausedBy:null, potWolke:false,
-    players: Array.from({length:playerCount}, (_,i)=>({
-      seat:i, name: i===0 ? (opts.hostName||'Spieler 1') : `Spieler ${i+1}`,
+    players: Array.from({length:playerCount}, (_,i)=>{
+      const prof = i===0 ? normalizeProfile(opts.profile, opts.hostName||'Spieler 1') : null;
+      return {
+      seat:i, name: prof ? prof.name : `Spieler ${i+1}`,
+      profileId: prof ? prof.profileId : null,
+      avatar: prof ? prof.avatar : null, title: prof ? prof.title : '', color: prof ? prof.color : '',
       isBot:false, claimed:i===0, token: i===0 ? opts.hostToken : null,
       tokens: i===0 && opts.hostToken ? [opts.hostToken] : [],
-      hand:[], bid:null, tricks:0, score:0, newCardId:null })),
+      hand:[], bid:null, tricks:0, score:0, newCardId:null }; }),
   };
   return t;
 }
@@ -123,27 +154,34 @@ function emit(t, text, cardId, big, duration, delay, showCard, seat, group) {
     delay: delay||0, showCard: !!showCard, seat: seat ?? null, group: group || null });
   if (t.events.length > 30) t.events.splice(0, t.events.length-30);
 }
-function joinTable(t, name, token) {
+function joinTable(t, name, token, profile) {
   if (t.phase !== 'lobby') throw new Error('Das Spiel läuft schon.');
   const clean = (name||'').trim().slice(0,20);
-  const existing = clean && t.players.find(p => p.claimed && !p.isBot && p.name.toLowerCase() === clean.toLowerCase());
+  const prof = normalizeProfile(profile, clean);
+  const existing = (prof.profileId && t.players.find(p => p.claimed && !p.isBot && p.profileId === prof.profileId))
+    || (clean && t.players.find(p => p.claimed && !p.isBot && p.name.toLowerCase() === clean.toLowerCase()));
   // Gleicher Name tritt erneut bei (z. B. zweites Gerät / Link nochmal
   // geöffnet): alten Token NICHT ersetzen, sonst fliegt das erste Gerät
   // kommentarlos raus. Beide Tokens gelten für denselben Platz.
   if (existing) {
     existing.tokens = [...(existing.tokens || [existing.token].filter(Boolean)), token].slice(-5);
-    existing.token = token; t.version++; return existing;
+    existing.token = token;
+    if (prof.profileId) { existing.profileId = prof.profileId; existing.avatar = prof.avatar; existing.title = prof.title; existing.color = prof.color; }
+    t.version++; return existing;
   }
   const p = t.players.find(p => !p.claimed);
   if (!p) throw new Error('Das Spiel ist voll.');
-  p.claimed = true; p.name = (name||'').trim().slice(0,20) || `Spieler ${p.seat+1}`; p.token = token; p.tokens = [token];
+  p.claimed = true; p.name = prof.name || `Spieler ${p.seat+1}`;
+  p.profileId = prof.profileId; p.avatar = prof.avatar; p.title = prof.title; p.color = prof.color;
+  p.token = token; p.tokens = [token];
   t.version++;
   return p;
 }
 function startGame(t, rng = Math.random) {
   if (t.phase !== 'lobby') throw new Error('Spiel läuft schon.');
   let bi = 0;
-  for (const p of t.players) if (!p.claimed) { p.isBot = true; p.claimed = true; p.name = BOT_NAMES[bi++] || `Bot ${p.seat}`; }
+  for (const p of t.players) if (!p.claimed) { const bp = BOT_PROFILES[bi++] || { name:`Bot ${p.seat}`, avatar:'sonder-nebel', title:'Schattenbot', color:'#b8a888' };
+    p.isBot = true; p.claimed = true; p.name = bp.name; p.avatar = bp.avatar; p.title = bp.title; p.color = bp.color; p.profileId = null; }
   t.round = 0; t.dealer = -1; t.lastTrick = null; // nur ganz am Spielanfang gibt es noch keinen Stich
   nextRound(t, rng);
 }
@@ -1138,10 +1176,12 @@ function viewFor(t, seat) {
     pot:t.pot, version:t.version, mySeat:seat, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,
       choices: t.pending.choices ? Object.keys(t.pending.choices).map(Number) : undefined } : null,
-    trick: t.trick, lastTrick:t.lastTrick, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
+    trick: t.trick, lastTrick:t.lastTrick, rankingAward: t.rankingAward || null, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
     legal: seat!==null ? legalCards(t,seat) : [],
     players: t.players.map(p=>({
       seat:p.seat, name:p.name, isBot:p.isBot, claimed:p.claimed,
+      avatar:p.avatar || null, title:p.title || '', color:p.color || '',
+      profileId: p.seat===seat ? (p.profileId || null) : null,
       // Verdeckt: fremde Ansagen erst nach dem Aufdecken. Geheim: erst am
       // Rundenende. Eigene Ansage sieht man immer.
       bid: knownBid(t, seat, p.seat), bidDone: p.bid !== null, tricks:p.tricks,
@@ -1153,6 +1193,6 @@ function viewFor(t, seat) {
     })),
   };
 }
-module.exports = { cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
+module.exports = { BOT_PROFILES, BOT_NAMES, AVATARS, PROFILE_TITLES, PROFILE_COLORS, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
   jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY };

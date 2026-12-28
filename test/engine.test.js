@@ -913,4 +913,51 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(bad.tempo, 'normal'); assert.strictEqual(bad.announceFactor, 1);
   console.log('OK Optionen: Tempo/Ansagen-Dauer normalisiert');
 }
+
+{ // Profil, Fantasy-Bots mit Avataren, Rangliste
+  const R = require('../ranking');
+  const t = E.createTable({ hostName:'Dennis', difficulty:'bannkreis', rounds:8,
+    profile:{ id:'p-dennis', name:'Dennis', avatar:'sonder-drache', title:'Stichjäger', color:'#e0664f' } });
+  E.startGame(t, () => 0.5);
+  assert.deepStrictEqual(t.players.slice(1).map(p=>p.name), ['Tharok','Morgana','Fenris'], 'Fantasy-Bot-Namen');
+  assert.ok(t.players.every(p=>p.avatar && p.title), 'alle Spieler mit Avatar/Titel');
+  assert.strictEqual(t.players[0].profileId, 'p-dennis');
+  const v = E.viewFor(t, 0);
+  assert.strictEqual(v.players[0].avatar, 'sonder-drache');
+  assert.strictEqual(v.players[1].profileId, null, 'fremde Profil-ID nicht sichtbar');
+  // Bot-Spiel werten: Sieg für Dennis, Bots nicht in Liste, keine Doppelwertung
+  t.phase = 'gameEnd';
+  t.players[0].score = 200; t.players[1].score = 150; t.players[2].score = 100; t.players[3].score = 50;
+  const store = R.emptyStore();
+  const award = R.recordGame(store, t);
+  assert.strictEqual(award.category, 'bots-bannkreis', 'Bot-Spiel in Schwierigkeits-Liste');
+  // 100 + 20 (4 Spieler) + 40 (8 Runden) + 100 (Bannkreis) + 50 (Vorsprung gedeckelt)
+  assert.strictEqual(award.points, 310, 'Punkteformel');
+  assert.strictEqual(R.recordGame(store, t), null, 'keine Doppelwertung');
+  let board = R.leaderboard(store);
+  assert.strictEqual(board.lists['bots-bannkreis'].length, 1, 'nur Mensch gelistet, keine Bots');
+  assert.strictEqual(board.lists['bots-bannkreis'][0].name, 'Dennis');
+  assert.strictEqual(board.lists['bots-bannkreis'][0].wins, 1);
+  assert.strictEqual(board.lists.online.length, 0);
+  // Online-Spiel: 2 Menschen -> Online-Liste, beide zählen Spiele, Sieger Punkte
+  const t2 = E.createTable({ hostName:'Dennis', rounds:5,
+    profile:{ id:'p-dennis', name:'Dennis', avatar:'sonder-drache', title:'Stichjäger', color:'#e0664f' } });
+  E.joinTable(t2, 'Sophia', 'tok2', { id:'p-sophia', name:'Sophia', avatar:'sonder-fee', title:'Nebelkind', color:'#b48ce0' });
+  E.startGame(t2, () => 0.5);
+  t2.phase = 'gameEnd';
+  t2.players[0].score = 80; t2.players[1].score = 120; t2.players[2].score = 0; t2.players[3].score = 0;
+  const award2 = R.recordGame(store, t2);
+  assert.strictEqual(award2.category, 'online', '2 Menschen = Online-Wertung');
+  board = R.leaderboard(store);
+  assert.strictEqual(board.lists.online.length, 2);
+  assert.strictEqual(board.lists.online[0].name, 'Sophia', 'Siegerin oben');
+  assert.ok(board.lists.online[0].points > 0 && board.lists.online[1].points === 0);
+  assert.strictEqual(board.lists.online[1].games, 1, 'Verlierer zählt gespieltes Spiel');
+  // Tutorial zählt nie
+  const t3 = E.createTable({ tutorial:true, profile:{ id:'p-dennis', name:'Dennis' } });
+  E.startGame(t3, () => 0.5); t3.phase = 'gameEnd'; t3.players[0].score = 999;
+  assert.strictEqual(R.recordGame(store, t3), null, 'Tutorial ohne Wertung');
+  console.log('OK Profil/Avatare/Fantasy-Bots/Rangliste (Trennung, Formel, keine Bots, keine Doppelwertung)');
+}
+
 console.log('Alle Engine-Tests bestanden.');

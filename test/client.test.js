@@ -129,7 +129,7 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v38'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v39'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
@@ -176,3 +176,16 @@ assert.ok(!appJs.includes('✓ App ist installiert'),
 assert.ok(swJs.includes('/jsqr.js'), 'jsQR nicht im SW-Cache');
 assert.ok(css.includes('.qr-box') && css.includes('.qr-frame'), 'Scanner-Stil fehlt');
 console.log('OK Client: QR-Scanner, Install-Button nur im Browser');
+
+// Profil + Rangliste im Hauptmenü (Buttons, Menüs, Avatare, Tabs)
+for (const marker of ['👤 Profil', '🏆 Rangliste', 'id="menu-profile"', 'id="menu-ranking"',
+  'function profileMenu', 'function rankingMenu', 'function getProfile', 'function saveProfile',
+  'function avatarHtml', 'avatar-grid', 'data-avatar', 'prof-name', 'prof-title', 'data-color',
+  'ranking-tabs', 'data-ranking-tab', 'Online gegen Menschen', 'Bots · Gaukler-Lehrling',
+  'Bots · Schatten-Spieler', 'Bots · Bannkreis-Meister', 'own-row', 'menu-grid',
+  "enterScreen('profile')", "enterScreen('ranking')", '/api/ranking', '/api/profile',
+  'profile: prof', 'wiz-profile-id', 'wiz-avatar', 'Rangliste ('])
+  assert.ok(appJs.includes(marker), `Profil/Rangliste-Marker fehlt: ${marker}`);
+for (const marker of ['.avatar{', '.avatar.big', '.avatar.small', '.avatar-grid', '.ranking-tabs', '.menu-grid', 'tr.own-row'])
+  assert.ok(css.includes(marker), `Profil/Rangliste-Stil fehlt: ${marker}`);
+console.log('OK Client: Profil + Rangliste im Hauptmenü mit Avataren');
