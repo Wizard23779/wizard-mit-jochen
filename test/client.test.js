@@ -167,8 +167,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v70'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=70') && swJs.includes('/style.css?v=70'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v71'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=71') && swJs.includes('/style.css?v=71'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -485,6 +485,21 @@ console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Lis
   console.log('OK Client: Lobby-Liste umschaltbar, nur eine Liste sichtbar');
 }
 
+// Kein doppelter „Alle Profile“-Button: Nur der Listen-Umschalter im
+// Spieler-Bereich heißt so. Der Haupt-Reiter heißt „Spieler“ (wie der
+// Button in der Statusleiste) – kein toter Doppel-Button.
+{
+  const labelCount = (appJs.match(/👥 Alle Profile/g) || []).length;
+  assert.strictEqual(labelCount, 1, '„Alle Profile“ kommt als Button mehrfach vor');
+  assert.ok(appJs.includes('data-lobby-list="all">👥 Alle Profile</button>'),
+    'Funktionierender Alle-Profile-Umschalter fehlt');
+  assert.ok(appJs.includes('data-lobby-tab="profiles">👥 Spieler</button>'),
+    'Lobby-Haupt-Reiter heißt nicht „Spieler“');
+  assert.ok(!appJs.includes('data-lobby-tab="profiles">👥 Alle Profile'),
+    'Doppelter Alle-Profile-Reiter noch vorhanden');
+  console.log('OK Client: Genau ein Alle-Profile-Button, kein Doppel-Button');
+}
+
 // Hauptmenü: Statusleiste fest am oberen Bildschirmrand, volle Breite
 // ohne Rechts-Überstand; Startbutton brennt nur in sich selbst.
 {
@@ -601,6 +616,22 @@ assert.strictEqual(dctx.fmt({ title:'Magierjäger', name:'Dennis', level:7 }),
 assert.strictEqual(dctx.fmt({ title:'Gast', name:'Kalle', isGuest:true, level:7 }), 'Kalle');
 assert.strictEqual(dctx.fmt({ title:'Nebelfee', name:'Morgana', isBot:true }), 'Nebelfee Morgana');
 console.log('OK Client: Titel vor Name, Level hinter Name, EP/Ladder');
+
+// Fortschritts-Backup: Client sichert den Fortschritt lokal und stellt
+// ihn nach einem Server-Verlust wieder her (kein Downgrade der lokalen
+// Sicherung durch einen leeren Serverstand).
+for (const marker of ['wiz-progress-backup', 'function loadProgressBackup',
+  'function saveProgressBackup', 'function restoreProgressBackup',
+  '/api/profile/restore', 'Kein Downgrade', 'out.snapshot) saveProgressBackup'])
+  assert.ok(appJs.includes(marker), `Fortschritts-Backup-Marker fehlt: ${marker}`);
+console.log('OK Client: Fortschritts-Backup lokal + Restore');
+
+// Private Nachrichten an Freunde: Button in „Alle Profile“ und im
+// Freunde-Menü, eigenes Chat-Fenster mit Verlauf und Senden.
+for (const marker of ['data-lobby-dm', 'data-dm-friend', 'function openDm',
+  'function loadDm', '/api/dm', '✉ Nachricht', 'Privat – das seht nur ihr beide'])
+  assert.ok(appJs.includes(marker), `DM-Marker fehlt: ${marker}`);
+console.log('OK Client: Private Nachrichten an Freunde');
 
 // Liga-System: Anzeige mit Symbol/Farbe, Aufstieg/Abstieg am Spielende.
 for (const marker of ['LEAGUE_DEFS', 'function leagueForPoints', 'function leagueBadge',

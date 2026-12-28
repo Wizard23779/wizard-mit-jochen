@@ -62,6 +62,41 @@ GitHub-Repository mit diesem Ordner.
 - Name, Kartenbilder, Texte und Zusatz-Sonderkarten sind eigene
   Schöpfungen für dieses Spiel (siehe Anleitung in der App).
 
+## Fortschritts-Sicherung & spätere Mail-Kopplung
+
+Persönliche Fortschritte (EP/Level, Liga-Punkte, Statistiken, Erfolge,
+Profil) hängen an der stabilen Profil-ID im Browser (localStorage,
+`wiz-profile-id`) und werden dreifach gesichert:
+
+1. **Server-Datei + Rotation:** Der Server speichert alles in
+   `ranking-state.json` und legt beim Speichern rotierende Backups
+   (`ranking-state.json.bak1` bis `.bak3`) daneben. Beim Laden gewinnt
+   der erste Stand mit Profilen (Hauptdatei → Backups).
+2. **Client-Snapshot:** Jede Server-Antwort enthält einen Fortschritts-
+   Snapshot (`ranking.js: progressSnapshotOf`). Der Client sichert ihn
+   lokal (`localStorage`, `wiz-progress-backup`, ohne Selfie-Bild) und
+   überschreibt ihn nie mit einem schlechteren Stand (kein Downgrade).
+3. **Wiederherstellung:** Meldet der Server weniger EP als die lokale
+   Sicherung (z. B. nach Deploy auf Render Free, wo die Platte flüchtig
+   ist), schickt der Client den Snapshot an `POST /api/profile/restore`.
+   Der Server führt zusammen (`mergeProgressSnapshot`): je Feld der
+   höhere Wert, Erfolge als Union – ein alter Snapshot kann einen
+   neueren Serverstand nie zurücksetzen, und doppelt gezählt wird
+   nichts (Spiel-IDs der genauen Ansagen wandern mit).
+
+Grenze: Auf einem ganz neuen Gerät ohne lokale Sicherung und ohne
+Server-Datei gibt es nichts zum Wiederherstellen – dafür ist die
+Mail-Kopplung vorbereitet:
+
+**Mail-Kopplung (vorbereitet, noch keine Registrierung):** Ein Profil
+kann optional eine E-Mail tragen (`email`, `linkedAt` am Profil,
+Endpunkt `POST /api/profile/link-email`, Logik `linkEmail` /
+`findProfileByEmail` in `ranking.js`). Spätere Registrierung läuft
+dann so: Mail im Profil eintragen → bei der Registrierung Mail
+verifizieren (Code/Link) → Login findet über die Mail exakt dasselbe
+Profil samt Fortschritt wieder. Es wird nichts migriert oder kopiert,
+die Profil-ID bleibt der Anker – jetzige Tester verlieren nichts.
+
 ## Technik
 - `engine.js` – komplette Spiel-Logik (Regeln, Bots), ohne Abhängigkeiten.
 - `server.js` – Node-Server nur mit Standardbibliothek (+ optional `qrcode`

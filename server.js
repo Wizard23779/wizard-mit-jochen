@@ -79,26 +79,55 @@ function loadState() {
 // --- Rangliste (serverseitig, atomar in Datei) ---
 // Ehrlich: Render Free hat eine flüchtige Platte – bei Deploy/neuer Instanz
 // kann die Rangliste verloren gehen, wie die Spiel-Sicherung auch.
+// Gegenmaßnahmen in drei Stufen: 1) Rotierende Backup-Dateien (.bak1-3)
+// neben der Hauptdatei, falls die Hauptdatei leer/korrupt wird oder ein
+// leerer Stand sie überschreibt. 2) Beim Laden Fallback-Kette Hauptdatei
+// → Backups (der erste Stand mit Profilen gewinnt). 3) Der eigentliche
+// Schutz gegen Deploy-Verlust ist der Client-Snapshot: Jeder Client
+// sichert seinen Fortschritt lokal und stellt ihn per
+// /api/profile/restore wieder her (siehe ranking.js mergeProgressSnapshot).
 const RANKING_FILE = process.env.SHADOWTRICK_RANKING_FILE
   || (require.main === module ? path.join(__dirname, 'ranking-state.json') : null);
 let ranking = R.emptyStore();
 function loadRanking() {
   if (!RANKING_FILE) return;
-  try {
-    if (fs.existsSync(RANKING_FILE)) {
-      const data = JSON.parse(fs.readFileSync(RANKING_FILE, 'utf8'));
-      if (data && data.players && data.countedGames) {
+  let fallback = null;
+  for (const file of [RANKING_FILE, RANKING_FILE + '.bak1', RANKING_FILE + '.bak2', RANKING_FILE + '.bak3']) {
+    try {
+      if (!fs.existsSync(file)) continue;
+      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!data || !data.players || !data.countedGames) continue;
+      if (Object.keys(data.players).length) {
         ranking = R.ensureStore(data);
         // Anwesenheit ist flüchtig: Nach Neustart/Deploy keine Geister
         // aus der Datei wiederbeleben.
         ranking.presence = {};
+        if (file !== RANKING_FILE)
+          console.log('Shadowtrick: Rangliste aus Backup wiederhergestellt (' + file + ')');
+        return;
       }
-    }
-  } catch (e) { console.error('Rangliste laden fehlgeschlagen:', e.message); }
+      if (!fallback) fallback = data;
+    } catch (e) { console.error('Rangliste laden fehlgeschlagen (' + file + '):', e.message); }
+  }
+  if (fallback) { ranking = R.ensureStore(fallback); ranking.presence = {}; }
+}
+let lastRankingBackupAt = 0;
+function rotateRankingBackups() {
+  // Höchstens einmal pro Minute rotieren (Speichern passiert oft).
+  const now = Date.now();
+  if (now - lastRankingBackupAt < 60e3) return;
+  lastRankingBackupAt = now;
+  try {
+    if (!fs.existsSync(RANKING_FILE)) return;
+    if (fs.existsSync(RANKING_FILE + '.bak2')) fs.copyFileSync(RANKING_FILE + '.bak2', RANKING_FILE + '.bak3');
+    if (fs.existsSync(RANKING_FILE + '.bak1')) fs.copyFileSync(RANKING_FILE + '.bak1', RANKING_FILE + '.bak2');
+    fs.copyFileSync(RANKING_FILE, RANKING_FILE + '.bak1');
+  } catch (e) { console.error('Ranglisten-Backup fehlgeschlagen:', e.message); }
 }
 function saveRanking() {
   if (!RANKING_FILE) return;
   try {
+    rotateRankingBackups();
     const tmp = RANKING_FILE + '.tmp';
     // Presence nicht persistieren, sonst stehen nach Neustart Geister online.
     fs.writeFileSync(tmp, JSON.stringify({ ...ranking, presence:{} }));
@@ -488,6 +517,40 @@ const server = http.createServer(async (req, res) => {
         saveRanking();
         return json(res, 200, { ok: true });
       }
+      // Fortschritts-Wiederherstellung: Client schickt seinen lokal
+      // gesicherten Snapshot (localStorage), Server führt ihn mit dem
+      // Serverstand zusammen (je Feld der höhere Wert, kein Downgrade)
+      // und übernimmt das Ergebnis. So überleben EP/Level, Liga,
+      // Statistiken, Erfolge und Profil auch einen Deploy, bei dem die
+      // Server-Datei auf Render Free verloren geht.
+      if (req.method === 'POST' && parts[1] === 'profile' && parts[2] === 'restore' && parts.length === 3) {
+        const b = await readBody(req);
+        const prof = E.normalizeProfile(b.profile, b.name);
+        if (!prof.profileId) return json(res, 400, { error: 'Profil-ID fehlt.' });
+        const snap = b.snapshot;
+        if (!snap || String(snap.id || '') !== prof.profileId)
+          return json(res, 400, { error: 'Snapshot passt nicht zum Profil.' });
+        R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack });
+        const merged = R.mergeProgressSnapshot(ranking, snap);
+        saveRanking();
+        return json(res, 200, { ok: true, profile: R.publicProfile(ranking, prof.profileId),
+          progress: R.progressForXp(merged.xp), ladder: { ...merged.ladder },
+          snapshot: R.progressSnapshotOf(merged) });
+      }
+      // Mail-Kopplung (nur Vorbereitung, noch keine Registrierung):
+      // Profil trägt ab jetzt optional eine E-Mail. Verifizierung und
+      // Login kommen später; die Kopplung ändert nichts am Fortschritt,
+      // die stabile Profil-ID bleibt der Anker.
+      if (req.method === 'POST' && parts[1] === 'profile' && parts[2] === 'link-email' && parts.length === 3) {
+        const b = await readBody(req);
+        const prof = E.normalizeProfile(b.profile, b.name);
+        if (!prof.profileId) return json(res, 400, { error: 'Profil-ID fehlt.' });
+        R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack });
+        const out = R.linkEmail(ranking, prof.profileId, b.email);
+        if (!out.ok) return json(res, 400, { error: out.error });
+        saveRanking();
+        return json(res, 200, { ok: true, email: out.email, linkedAt: out.linkedAt });
+      }
       if (req.method === 'GET' && parts[1] === 'daily' && parts.length === 2)
         return json(res, 200, R.dailyLeaderboard(ranking, berlinDateKey()));
       if (req.method === 'GET' && parts[1] === 'achievements' && parts.length === 2)
@@ -529,6 +592,28 @@ const server = http.createServer(async (req, res) => {
           deviceId:cleanPresenceId(b.deviceId), profileId:prof.profileId });
         saveRanking();
         return json(res, 200, { ok:true, message, lobby:lobbyPayload(prof.profileId, { chatOnly:true }) });
+      }
+      // Private Nachrichten: nur zwischen Freunden, nur für die beiden
+      // sichtbar. Schreiben darf, wer die Person als Freund hat.
+      if (req.method === 'GET' && parts[1] === 'dm' && parts.length === 2) {
+        const profileId = url.searchParams.get('profileId') || '';
+        const friendId = url.searchParams.get('friendId') || '';
+        if (!profileId || !ranking.players[profileId] || !ranking.players[friendId])
+          return json(res, 400, { error: 'Profil oder Freund nicht gefunden.' });
+        return json(res, 200, R.dmThread(ranking, profileId, friendId));
+      }
+      if (req.method === 'POST' && parts[1] === 'dm' && parts.length === 2) {
+        const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
+        if (!prof.profileId)
+          return json(res, 403, { error: 'Nur mit Profil kannst du privat schreiben.' });
+        try {
+          const message = R.sendDm(ranking,
+            { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack },
+            String(b.friendId || ''), b.text);
+          saveRanking();
+          return json(res, 200, { ok: true, message,
+            thread: R.dmThread(ranking, prof.profileId, String(b.friendId || '')) });
+        } catch (e) { return json(res, 400, { error: e.message }); }
       }
       if (req.method === 'GET' && parts[1] === 'friends' && parts.length === 2) {
         prunePresenceSessions();

@@ -122,7 +122,7 @@ const CHAT_MAX_LENGTH = 240;
 const CHAT_MIN_INTERVAL_MS = 2500;
 const PRESENCE_TTL_MS = 15000;
 function emptyStore() {
-  return { players: {}, countedGames: {}, daily: {}, friends: {}, invites: [], presence: {}, chat: [], chatSeq: 0, ladderVersion: LADDER_VERSION };
+  return { players: {}, countedGames: {}, daily: {}, friends: {}, invites: [], presence: {}, chat: [], chatSeq: 0, dms: {}, ladderVersion: LADDER_VERSION };
 }
 function ensureStore(store) {
   store.players = store.players || {}; store.countedGames = store.countedGames || {};
@@ -138,6 +138,7 @@ function ensureStore(store) {
     store.ladderVersion = LADDER_VERSION;
   }
   store.daily = store.daily || {}; store.friends = store.friends || {};
+  store.dms = store.dms || {};
   store.invites = store.invites || []; store.presence = store.presence || {};
   store.chat = Array.isArray(store.chat) ? store.chat.slice(-CHAT_MAX_MESSAGES) : [];
   store.chatSeq = Number.isFinite(store.chatSeq)
@@ -169,8 +170,44 @@ function progressForXp(xp) {
 function emptyLadder() {
   return { points: LADDER_START, games: 0, wins: 0, seconds: 0, lasts: 0, bestPlace: null };
 }
+// --- Spätere Mail-Kopplung (nur vorbereitet, keine Registrierung) ---
+// Die stabile Profil-ID ist der dauerhafte Anker des Fortschritts.
+// Ein Profil kann schon heute optional eine E-Mail-Adresse tragen
+// (email + linkedAt). Kommt später eine echte Registrierung, läuft
+// die Kopplung so: 1) Tester trägt seine Mail im Profil ein (Endpunkt
+// /api/profile/link-email), 2) bei der Registrierung wird die Mail
+// verifiziert (Code/Link – kommt erst mit dem Login-System), 3) der
+// Login findet über findProfileByEmail genau dieses Profil samt
+// kompletter Historie wieder – es wird nichts migriert oder kopiert,
+// die Profil-ID und alle Fortschritte bleiben einfach bestehen.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+function normalizeEmail(v) {
+  const e = String(v || '').trim().toLowerCase().slice(0, 120);
+  return EMAIL_RE.test(e) ? e : null;
+}
+function linkEmail(store, profileId, email) {
+  ensureStore(store);
+  const prof = store.players[profileId];
+  if (!prof) return { ok: false, error: 'Profil nicht gefunden.' };
+  const e = normalizeEmail(email);
+  if (!e) return { ok: false, error: 'Bitte eine gültige E-Mail-Adresse angeben.' };
+  const other = Object.values(store.players).find(p => p.id !== profileId && p.email === e);
+  if (other) return { ok: false, error: 'Diese E-Mail ist schon mit einem anderen Profil verknüpft.' };
+  ensureProfileProgress(prof);
+  prof.email = e;
+  prof.linkedAt = prof.linkedAt || Date.now();
+  return { ok: true, email: e, linkedAt: prof.linkedAt };
+}
+function findProfileByEmail(store, email) {
+  ensureStore(store);
+  const e = normalizeEmail(email);
+  if (!e) return null;
+  return Object.values(store.players).find(p => p.email === e) || null;
+}
 function ensureProfileProgress(prof) {
   if (!prof || typeof prof !== 'object') return prof;
+  if (prof.email === undefined) prof.email = null;
+  if (prof.linkedAt === undefined) prof.linkedAt = null;
   prof.categories = prof.categories || {};
   prof.achievements = prof.achievements || {};
   prof.counters = prof.counters || {};
@@ -287,6 +324,10 @@ function upsertProfile(store, profile) {
   const id = String(profile.id).slice(0, 64);
   if (!store.players[id]) store.players[id] = { id, name: '', avatar: null, title: '', color: '', categories: {} };
   const p = store.players[id];
+  if (profile.email !== undefined) {
+    const e = normalizeEmail(profile.email);
+    if (e) { p.email = e; p.linkedAt = p.linkedAt || Date.now(); }
+  }
   if (profile.name) p.name = String(profile.name).slice(0, 20);
   if (profile.avatar) p.avatar = String(profile.avatar).slice(0, 40);
   if (profile.avatarImg !== undefined) p.avatarImg = (typeof profile.avatarImg === 'string'
@@ -298,6 +339,115 @@ function upsertProfile(store, profile) {
   p.achievements = p.achievements || {};
   ensureProfileProgress(p);
   return p;
+}
+// --- Fortschritts-Backup (Client-Snapshot + Server-Abgleich) ---
+// Der komplette Fortschritt (EP/Level, Ladder, Statistiken, Erfolge)
+// liegt serverseitig in einer Datei auf Render Frees flüchtiger Platte.
+// Geht die Datei bei Deploy/neuer Instanz verloren, war bisher alles
+// auf 0. Darum bekommt der Client bei jeder Antwort einen Snapshot
+// seines Fortschritts, sichert ihn lokal (localStorage) und schickt
+// ihn nach einem Server-Verlust zurück. Zusammenführen heißt: je Feld
+// gewinnt der höhere Wert (Union bei Erfolgen) – ein Snapshot kann
+// einen neueren Serverstand also nie zurücksetzen, und der Server
+// übernimmt wiederhergestellte Werte als neuen Stand. Sanity-Kappen
+// begrenzen, was ein Snapshot überhaupt behaupten kann.
+const SNAPSHOT_CAPS = { xp: 10000000, ladderPoints: 1000000, count: 1000000, points: 100000000 };
+function snapNum(v, cap) {
+  const n = Math.floor(Number(v) || 0);
+  return Math.max(0, Math.min(cap, Number.isFinite(n) ? n : 0));
+}
+function snapshotCategories(cats) {
+  const out = {};
+  for (const key of Object.keys(CATEGORIES)) {
+    const st = cats && cats[key];
+    if (!st || typeof st !== 'object') continue;
+    out[key] = { points: snapNum(st.points, SNAPSHOT_CAPS.points),
+      games: snapNum(st.games, SNAPSHOT_CAPS.count), wins: snapNum(st.wins, SNAPSHOT_CAPS.count),
+      streak: snapNum(st.streak, SNAPSHOT_CAPS.count), bestStreak: snapNum(st.bestStreak, SNAPSHOT_CAPS.count),
+      lossStreak: snapNum(st.lossStreak, SNAPSHOT_CAPS.count), bestLossStreak: snapNum(st.bestLossStreak, SNAPSHOT_CAPS.count) };
+  }
+  return out;
+}
+function progressSnapshotOf(prof) {
+  if (!prof || !prof.id) return null;
+  ensureProfileProgress(prof);
+  const achievements = {};
+  for (const id of Object.keys(prof.achievements || {}))
+    if (ACHIEVEMENTS.some(a => a.id === id)) achievements[id] = snapNum(prof.achievements[id], 1e15) || Date.now();
+  const exactCountedGames = {};
+  const counted = Object.entries((prof.counters && prof.counters.exactCountedGames) || {})
+    .sort((a, b) => (Number(a[1]) || 0) - (Number(b[1]) || 0)).slice(-500);
+  for (const [gid, at] of counted) exactCountedGames[String(gid).slice(0, 64)] = snapNum(at, 1e15) || Date.now();
+  return { v: 1, id: prof.id,
+    name: prof.name || '', avatar: prof.avatar || null, avatarImg: '',
+    title: prof.title || '', color: prof.color || '', cardBack: prof.cardBack || 'standard',
+    email: prof.email || null, linkedAt: prof.linkedAt || null,
+    xp: snapNum(prof.xp, SNAPSHOT_CAPS.xp),
+    ladder: { points: snapNum(prof.ladder.points, SNAPSHOT_CAPS.ladderPoints),
+      games: snapNum(prof.ladder.games, SNAPSHOT_CAPS.count), wins: snapNum(prof.ladder.wins, SNAPSHOT_CAPS.count),
+      seconds: snapNum(prof.ladder.seconds, SNAPSHOT_CAPS.count), lasts: snapNum(prof.ladder.lasts, SNAPSHOT_CAPS.count),
+      bestPlace: Number.isFinite(prof.ladder.bestPlace) ? prof.ladder.bestPlace : null },
+    categories: snapshotCategories(prof.categories),
+    achievements,
+    counters: { exactRounds: snapNum((prof.counters || {}).exactRounds, SNAPSHOT_CAPS.count), exactCountedGames } };
+}
+function mergeProgressSnapshot(store, snapshot) {
+  ensureStore(store);
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const id = String(snapshot.id || '').slice(0, 64);
+  if (!id) return null;
+  const prof = upsertProfile(store, { id, name: snapshot.name, avatar: snapshot.avatar,
+    avatarImg: snapshot.avatarImg, title: snapshot.title, color: snapshot.color,
+    cardBack: snapshot.cardBack });
+  if (!prof) return null;
+  // Mail-Kopplung mit wiederherstellen, aber nie einer anderen
+  // Profil-ID wegnehmen (Konflikt = Kopplung bleibt serverseitig).
+  const snapMail = normalizeEmail(snapshot.email);
+  if (snapMail && !Object.values(store.players).some(p => p.id !== id && p.email === snapMail)) {
+    prof.email = snapMail;
+    prof.linkedAt = prof.linkedAt || snapNum(snapshot.linkedAt, 1e15) || Date.now();
+  }
+  // EP: nur hoch, nie runter.
+  prof.xp = Math.max(prof.xp, snapNum(snapshot.xp, SNAPSHOT_CAPS.xp));
+  // Ladder: Punkte und Zähler je Feld max, bester Platz min.
+  const sl = snapshot.ladder && typeof snapshot.ladder === 'object' ? snapshot.ladder : {};
+  prof.ladder.points = Math.max(prof.ladder.points, snapNum(sl.points, SNAPSHOT_CAPS.ladderPoints));
+  for (const f of ['games', 'wins', 'seconds', 'lasts'])
+    prof.ladder[f] = Math.max(prof.ladder[f] || 0, snapNum(sl[f], SNAPSHOT_CAPS.count));
+  if (Number.isFinite(sl.bestPlace))
+    prof.ladder.bestPlace = prof.ladder.bestPlace === null
+      ? sl.bestPlace : Math.min(prof.ladder.bestPlace, sl.bestPlace);
+  // Statistiken je Kategorie und Feld max.
+  const cats = snapshotCategories(snapshot.categories);
+  for (const [key, st] of Object.entries(cats)) {
+    if (!prof.categories[key]) prof.categories[key] = emptyStats();
+    const cur = prof.categories[key];
+    for (const f of ['points', 'games', 'wins', 'streak', 'bestStreak', 'lossStreak', 'bestLossStreak'])
+      cur[f] = Math.max(cur[f] || 0, st[f] || 0);
+  }
+  // Erfolge: Union, frühester Zeitpunkt bleibt.
+  for (const [aid, at] of Object.entries(snapshot.achievements || {})) {
+    if (!ACHIEVEMENTS.some(a => a.id === aid)) continue;
+    const when = snapNum(at, 1e15) || Date.now();
+    if (!prof.achievements[aid] || when < prof.achievements[aid]) prof.achievements[aid] = when;
+  }
+  // Genaue Ansagen: Zähler max, gezählte Spiele Union (Doppelzählungsschutz).
+  prof.counters = prof.counters || {};
+  prof.counters.exactRounds = Math.max(prof.counters.exactRounds || 0,
+    snapNum((snapshot.counters || {}).exactRounds, SNAPSHOT_CAPS.count));
+  const scg = (snapshot.counters || {}).exactCountedGames;
+  if (scg && typeof scg === 'object') {
+    prof.counters.exactCountedGames = prof.counters.exactCountedGames || {};
+    for (const [gid, at] of Object.entries(scg))
+      if (!(gid in prof.counters.exactCountedGames))
+        prof.counters.exactCountedGames[String(gid).slice(0, 64)] = snapNum(at, 1e15) || Date.now();
+    const keys = Object.keys(prof.counters.exactCountedGames);
+    if (keys.length > 500) {
+      keys.sort((a, b) => prof.counters.exactCountedGames[a] - prof.counters.exactCountedGames[b]);
+      for (const gid of keys.slice(0, keys.length - 500)) delete prof.counters.exactCountedGames[gid];
+    }
+  }
+  return prof;
 }
 function totalsOf(prof) {
   const tot = { games:0, wins:0, points:0 };
@@ -428,6 +578,7 @@ function publicProfile(store, id, now = Date.now()) {
   ensureProfileProgress(p);
   const progress = progressForXp(p.xp);
   return { id:p.id, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'',
+    accountLinked: !!p.email,
     xp:progress.xp, level:progress.level, ladderPoints:p.ladder.points,
     league:leagueForPoints(p.ladder.points),
     ladderGames:p.ladder.games, ladderWins:p.ladder.wins,
@@ -440,7 +591,8 @@ function heartbeat(store, profile, now = Date.now(), opts = {}) {
   if (opts.presence !== false) store.presence[p.id] = now;
   else if (!store.presence[p.id]) delete store.presence[p.id];
   const invites = store.invites.filter(i=>i.to===p.id && now-i.at < 3600e3);
-  return { ok:true, invites, profile:publicProfile(store, p.id, now), progress:progressForXp(p.xp), ladder:{ ...p.ladder } };
+  return { ok:true, invites, profile:publicProfile(store, p.id, now), progress:progressForXp(p.xp), ladder:{ ...p.ladder },
+    snapshot:progressSnapshotOf(p) };
 }
 function friendsData(store, profileId, query, now = Date.now()) {
   ensureStore(store); prunePresence(store, now);
@@ -543,6 +695,65 @@ function addChatMessage(store, profile, text, now = Date.now()) {
   store.presence[prof.id] = now;
   return publicChatMessage(store, message, prof.id);
 }
+// --- Private Nachrichten (nur zwischen Freunden) ---
+// Direktnachrichten laufen pro Freundespaar in einem eigenen Verlauf,
+// sichtbar nur für die beiden. Schreiben darf, wer die andere Person
+// als Freund hinzugefügt hat. Spam-Schutz wie im Lobby-Chat (Pause
+// zwischen Nachrichten, keine Wiederholung), Verlauf auf die letzten
+// 100 Nachrichten je Gespräch begrenzt.
+const DM_MAX_MESSAGES = 100;
+function dmKey(a, b) { return [String(a), String(b)].sort().join('|'); }
+function areFriends(store, a, b) {
+  return ((store.friends || {})[a] || []).includes(b)
+    || ((store.friends || {})[b] || []).includes(a);
+}
+function publicDmMessage(store, message, profileId) {
+  const current = publicProfile(store, message.profileId) || {};
+  return { id: message.id, profileId: message.profileId,
+    name: current.name || message.name || 'Spieler',
+    title: current.title || message.title || '',
+    level: current.level || message.level || 1,
+    color: current.color || message.color || '',
+    text: message.text, at: message.at,
+    own: !!profileId && message.profileId === profileId };
+}
+function dmThread(store, profileId, friendId) {
+  ensureStore(store);
+  if (!profileId || !friendId || profileId === friendId || !store.players[friendId])
+    return { messages: [], canWrite: false };
+  const thread = store.dms[dmKey(profileId, friendId)] || [];
+  const canWrite = ((store.friends || {})[profileId] || []).includes(friendId);
+  if (!canWrite && !thread.length) return { messages: [], canWrite: false };
+  return { messages: thread.slice(-80).map(m => publicDmMessage(store, m, profileId)), canWrite };
+}
+function sendDm(store, profile, friendId, text, now = Date.now()) {
+  ensureStore(store); prunePresence(store, now);
+  if (!profile || !profile.id) throw new Error('Nur mit Profil kannst du privat schreiben.');
+  const prof = upsertProfile(store, profile);
+  if (!prof || !friendId || !store.players[friendId])
+    throw new Error('Freund nicht gefunden.');
+  if (!((store.friends || {})[prof.id] || []).includes(friendId))
+    throw new Error('Nur Freunden kannst du privat schreiben. Füge die Person zuerst als Freund hinzu.');
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) throw new Error('Bitte erst eine Nachricht schreiben.');
+  if (clean.length > CHAT_MAX_LENGTH)
+    throw new Error(`Nachricht zu lang – höchstens ${CHAT_MAX_LENGTH} Zeichen.`);
+  const key = dmKey(prof.id, friendId);
+  const thread = store.dms[key] || (store.dms[key] = []);
+  const lastOwn = [...thread].reverse().find(m => m.profileId === prof.id);
+  if (lastOwn && now - lastOwn.at < CHAT_MIN_INTERVAL_MS)
+    throw new Error('Kurz warten – nicht so schnell hintereinander schreiben.');
+  if (lastOwn && lastOwn.text === clean && now - lastOwn.at < 15000)
+    throw new Error('Diese Nachricht hast du gerade schon geschickt.');
+  const message = { id: ++store.chatSeq, profileId: prof.id,
+    name: prof.name || 'Spieler', title: prof.title || '',
+    level: progressForXp(prof.xp).level, color: prof.color || '',
+    text: clean, at: now };
+  thread.push(message);
+  if (thread.length > DM_MAX_MESSAGES) store.dms[key] = thread.slice(-DM_MAX_MESSAGES);
+  store.presence[prof.id] = now;
+  return publicDmMessage(store, message, prof.id);
+}
 // Wertet ein beendetes Spiel genau einmal. Rückgabe: Award-Info oder null.
 // EP gibt es für Teilnahme, Platzierung, genaue Ansagen und Online/Tages-
 // Bonus; Erfolge geben zusätzlich ACHIEVEMENT_XP. Ladder nur gegen andere
@@ -617,6 +828,8 @@ function profileSummary(store, profileId, now = Date.now()) {
     places[key] = idx >= 0 ? idx + 1 : null;
   }
   return { ...publicProfile(store, profileId, now), progress:progressForXp(prof.xp),
+    email: prof.email || null, linkedAt: prof.linkedAt || null,
+    snapshot: progressSnapshotOf(prof),
     ladder:{ ...prof.ladder }, categories:prof.categories || {}, places,
     totals:totalsOf(prof) };
 }
@@ -660,8 +873,9 @@ function leaderboard(store, profileId = '') {
     const prof = store.players[profileId];
     ensureProfileProgress(prof);
     result.profile = { ...publicProfile(store, profileId), progress:progressForXp(prof.xp),
+      email: prof.email || null, linkedAt: prof.linkedAt || null, snapshot: progressSnapshotOf(prof),
       ladder:{ ...prof.ladder }, categories:prof.categories || {}, totals:totalsOf(prof) };
   }
   return result;
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, DM_MAX_MESSAGES };

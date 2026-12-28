@@ -540,6 +540,62 @@ function cacheOwnProgress(progress) {
     if (Number.isFinite(progress.xp)) localStorage.setItem('wiz-xp', String(progress.xp));
   } catch {}
 }
+// --- Fortschritts-Backup auf dem Gerät ---
+// Der Server (Render Free) kann seine Ranglisten-Datei bei einem
+// Update verlieren – dann war früher der ganze Fortschritt weg.
+// Darum sichert der Client den vom Server gemeldeten Fortschritt
+// (EP/Level, Liga-Punkte, Statistiken, Erfolge, Profil) zusätzlich
+// lokal und schickt ihn nach einem Server-Verlust per
+// /api/profile/restore zurück. Der Server führt zusammen (je Feld
+// der höhere Wert) – ein älterer Stand kann nichts zurücksetzen.
+// Das Selfie-Bild bleibt außen vor (steckt schon in wiz-avatar-img
+// und im Profil), damit die Sicherung schlank bleibt.
+const PROGRESS_BACKUP_KEY = 'wiz-progress-backup';
+function loadProgressBackup() {
+  try {
+    const b = JSON.parse(localStorage.getItem(PROGRESS_BACKUP_KEY) || 'null');
+    return b && b.id === getProfile().id ? b : null;
+  } catch { return null; }
+}
+function backupTotals(b) {
+  if (!b) return { xp: 0, games: 0 };
+  const games = Object.values(b.categories || {}).reduce((s, c) => s + (c.games || 0), 0)
+    + ((b.ladder && b.ladder.games) || 0);
+  return { xp: b.xp || 0, games };
+}
+function saveProgressBackup(snapshot) {
+  if (!snapshot || snapshot.id !== getProfile().id) return;
+  try {
+    const prev = loadProgressBackup();
+    const before = backupTotals(prev), incoming = backupTotals(snapshot);
+    // Kein Downgrade: Ein leerer/zurückgesetzter Serverstand darf die
+    // gute lokale Sicherung nicht überschreiben.
+    if (prev && (before.xp > incoming.xp || (before.xp === incoming.xp && before.games > incoming.games))) return;
+    const clean = { ...snapshot, avatarImg: '' };
+    clean.savedAt = Date.now();
+    localStorage.setItem(PROGRESS_BACKUP_KEY, JSON.stringify(clean));
+  } catch {}
+}
+function backupHasProgress(b) {
+  if (!b) return false;
+  const t = backupTotals(b);
+  return t.xp > 0 || t.games > 0 || Object.keys(b.achievements || {}).length > 0;
+}
+let progressRestoreDone = false, progressRestoreBusy = false;
+async function restoreProgressBackup(force) {
+  if (!hasProfile() || progressRestoreBusy) return;
+  if (progressRestoreDone && !force) return;
+  const backup = loadProgressBackup();
+  if (!backupHasProgress(backup)) { progressRestoreDone = true; return; }
+  progressRestoreBusy = true;
+  try {
+    const out = await post('/api/profile/restore', { profile: getProfile(), snapshot: backup });
+    if (out && out.snapshot) saveProgressBackup(out.snapshot);
+    if (out && out.progress) cacheOwnProgress(out.progress);
+    progressRestoreDone = true;
+  } catch {}
+  progressRestoreBusy = false;
+}
 function saveProfile(prof) {
   try {
     localStorage.setItem('wiz-name', (prof.name || '').trim());
@@ -1239,6 +1295,12 @@ async function heartbeat() {
     }
     const out = await post('/api/presence', presencePayload());
     cacheOwnProgress(out.progress);
+    if (out.snapshot) saveProgressBackup(out.snapshot);
+    // Serverstand niedriger als die lokale Sicherung (z. B. nach
+    // Update/Deploy)? Dann Fortschritt aus der Sicherung zurückspielen.
+    const bk = loadProgressBackup();
+    if (bk && out.progress && (bk.xp || 0) > (out.progress.xp || 0)) restoreProgressBackup(true);
+    else if (!progressRestoreDone) restoreProgressBackup();
     pendingInvites = out.invites || [];
     const box = $('#invite-box');
     if (box) {
@@ -1363,7 +1425,8 @@ function renderLobbyModal(data) {
         <br><small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
         ${p.own ? '<span class="chip">DU</span>'
           : !hasProfile() ? ''
-          : p.friend ? `<button class="btn slim" data-lobby-invite="${esc(p.id)}">Einladen</button>
+          : p.friend ? `<button class="btn slim" data-lobby-dm="${esc(p.id)}">✉ Nachricht</button>
+              <button class="btn slim" data-lobby-invite="${esc(p.id)}">Einladen</button>
               <button class="btn slim secondary" data-lobby-remove="${esc(p.id)}">Entfernen</button>`
           : `<button class="btn slim" data-lobby-add="${esc(p.id)}">➕ Freund</button>`}
       </div>`).join('')
@@ -1398,6 +1461,12 @@ function bindLobbyProfileActions() {
       pushBackGuard('/?t=' + tableId); startPolling();
     } catch (e) { showLobbyError(e); }
   });
+  document.querySelectorAll('[data-lobby-dm]').forEach(b => b.onclick = () => {
+    const row = b.closest('.friend-row');
+    const nameEl = row ? row.querySelector('.friend-name b') : null;
+    stopLobbyChat();
+    openDm(b.dataset.lobbyDm, nameEl ? nameEl.textContent : 'Freund');
+  });
 }
 function showLobbyError(e) {
   const el = $('#lobby-error');
@@ -1412,6 +1481,74 @@ async function refreshLobbyModal() {
     if ($('#lobby-modal-content')) renderLobbyModal(data);
   } catch { /* alter Stand bleibt sichtbar */ }
 }
+// --- Private Nachrichten an Freunde ---
+// Privater Chat pro Freund: aus „Alle Profile“ (Lobby) und aus dem
+// Freunde-Menü per „✉ Nachricht“ zu öffnen. Sieht nur ihr beide.
+// Verlauf lädt alle 3 s nach, solange das Fenster offen ist.
+let dmTimer = null, dmFriendId = null;
+function stopDmPolling() { clearInterval(dmTimer); dmTimer = null; }
+function renderDmMessages(data) {
+  const list = $('#dm-list');
+  if (!list || !data) return;
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 90;
+  list.innerHTML = (data.messages || []).length ? data.messages.map(m => `
+    <div class="chat-row ${m.own ? 'own' : ''}">
+      <div class="chat-main">
+        <div class="chat-meta"><b>${esc(displayName(m, { own:m.own }))}</b>
+          <time>${esc(chatTime(m.at))}</time></div>
+        <div class="chat-text">${esc(m.text)}</div>
+      </div>
+    </div>`).join('')
+    : '<div class="hint lobby-empty">Noch keine Nachrichten. Schreib einfach los.</div>';
+  if (nearBottom || !list.dataset.ready) list.scrollTop = list.scrollHeight;
+  list.dataset.ready = '1';
+  const input = $('#dm-input');
+  if (input && data.canWrite === false) { input.disabled = true; input.placeholder = 'Füge die Person zuerst als Freund hinzu.'; }
+}
+async function loadDm() {
+  if (!dmFriendId || !$('#dm-list')) { stopDmPolling(); return; }
+  try {
+    const data = await api('/api/dm?profileId=' + encodeURIComponent(getProfile().id)
+      + '&friendId=' + encodeURIComponent(dmFriendId));
+    if ($('#dm-list')) renderDmMessages(data);
+  } catch { /* alter Stand bleibt sichtbar */ }
+}
+function openDm(friendId, friendLabel) {
+  if (!hasProfile()) return;
+  dmFriendId = friendId;
+  modal(`<div id="dm-modal-content">
+    <h3>✉ Nachricht an ${esc(friendLabel || 'Freund')}</h3>
+    <div class="lobby-chat-list dm-list" id="dm-list"><div class="hint">Lade Nachrichten …</div></div>
+    <div class="lobby-chat-form">
+      <input id="dm-input" maxlength="240" placeholder="Private Nachricht …" autocomplete="off">
+      <button type="button" class="btn slim" id="dm-send">Senden</button>
+    </div>
+    <div class="hint">Privat – das seht nur ihr beide. Höchstens 240 Zeichen, kurz warten zwischen zwei Nachrichten.</div>
+    <div class="err" id="dm-error"></div>
+    <button type="button" class="btn secondary" onclick="closeModal()">Schließen</button>
+  </div>`, 'lobby-modal');
+  const input = $('#dm-input'), send = $('#dm-send');
+  const sendDm = async () => {
+    const text = input.value.trim();
+    if (!text) return;
+    send.disabled = true;
+    try {
+      const out = await post('/api/dm', { profile: getProfile(), friendId: dmFriendId, text });
+      input.value = '';
+      const err = $('#dm-error'); if (err) err.textContent = '';
+      if (out.thread) renderDmMessages(out.thread);
+      const list = $('#dm-list'); if (list) list.scrollTop = list.scrollHeight;
+    } catch (e) { const err = $('#dm-error'); if (err) err.textContent = e.message || 'Das hat nicht geklappt.'; }
+    finally { if (document.body.contains(send)) send.disabled = false; }
+  };
+  if (send && input) {
+    send.onclick = sendDm;
+    input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); sendDm(); } };
+  }
+  loadDm();
+  stopDmPolling();
+  dmTimer = setInterval(loadDm, 3000);
+}
 function openLobby(tab = 'chat') {
   lobbyTab = tab === 'profiles' ? 'profiles' : 'chat';
   const canChat = hasProfile();
@@ -1420,7 +1557,7 @@ function openLobby(tab = 'chat') {
     <div class="lobby-modal-stats" id="lobby-modal-stats">Lade Lobby …</div>
     <div class="lobby-tabs">
       <button type="button" class="ranking-tab" data-lobby-tab="chat">💬 Chat</button>
-      <button type="button" class="ranking-tab" data-lobby-tab="profiles">👥 Alle Profile</button>
+      <button type="button" class="ranking-tab" data-lobby-tab="profiles">👥 Spieler</button>
     </div>
     <div id="lobby-chat-pane">
       <div class="lobby-chat-list" id="lobby-chat-list"><div class="hint">Lade Chat …</div></div>
@@ -1557,7 +1694,8 @@ async function friendsMenu(query='') {
   const row = p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
     <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>${leagueBadge(p)}
     <br><small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
-    ${p.friend?`<button class="btn slim" data-invite-friend="${p.id}">Einladen</button>
+    ${p.friend?`<button class="btn slim" data-dm-friend="${p.id}">✉ Nachricht</button>
+      <button class="btn slim" data-invite-friend="${p.id}">Einladen</button>
       <button class="btn slim secondary" data-remove-friend="${p.id}">Entfernen</button>`
       :`<button class="btn slim" data-add-friend="${p.id}">➕ Freund</button>`}</div>`;
   const load = async q => {
@@ -1568,6 +1706,10 @@ async function friendsMenu(query='') {
       fc.innerHTML = data.candidates.length ? data.candidates.map(row).join('') : '<div class="hint">Keine Spieler gefunden. Freunde müssen die App einmal geöffnet und ein Profil haben.</div>';
       document.querySelectorAll('[data-add-friend]').forEach(b=>b.onclick=async()=>{ await post('/api/friends',{profile:prof,friendId:b.dataset.addFriend,action:'add'}); friendsMenu(q); });
       document.querySelectorAll('[data-remove-friend]').forEach(b=>b.onclick=async()=>{ await post('/api/friends',{profile:prof,friendId:b.dataset.removeFriend,action:'remove'}); friendsMenu(q); });
+      document.querySelectorAll('[data-dm-friend]').forEach(b=>b.onclick=()=>{
+        const p=(data.friends||[]).concat(data.candidates||[]).find(x=>x.id===b.dataset.dmFriend);
+        openDm(b.dataset.dmFriend, p ? p.name : 'Freund');
+      });
       document.querySelectorAll('[data-invite-friend]').forEach(b=>b.onclick=async()=>{
         try {
           const ident=gameIdentity();
@@ -1695,6 +1837,7 @@ async function loadProfileStats(prof) {
   try {
     const data = await api('/api/ranking?profileId=' + encodeURIComponent(prof.id));
     serverProfile = data.profile || null;
+    if (serverProfile && serverProfile.snapshot) saveProgressBackup(serverProfile.snapshot);
     for (const [key] of RANKING_TABS) {
       const list = (data.lists && data.lists[key]) || [];
       const idx = list.findIndex(r => r.id === prof.id);
@@ -2122,6 +2265,7 @@ async function rankingMenu(tab) {
     data = await api('/api/ranking?profileId=' + encodeURIComponent(me.id));
     if (data.profile) {
       cacheOwnProgress(data.profile.progress);
+      if (data.profile.snapshot) saveProgressBackup(data.profile.snapshot);
       if (data.profile.ladder) myPoints = data.profile.ladder.points;
     }
   } catch { /* offline: Status mit Startwert schätzen, Liste meldet Fehler */ }

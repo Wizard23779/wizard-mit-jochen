@@ -356,3 +356,102 @@ console.log('features.test.js OK');
   assert.strictEqual(legacyBoard.lists.ladder[0].points, 20);
   console.log('features.test.js Titel/Level/Ladder OK');
 }
+
+// Fortschritts-Backup: Client-Snapshot stellt nach Server-Datenverlust
+// EP/Level, Ladder, Statistiken, Erfolge und Profil wieder her, setzt
+// einen neueren Serverstand aber nie zurück. Migration (ensureStore)
+// darf EP nicht anfassen. Mail-Kopplung ist vorbereitet (Feld +
+// Endpunkt-Logik), Fortschritt hängt an der stabilen Profil-ID.
+{
+  const store = R.emptyStore();
+  R.upsertProfile(store, { id:'p-backup', name:'Dennis', avatar:'rot-zauberer', title:'Schattenwanderer', color:'#e6c877', cardBack:'standard' });
+  const prof = store.players['p-backup'];
+  prof.xp = 250; // Level 2
+  prof.ladder.points = 45; prof.ladder.games = 3; prof.ladder.wins = 1; prof.ladder.bestPlace = 2;
+  prof.categories['bots-schatten'] = { points:300, games:2, wins:1, streak:1, bestStreak:1, lossStreak:0, bestLossStreak:0 };
+  prof.achievements['first-win'] = 123456;
+  prof.counters.exactRounds = 7;
+  const linked = R.linkEmail(store, 'p-backup', 'Dennis.Fricke@mail.de');
+  assert.strictEqual(linked.ok, true);
+  const snap = R.progressSnapshotOf(prof);
+  assert.strictEqual(snap.email, 'dennis.fricke@mail.de', 'Snapshot ohne Mail-Kopplung');
+
+  // Server verliert alles (Deploy/neue Instanz, Datei weg):
+  const lost = R.emptyStore();
+  const merged = R.mergeProgressSnapshot(lost, snap);
+  assert.strictEqual(merged.xp, 250, 'EP nicht wiederhergestellt');
+  assert.strictEqual(R.levelFromXp(merged.xp), 2, 'Level nicht wiederhergestellt');
+  assert.strictEqual(merged.ladder.points, 45, 'Liga-Punkte nicht wiederhergestellt');
+  assert.strictEqual(merged.ladder.games, 3);
+  assert.strictEqual(merged.ladder.bestPlace, 2);
+  assert.strictEqual(merged.categories['bots-schatten'].games, 2, 'Statistik nicht wiederhergestellt');
+  assert.strictEqual(merged.categories['bots-schatten'].points, 300);
+  assert.ok(merged.achievements['first-win'], 'Erfolg nicht wiederhergestellt');
+  assert.strictEqual(merged.counters.exactRounds, 7, 'Genaue Ansagen nicht wiederhergestellt');
+  assert.strictEqual(merged.name, 'Dennis');
+  assert.strictEqual(merged.email, 'dennis.fricke@mail.de', 'Mail-Kopplung nicht wiederhergestellt');
+  assert.strictEqual(R.findProfileByEmail(lost, 'dennis.fricke@mail.de').id, 'p-backup',
+    'Profil über Mail nicht auffindbar (spätere Registrierung)');
+
+  // Kein Downgrade: Neuerer Serverstand gewinnt gegen alten Snapshot.
+  merged.xp = 900; merged.ladder.points = 60; merged.categories['bots-schatten'].games = 5;
+  R.mergeProgressSnapshot(lost, snap);
+  assert.strictEqual(lost.players['p-backup'].xp, 900, 'Snapshot setzt neueren EP-Stand zurück');
+  assert.strictEqual(lost.players['p-backup'].ladder.points, 60, 'Snapshot setzt neuere Liga-Punkte zurück');
+  assert.strictEqual(lost.players['p-backup'].categories['bots-schatten'].games, 5);
+
+  // Sanity-Kappen: Absurde Snapshot-Werte werden begrenzt.
+  const capped = R.mergeProgressSnapshot(R.emptyStore(), { ...snap, id:'p-cap', xp: 1e12, ladder:{ points: 1e12 } });
+  assert.ok(capped.xp <= 10000000, 'EP-Kappe fehlt');
+  assert.ok(capped.ladder.points <= 1000000, 'Liga-Kappe fehlt');
+
+  // Mail-Konflikt: Zweites Profil darf dieselbe Mail nicht übernehmen.
+  const conflict = R.linkEmail(lost, 'p-backup', 'dennis.fricke@mail.de');
+  assert.strictEqual(conflict.ok, true, 'Eigene Mail erneut eintragen muss gehen');
+  R.upsertProfile(lost, { id:'p-other', name:'Sophia' });
+  assert.strictEqual(R.linkEmail(lost, 'p-other', 'dennis.fricke@mail.de').ok, false,
+    'Mail eines anderen Profils wurde übernommen');
+  assert.strictEqual(R.linkEmail(lost, 'p-other', 'keine-mail').ok, false, 'Ungültige Mail akzeptiert');
+
+  // Migration/Ladder-Umrechnung darf EP nie zurücksetzen.
+  const mig = R.emptyStore();
+  R.upsertProfile(mig, { id:'p-mig', name:'Alt' });
+  mig.players['p-mig'].xp = 345;
+  mig.players['p-mig'].ladder.points = 1030;
+  mig.ladderVersion = 1;
+  R.ensureStore(mig);
+  assert.strictEqual(mig.players['p-mig'].xp, 345, 'Migration setzt EP zurück');
+  assert.strictEqual(mig.ladderVersion, R.LADDER_VERSION);
+  console.log('features.test.js Fortschritts-Backup OK');
+}
+
+// Private Nachrichten: nur zwischen Freunden, nur für die beiden
+// sichtbar, Spam-Schutz wie im Lobby-Chat.
+{
+  const store = R.emptyStore();
+  R.upsertProfile(store, { id:'p-dm-1', name:'Dennis' });
+  R.upsertProfile(store, { id:'p-dm-2', name:'Sophia' });
+  R.upsertProfile(store, { id:'p-dm-3', name:'Dritter' });
+  // Ohne Freundschaft kein Schreiben:
+  assert.throws(() => R.sendDm(store, { id:'p-dm-1', name:'Dennis' }, 'p-dm-2', 'Hallo', 100000), /Nur Freunden/);
+  R.setFriend(store, 'p-dm-1', 'p-dm-2', true);
+  const msg = R.sendDm(store, { id:'p-dm-1', name:'Dennis' }, 'p-dm-2', 'Hallo Sophia, privat!', 100000);
+  assert.strictEqual(msg.text, 'Hallo Sophia, privat!');
+  assert.strictEqual(msg.own, true);
+  // Empfängerin sieht die Nachricht, ein Dritter sieht nichts:
+  const inThread = R.dmThread(store, 'p-dm-2', 'p-dm-1');
+  assert.strictEqual(inThread.messages.length, 1, 'Empfängerin sieht private Nachricht nicht');
+  assert.strictEqual(inThread.messages[0].own, false);
+  assert.strictEqual(inThread.messages[0].text, 'Hallo Sophia, privat!');
+  const third = R.dmThread(store, 'p-dm-3', 'p-dm-1');
+  assert.strictEqual(third.messages.length, 0, 'Dritter sieht private Nachrichten');
+  assert.strictEqual(third.canWrite, false);
+  // Spam-Schutz: zu schnell + Wiederholung werden abgelehnt.
+  assert.throws(() => R.sendDm(store, { id:'p-dm-1', name:'Dennis' }, 'p-dm-2', 'Nochmal', 101000), /Kurz warten/);
+  assert.throws(() => R.sendDm(store, { id:'p-dm-1', name:'Dennis' }, 'p-dm-2', 'Hallo Sophia, privat!', 110000), /schon geschickt/);
+  R.setFriend(store, 'p-dm-2', 'p-dm-1', true);
+  const reply = R.sendDm(store, { id:'p-dm-2', name:'Sophia' }, 'p-dm-1', 'Moin Dennis!', 120000);
+  assert.strictEqual(reply.own, true, 'Antwort der Freundin geht nicht (Gegenrichtung)');
+  assert.strictEqual(R.dmThread(store, 'p-dm-1', 'p-dm-2').messages.length, 2);
+  console.log('features.test.js Private Nachrichten OK');
+}

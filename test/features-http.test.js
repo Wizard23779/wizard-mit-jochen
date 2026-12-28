@@ -136,6 +136,44 @@ const server=require('../server');
  for (const sess of server._presenceSessions.values()) sess.at=Date.now()-16000;
  lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
  assert.strictEqual(lobby.onlinePlayers,0,'Geschlossene Session verfällt nicht');
+ // Fortschritts-Backup über HTTP: Snapshot wiederherstellen (Server
+ // hätte seine Datei verloren), danach steht der Fortschritt wieder.
+ // Falsche Profil-ID wird abgelehnt, Mail-Kopplung ist vorbereitet.
+ const snap={v:1,id:'p-http-1',name:'Dennis',avatar:'rot-zauberer',title:'Schattenwanderer',color:'#e6c877',cardBack:'standard',
+   xp:250,ladder:{points:45,games:3,wins:1,seconds:0,lasts:0,bestPlace:2},
+   categories:{'bots-schatten':{points:300,games:2,wins:1,streak:1,bestStreak:1,lossStreak:0,bestLossStreak:0}},
+   achievements:{'first-win':123456},counters:{exactRounds:7,exactCountedGames:{}}};
+ const restored=await post('/api/profile/restore',{profile:prof,snapshot:snap});
+ assert.strictEqual(restored.progress.xp,250,'Restore: EP fehlt');
+ assert.strictEqual(restored.progress.level,2,'Restore: Level fehlt');
+ assert.strictEqual(restored.ladder.points,45,'Restore: Liga-Punkte fehlen');
+ assert.strictEqual(restored.snapshot.xp,250,'Restore: kein neuer Snapshot');
+ const board=await get('/api/ranking?profileId=p-http-1');
+ assert.strictEqual(board.profile.progress.xp,250,'Restore: Rangliste ohne EP');
+ assert.strictEqual(board.profile.categories['bots-schatten'].games,2,'Restore: Statistik fehlt');
+ const wrongId=await fetch(base+'/api/profile/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:prof,snapshot:{...snap,id:'p-anderer'}})});
+ assert.strictEqual(wrongId.status,400,'Restore mit fremder ID nicht abgelehnt');
+ const mailLink=await post('/api/profile/link-email',{profile:prof,email:'Dennis.Fricke@mail.de'});
+ assert.strictEqual(mailLink.email,'dennis.fricke@mail.de','Mail-Kopplung nicht gespeichert');
+ const mailBoard=await get('/api/ranking?profileId=p-http-1');
+ assert.strictEqual(mailBoard.profile.email,'dennis.fricke@mail.de','Mail fehlt im Profil');
+ assert.strictEqual(mailBoard.profile.snapshot.email,'dennis.fricke@mail.de','Mail fehlt im Snapshot');
+ const mailConflict=await fetch(base+'/api/profile/link-email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:{...prof,id:'p-http-2',name:'Sophia'},email:'dennis.fricke@mail.de'})});
+ assert.strictEqual(mailConflict.status,400,'Mail-Konflikt nicht abgelehnt');
+ // Private Nachrichten über HTTP: Freund adden (wie aus „Alle
+ // Profile“), Nachricht schreiben, nur Empfänger sieht sie, Invite
+ // aus der Freundes-/Profil-Liste heraus funktioniert weiter.
+ await post('/api/profile',{profile:{...prof,id:'p-http-3',name:'Dritter'}});
+ const dmBad=await fetch(base+'/api/dm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:{...prof,id:'p-http-3',name:'Dritter'},friendId:'p-http-1',text:'Ich bin kein Freund'})});
+ assert.strictEqual(dmBad.status,400,'DM ohne Freundschaft nicht abgelehnt');
+ const dmMsg=await post('/api/dm',{profile:prof,friendId:'p-http-2',text:'Privat: Morgen 19 Uhr?'});
+ assert.strictEqual(dmMsg.message.text,'Privat: Morgen 19 Uhr?');
+ const dmInbox=await get('/api/dm?profileId=p-http-2&friendId=p-http-1');
+ assert.strictEqual(dmInbox.messages.length,1,'Empfänger sieht private Nachricht nicht');
+ assert.strictEqual(dmInbox.messages[0].own,false);
+ const dmThird=await get('/api/dm?profileId=p-http-3&friendId=p-http-1');
+ assert.strictEqual(dmThird.messages.length,0,'Dritter sieht private Nachrichten über HTTP');
+ assert.strictEqual(dmThird.canWrite,false);
  console.log('features-http.test.js OK');
  server.close(); process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});
