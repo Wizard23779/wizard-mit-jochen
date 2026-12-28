@@ -509,3 +509,35 @@ tr.own-row{background:rgba(242,197,49,.16);outline:1px solid rgba(242,197,49,.6)
 @media (max-height:760px){.menu-grid .btn.main-btn{padding:9px 5px;font-size:15px}}
 .friend-search input{flex:1 1 auto;min-width:0;width:auto}
 @media (max-width:430px){.top-actions{gap:3px}}
+
+/* --- Punkte-/Rundenende: frei stehend, zentriert, nichts abgeschnitten --- */
+.table.score-stage{display:flex;align-items:center;justify-content:center;padding:10px;overflow:hidden}
+.score-overlay{position:relative;z-index:5;width:min(100%,520px);max-height:100%;display:flex;min-height:0}
+.score-panel{margin:0;width:100%;max-height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  padding:14px 12px;text-align:center;background:rgba(23,18,8,.98);
+  box-shadow:0 14px 40px rgba(0,0,0,.72)}
+.score-panel h3{color:#d8b96a;margin:2px 0 10px;font-size:22px;line-height:1.2}
+.score-panel .hint{font-size:13.5px;line-height:1.4;margin:6px 0}
+.score-scroll{width:100%;overflow-x:hidden}
+table.scores.score-table{table-layout:fixed;width:100%;font-size:16px}
+table.scores.score-table col.col-player{width:42%}
+table.scores.score-table col.col-num{width:14.5%}
+table.scores.score-table col.col-total{width:14.5%}
+table.scores.score-table th,table.scores.score-table td{padding:8px 3px;vertical-align:middle;overflow-wrap:anywhere}
+table.scores.score-table th{font-size:14px;color:#d8b96a;white-space:normal;line-height:1.15}
+table.scores.score-table td.score-player{text-align:left}
+.score-player-inner{display:flex;align-items:center;gap:5px;min-width:0}
+.score-player-inner .avatar.small{flex:0 0 auto}
+.score-name{flex:1 1 auto;min-width:0;white-space:normal;overflow:visible;overflow-wrap:anywhere;font-weight:bold;line-height:1.15}
+.score-player-inner .chip{flex:0 0 auto;font-size:9px;padding:0 5px}
+.modal-box .score-panel{max-height:68dvh}
+.end-actions{width:100%}
+.end-actions .btn{flex:1 1 132px;width:auto;min-height:52px;padding:11px 8px}
+@media (max-height:760px){
+  .table.score-stage{padding:7px}
+  .score-panel{padding:10px 9px}
+  .score-panel h3{font-size:20px;margin-bottom:7px}
+  table.scores.score-table{font-size:15px}
+  table.scores.score-table th,table.scores.score-table td{padding:6px 2px}
+  table.scores.score-table th{font-size:13px}
+}

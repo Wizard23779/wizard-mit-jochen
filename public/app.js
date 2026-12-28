@@ -2224,14 +2224,14 @@ function renderGame() {
   ${(state.einfarbig || state.grossmagier) ? `<div class="mode-strip">${[
       state.einfarbig ? '⚠ Einfarben-Fluch aktiv – nur der Zahlenwert zählt' : null,
       state.grossmagier ? 'Großmagier-Modus aktiv' : null].filter(Boolean).join(' · ')}</div>` : ''}
-  <div class="table players-${n}">`;
-  if (state.pot) html += `<div class="pot">🌫 Nebel-Pott: ${state.pot}</div>`;
+  <div class="table players-${n} ${['roundEnd','gameEnd'].includes(state.phase)?'score-stage':''}">`;
+  if (state.pot && !['roundEnd','gameEnd'].includes(state.phase)) html += `<div class="pot">🌫 Nebel-Pott: ${state.pot}</div>`;
   if (state.paused) html += `<div class="pause-overlay"><div class="pause-box">
     <div class="pause-title">⏸ Pause</div>
     <div class="pause-sub">${state.pausedBy!==null && state.players[state.pausedBy] ? esc(state.players[state.pausedBy].name) + ' hat pausiert.' : 'Das Spiel ist angehalten.'}</div>
     <button class="btn" id="resume">▶ Weiter spielen</button>
     <button class="btn danger" id="pause-quit">✕ Spiel beenden</button></div></div>`;
-  for (const p of state.players) {
+  for (const p of ['roundEnd','gameEnd'].includes(state.phase) ? [] : state.players) {
     const rel = (p.seat - state.mySeat + n) % n;
     const [x, y, side] = SEATS[n][rel];
     const play = playOf(p.seat);
@@ -2250,7 +2250,7 @@ function renderGame() {
     html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}${cardHtml}</div>`;
   }
   if (state.phase==='roundEnd' || state.phase==='gameEnd')
-    html += `<div class="table-overlay">${scoreTable()}</div>`;
+    html += `<div class="score-overlay" role="region" aria-label="Punkte-Tabelle">${scoreTable()}</div>`;
   html += `</div>
   <div class="status ${state.phase==='trumpChoice'?'trump-choice':''}">${esc(statusText())}<span class="err" id="err"></span></div>
   <div class="actions">`;
@@ -2283,8 +2283,11 @@ function renderGame() {
       <button class="btn slim secondary" id="again">Neues Spiel</button></div>`;
   }
   html += `</div>`;
-  // Eigene Hand (Fächer, überlappt bei vielen Karten)
-  if (forehead) {
+  // Eigene Hand (Fächer, überlappt bei vielen Karten). Am Runden-/Spielende
+  // keine Handkarten zeigen, damit die Punkte-Tabelle frei steht.
+  if (['roundEnd','gameEnd'].includes(state.phase)) {
+    // bewusst leer
+  } else if (forehead) {
     html += `<div class="hand forehead-own"><div class="hcard static"><img src="${cardBackImg(me.cardBack)}" alt=""></div></div>`;
   } else {
     const count = me.hand.length;
@@ -2319,12 +2322,13 @@ function scoreTable() {
   const seriesBox = state.series ? `<div class="hint">🏟️ Turnier Spiel ${state.series.current}/${state.series.games}: ${
     Object.entries(state.series.scores||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${esc(state.series.names[k]||k)} ${v}`).join(' · ') || 'noch keine Punkte'
     }${state.series.finished && state.series.winnerName ? `<br><b>Turniersieger: ${esc(state.series.winnerName)} 👑</b>` : ''}</div>` : '';
-  return `<div class="panel"><h3 style="color:#d8b96a;margin:4px 0">Punkte</h3>${award}${dailyAward}${achAward}${seriesBox}
-    <table class="scores"><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th>${last?'<th>Runde</th>':''}<th>Punkte</th></tr>
-    ${rows.map(p=>`<tr><td class="ranking-player">${playerAvatarHtml(p,'small')}<span>${esc(p.name)}</span>${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</td><td>${p.bid??'–'}</td><td>${p.tricks}</td>${
-      last?`<td class="${cls(roundPts[p.seat] ?? 0)}">${fmt(roundPts[p.seat] ?? 0)}</td>`:''}
-      <td class="${cls(p.score)}"><b>${p.score}</b></td></tr>`).join('')}
-    </table></div>`;
+  const title = state.phase === 'gameEnd' ? 'Spiel vorbei – Punkte' : `Runde ${state.round} fertig – Punkte`;
+  return `<div class="panel score-panel"><h3>${title}</h3>${award}${dailyAward}${achAward}${seriesBox}
+    <div class="score-scroll"><table class="scores score-table">
+    <colgroup><col class="col-player"><col class="col-num"><col class="col-num"><col class="col-num"><col class="col-total"></colgroup>
+    <thead><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Runde</th><th>Gesamt</th></tr></thead>
+    <tbody>${rows.map(p=>`<tr><td class="score-player"><span class="score-player-inner">${playerAvatarHtml(p,'small')}<span class="score-name">${esc(p.name)}</span>${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</span></td><td>${p.bid??'–'}</td><td>${p.tricks}</td><td class="${cls(roundPts[p.seat] ?? 0)}">${last?fmt(roundPts[p.seat] ?? 0):'–'}</td><td class="${cls(p.score)}"><b>${p.score}</b></td></tr>`).join('')}</tbody>
+    </table></div></div>`;
 }
 let diebTarget = null;
 function bindGame() {

@@ -129,7 +129,7 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v47'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v48'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
@@ -300,3 +300,19 @@ assert.ok(appJs.includes("state.phase==='playing' ? '' : 'hand-bright'"),
 assert.ok(css.includes('.hand.hand-bright .hcard:not(.legal):not(.static){opacity:1}'),
   'Helle Handkarten in der Ansagephase fehlen im CSS');
 console.log('OK Client: Handkarten in der Vorhersage hell und lesbar');
+
+// Punkte-/Rundenende: zentriert im Tischbereich, keine Sitze/Handkarten
+// darunter, alle Spalten sichtbar, Namen vollständig, Buttons erreichbar.
+for (const marker of ['score-stage', 'score-overlay', 'score-panel', 'score-table',
+  'score-player-inner', '<th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Runde</th><th>Gesamt</th>',
+  "['roundEnd','gameEnd'].includes(state.phase) ? [] : state.players",
+  'id="next">Nächste Runde', 'id="rematch"', 'id="again">Neues Spiel'])
+  assert.ok(appJs.includes(marker), `Punkte-Menü-Marker fehlt: ${marker}`);
+assert.ok(!appJs.includes('class="table-overlay"'),
+  'Punkte-Tabelle liegt noch als Overlay über dem Spielfeld');
+for (const marker of ['.table.score-stage{display:flex;align-items:center;justify-content:center',
+  '.score-overlay{position:relative', 'width:min(100%,520px)', 'max-height:100%',
+  'table-layout:fixed', 'col.col-player{width:42%}', '.score-name{',
+  'overflow-wrap:anywhere', '.end-actions .btn{flex:1 1 132px'])
+  assert.ok(css.includes(marker), `Punkte-Menü-CSS fehlt: ${marker}`);
+console.log('OK Client: Punkte-/Rundenende zentriert, vollständig, ohne Überlagerung');
