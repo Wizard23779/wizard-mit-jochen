@@ -1326,8 +1326,9 @@ function startPresence() {
   }
 }
 // ---------- Hauptmenü-Lobby: Online-Zähler, Chat, alle Profile ----------
-let lobbyTimer = null, lobbyChatTimer = null, lobbyTab = 'chat', lobbyCache = null;
-let lobbyListTab = 'online'; // Spielerliste: 'online' oder 'all' – nie beides zugleich
+let lobbyTimer = null, lobbyChatTimer = null, lobbyCache = null;
+// Drei gleichrangige Lobby-Reiter: 'chat', 'online' oder 'all' – immer nur eine Ansicht.
+let lobbyTab = 'chat';
 function lobbyProfileQuery() {
   return hasProfile() ? '?profileId=' + encodeURIComponent(getProfile().id) : '';
 }
@@ -1387,7 +1388,7 @@ function renderLobbyModal(data) {
     b.classList.toggle('sel', b.dataset.lobbyTab === lobbyTab));
   const chatPane = $('#lobby-chat-pane'), profilesPane = $('#lobby-profiles-pane');
   if (chatPane) chatPane.classList.toggle('hidden', lobbyTab !== 'chat');
-  if (profilesPane) profilesPane.classList.toggle('hidden', lobbyTab !== 'profiles');
+  if (profilesPane) profilesPane.classList.toggle('hidden', lobbyTab === 'chat');
   const chatList = $('#lobby-chat-list');
   if (chatList) {
     const nearBottom = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 90;
@@ -1405,10 +1406,8 @@ function renderLobbyModal(data) {
     if (nearBottom || !chatList.dataset.ready) chatList.scrollTop = chatList.scrollHeight;
     chatList.dataset.ready = '1';
   }
-  document.querySelectorAll('[data-lobby-list]').forEach(b =>
-    b.classList.toggle('sel', b.dataset.lobbyList === lobbyListTab));
   const profileList = $('#lobby-profile-list');
-  if (profileList && lobbyListTab === 'online') {
+  if (profileList && lobbyTab === 'online') {
     // Nur eine Liste: wer gerade online ist (inkl. Gäste).
     const onlinePeople = data.onlinePeople || [];
     profileList.innerHTML = `<h3 class="menu-subheading">Gerade online (${onlinePeople.length})</h3>`
@@ -1417,7 +1416,7 @@ function renderLobbyModal(data) {
         <span class="friend-name"><span class="online-dot on"></span><b>${esc(p.guest ? 'Gast (ohne Profil)' : displayName(p, { own:p.own }))}</b>
         <br><small>Online</small></span>${p.own ? '<span class="chip">DU</span>' : ''}</div>`).join('')
         : '<div class="hint lobby-empty">Gerade ist niemand online.</div>');
-  } else if (profileList) {
+  } else if (profileList && lobbyTab === 'all') {
     // Nur eine Liste: alle angelegten Profile.
     profileList.innerHTML = '<h3 class="menu-subheading">Alle Profile</h3>' + (data.profiles.length ? data.profiles.map(p => `
       <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
@@ -1475,7 +1474,7 @@ function showLobbyError(e) {
 async function refreshLobbyModal() {
   if (!$('#lobby-modal-content')) { stopLobbyChat(); return; }
   try {
-    const data = (lobbyTab === 'profiles' || !lobbyCache || !lobbyCache.profiles)
+    const data = (lobbyTab !== 'chat' || !lobbyCache || !lobbyCache.profiles)
       ? await fetchLobby()
       : await fetchLobbyChat();
     if ($('#lobby-modal-content')) renderLobbyModal(data);
@@ -1550,14 +1549,15 @@ function openDm(friendId, friendLabel) {
   dmTimer = setInterval(loadDm, 3000);
 }
 function openLobby(tab = 'chat') {
-  lobbyTab = tab === 'profiles' ? 'profiles' : 'chat';
+  lobbyTab = ['chat', 'online', 'all'].includes(tab) ? tab : 'chat';
   const canChat = hasProfile();
   modal(`<div id="lobby-modal-content">
     <h3>💬 Hauptmenü-Lobby</h3>
     <div class="lobby-modal-stats" id="lobby-modal-stats">Lade Lobby …</div>
     <div class="lobby-tabs">
       <button type="button" class="ranking-tab" data-lobby-tab="chat">💬 Chat</button>
-      <button type="button" class="ranking-tab" data-lobby-tab="profiles">👥 Spieler</button>
+      <button type="button" class="ranking-tab" data-lobby-tab="online">🟢 Gerade online</button>
+      <button type="button" class="ranking-tab" data-lobby-tab="all">👥 Alle Profile</button>
     </div>
     <div id="lobby-chat-pane">
       <div class="lobby-chat-list" id="lobby-chat-list"><div class="hint">Lade Chat …</div></div>
@@ -1570,10 +1570,6 @@ function openLobby(tab = 'chat') {
            <button type="button" class="btn slim" id="lobby-create-profile">👤 Profil anlegen</button>`}
     </div>
     <div id="lobby-profiles-pane" class="hidden">
-      <div class="lobby-tabs lobby-list-tabs">
-        <button type="button" class="ranking-tab" data-lobby-list="online">🟢 Gerade online</button>
-        <button type="button" class="ranking-tab" data-lobby-list="all">👥 Alle Profile</button>
-      </div>
       <div class="lobby-profile-list" id="lobby-profile-list"><div class="hint">Lade Spieler …</div></div>
     </div>
     <div class="err" id="lobby-error"></div>
@@ -1581,11 +1577,6 @@ function openLobby(tab = 'chat') {
   </div>`, 'lobby-modal');
   document.querySelectorAll('[data-lobby-tab]').forEach(b => b.onclick = () => {
     lobbyTab = b.dataset.lobbyTab;
-    if (lobbyCache) renderLobbyModal(lobbyCache);
-    refreshLobbyModal();
-  });
-  document.querySelectorAll('[data-lobby-list]').forEach(b => b.onclick = () => {
-    lobbyListTab = b.dataset.lobbyList === 'all' ? 'all' : 'online';
     if (lobbyCache) renderLobbyModal(lobbyCache);
     refreshLobbyModal();
   });
@@ -1785,7 +1776,7 @@ function mainMenu() {
     </div>`;
   $('#menu-play').onclick = e => portalToSetup(e.currentTarget);
   $('#menu-chat').onclick = () => openLobby('chat');
-  $('#menu-players').onclick = () => openLobby('profiles');
+  $('#menu-players').onclick = () => openLobby('online');
   $('#menu-profile').onclick = profileMenu;
   $('#menu-ranking').onclick = () => rankingMenu('ladder');
   $('#menu-tutorial').onclick = startTutorial;

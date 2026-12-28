@@ -167,8 +167,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v71'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=71') && swJs.includes('/style.css?v=71'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v72'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=72') && swJs.includes('/style.css?v=72'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -453,7 +453,7 @@ console.log('OK Client: Punkte-/Rundenende zentriert, vollständig, ohne Überla
 // Hauptmenü-Lobby: Zähler-Box, Chat-Fenster, alle Profile, Gäste lesen.
 for (const marker of ['id="lobby-box"', 'Spieler online', 'Spiele online', 'id="lobby-profiles"',
   'id="menu-chat"', 'id="menu-players"', 'function openLobby', 'Hauptmenü-Lobby',
-  'data-lobby-tab="chat"', 'data-lobby-tab="profiles"', 'Alle Profile',
+  'data-lobby-tab="chat"', 'data-lobby-tab="online"', 'data-lobby-tab="all"', 'Alle Profile',
   'id="lobby-chat-list"', 'id="lobby-chat-input"', 'id="lobby-chat-send"',
   'id="lobby-profile-list"', 'Als Gast kannst du mitlesen', 'function stopLobbyChat',
   'function startLobbyPolling', '/api/lobby', '/api/chat', 'guestPresenceId',
@@ -466,15 +466,21 @@ for (const marker of ['.lobby-box{', '.lobby-stats b{', '.modal-box.lobby-modal'
   assert.ok(css.includes(marker), `Lobby-CSS fehlt: ${marker}`);
 console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Liste');
 
-// Lobby-Spielerliste: nur EINE Liste, per Knopf zwischen „Gerade online“
-// und „Alle Profile“ umschaltbar – nicht beides übereinander.
+// Lobby: drei gleichrangige Reiter (Chat / Gerade online / Alle Profile),
+// kein „Spieler“-Reiter und kein verschachtelter Listen-Umschalter mehr.
+// Jeder Reiter zeigt direkt seine Ansicht, immer nur eine Liste.
 {
-  for (const marker of ["let lobbyListTab = 'online'", 'data-lobby-list="online"',
-    'data-lobby-list="all"', '🟢 Gerade online', 'lobby-list-tabs',
-    "b.dataset.lobbyList === lobbyListTab",
-    "lobbyListTab = b.dataset.lobbyList === 'all' ? 'all' : 'online'",
-    "lobbyListTab === 'online'"])
-    assert.ok(appJs.includes(marker), `Lobby-Umschalter-Marker fehlt: ${marker}`);
+  for (const marker of ['data-lobby-tab="chat">💬 Chat</button>',
+    'data-lobby-tab="online">🟢 Gerade online</button>',
+    'data-lobby-tab="all">👥 Alle Profile</button>',
+    "['chat', 'online', 'all'].includes(tab)",
+    "lobbyTab === 'online'", "lobbyTab === 'all'",
+    "$('#menu-players').onclick = () => openLobby('online')",
+    "$('#menu-chat').onclick = () => openLobby('chat')"])
+    assert.ok(appJs.includes(marker), `Lobby-Reiter-Marker fehlt: ${marker}`);
+  for (const gone of ['lobbyListTab', 'data-lobby-list', 'lobby-list-tabs',
+    'data-lobby-tab="profiles"', "openLobby('profiles')"])
+    assert.ok(!appJs.includes(gone), `Alter Lobby-Umschalter noch vorhanden: ${gone}`);
   const renderAt = appJs.indexOf('function renderLobbyModal(data)');
   const renderSrc = appJs.slice(renderAt, appJs.indexOf('function bindLobbyProfileActions()', renderAt));
   assert.ok(renderSrc.includes("Gerade online (${onlinePeople.length})")
@@ -482,21 +488,16 @@ console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Lis
     'Beide Listen-Überschriften fehlen im Render-Code');
   assert.ok(!renderSrc.includes("onlineHtml"),
     'Online- und Profil-Liste werden noch gestapelt gerendert');
-  console.log('OK Client: Lobby-Liste umschaltbar, nur eine Liste sichtbar');
+  console.log('OK Client: Lobby mit drei Reitern, kein Spieler-Reiter, nur eine Liste sichtbar');
 }
 
-// Kein doppelter „Alle Profile“-Button: Nur der Listen-Umschalter im
-// Spieler-Bereich heißt so. Der Haupt-Reiter heißt „Spieler“ (wie der
-// Button in der Statusleiste) – kein toter Doppel-Button.
+// Kein doppelter „Alle Profile“-Button: Nur der gleichrangige Reiter im
+// Lobby-Fenster heißt so – kein toter Doppel-Button.
 {
   const labelCount = (appJs.match(/👥 Alle Profile/g) || []).length;
   assert.strictEqual(labelCount, 1, '„Alle Profile“ kommt als Button mehrfach vor');
-  assert.ok(appJs.includes('data-lobby-list="all">👥 Alle Profile</button>'),
-    'Funktionierender Alle-Profile-Umschalter fehlt');
-  assert.ok(appJs.includes('data-lobby-tab="profiles">👥 Spieler</button>'),
-    'Lobby-Haupt-Reiter heißt nicht „Spieler“');
-  assert.ok(!appJs.includes('data-lobby-tab="profiles">👥 Alle Profile'),
-    'Doppelter Alle-Profile-Reiter noch vorhanden');
+  assert.ok(appJs.includes('data-lobby-tab="all">👥 Alle Profile</button>'),
+    'Funktionierender Alle-Profile-Reiter fehlt');
   console.log('OK Client: Genau ein Alle-Profile-Button, kein Doppel-Button');
 }
 
