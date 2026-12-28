@@ -341,23 +341,20 @@ body.reduce-motion .intro-ring::after,body.reduce-motion .intro-skip{animation:n
 body.reduce-motion .intro-skip{opacity:1}
 
 /* --- Animations-Übergänge zwischen Bildschirmen ---
-   Fade + leichtes Gleiten/Zoomen, ca. 320 ms. Vorwärts kommt von
+   Fade + deutliches Gleiten/Zoomen, ca. 520 ms, Menü-Buttons gestaffelt. Vorwärts kommt von
    rechts, zurück von links, Intro/Regeln blenden sanft ein.
    Nur transform/opacity: Eingaben bleiben möglich, kein Layout-Sprung,
    im Spiel selbst (Karten/Ansagen) ändert sich nichts. */
-@keyframes screenForward{from{opacity:0;transform:translateX(26px) scale(.99)}
-  to{opacity:1;transform:translateX(0) scale(1)}}
-@keyframes screenBack{from{opacity:0;transform:translateX(-26px) scale(.99)}
-  to{opacity:1;transform:translateX(0) scale(1)}}
-@keyframes screenFade{from{opacity:0;transform:translateY(12px) scale(.99)}
-  to{opacity:1;transform:translateY(0) scale(1)}}
-.screen-enter-forward{animation:screenForward .32s cubic-bezier(.22,.8,.3,1) both}
-.screen-enter-back{animation:screenBack .32s cubic-bezier(.22,.8,.3,1) both}
-.screen-enter-fade{animation:screenFade .36s cubic-bezier(.22,.8,.3,1) both}
+@keyframes screenForward{0%{opacity:0;transform:translateX(72px) scale(.96)}60%{opacity:1}100%{opacity:1;transform:translateX(0) scale(1)}}
+@keyframes screenBack{0%{opacity:0;transform:translateX(-72px) scale(.96)}60%{opacity:1}100%{opacity:1;transform:translateX(0) scale(1)}}
+@keyframes screenFade{0%{opacity:0;transform:translateY(36px) scale(.96)}60%{opacity:1}100%{opacity:1;transform:translateY(0) scale(1)}}
+.screen-enter-forward{animation:screenForward .52s cubic-bezier(.22,.8,.3,1) both}
+.screen-enter-back{animation:screenBack .52s cubic-bezier(.22,.8,.3,1) both}
+.screen-enter-fade{animation:screenFade .52s cubic-bezier(.22,.8,.3,1) both}
 /* Regeln/Modals (auch aus dem Hauptmenü) sanft einzoomen */
 @keyframes modalIn{from{opacity:0;transform:translateY(14px) scale(.97)}
   to{opacity:1;transform:translateY(0) scale(1)}}
-.modal-box{animation:modalIn .28s cubic-bezier(.22,.8,.3,1) both}
+.modal-box{animation:modalIn .45s cubic-bezier(.22,.8,.3,1) both}
 @keyframes tutorialIn{from{opacity:0;transform:translateX(-50%) translateY(14px)}
   to{opacity:1;transform:translateX(-50%) translateY(0)}}
 #tutorial-tip{animation:tutorialIn .3s cubic-bezier(.22,.8,.3,1) both}

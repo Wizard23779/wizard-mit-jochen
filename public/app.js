@@ -207,7 +207,7 @@ function applyReduceMotion() {
   document.body.classList.toggle('reduce-motion', getOptions().reduceMotion);
 }
 // ---------- Animations-Übergänge zwischen den Bildschirmen ----------
-// Sanftes Fade + Gleiten (ca. 320 ms), Richtung nach Menü-Tiefe:
+// Deutliches Fade + Gleiten (ca. 520 ms, Buttons gestaffelt), Richtung nach Menü-Tiefe:
 // vorwärts (Hauptmenü -> Setup/Optionen -> Lobby -> Spiel) gleitet von
 // rechts rein, zurück (Beenden/Zurück-Buttons) von links. Animiert
 // werden nur die gerade gerenderten Kind-Elemente von #app – neue
@@ -223,14 +223,18 @@ function motionReduced() {
 function animateScreen(direction) {
   if (motionReduced()) return;
   const cls = 'screen-enter-' + direction;
-  [...app.children].forEach((el, i) => {
+  // Banner + Menü-Buttons/Panel-Zeilen einzeln gestaffelt animieren,
+  // sonst sieht man nur zwei Container kurz wackeln. Im Spiel nur Container.
+  const nested = app.querySelectorAll('.main-menu > *, .menu-panel > *, .lobby-panel > *');
+  const targets = nested.length ? [app.querySelector('.menu-banner'), ...nested].filter(Boolean) : [...app.children];
+  targets.forEach((el, i) => {
     el.classList.remove('screen-enter-forward', 'screen-enter-back', 'screen-enter-fade');
     void el.offsetWidth; // Animation sauber neu starten
-    el.style.animationDelay = Math.min(i * 35, 105) + 'ms';
+    el.style.animationDelay = Math.min(i * 55, 330) + 'ms';
     el.classList.add(cls);
     const cleanup = () => { el.classList.remove(cls); el.style.animationDelay = ''; };
     el.addEventListener('animationend', cleanup, { once:true });
-    setTimeout(cleanup, 700); // falls animationend ausbleibt (z. B. versteckt)
+    setTimeout(cleanup, 1100); // falls animationend ausbleibt (z. B. versteckt)
   });
 }
 function enterScreen(name) {
