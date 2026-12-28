@@ -82,26 +82,40 @@ button{font-family:inherit;cursor:pointer}
   background:radial-gradient(ellipse at center,#33240f 0%,#211708 55%,#140e05 100%)}
 .pot{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);color:#cfc0a0;font-size:14px;text-align:center}
 .forehead-hint{position:absolute;left:50%;top:60%;transform:translate(-50%,-50%);color:#e6c877;font-size:12px;text-align:center;width:42%;z-index:1}
-.seat{position:absolute;transform:translate(-50%,-50%);width:112px;display:flex;flex-direction:column;align-items:center;gap:3px;z-index:2}
+/* Breiter Sitzplatz, damit Spielernamen vollständig ins Badge passen.
+   Seitensitze werden nach innen versetzt, damit das breite Badge am
+   Handy nicht über die Tischkante ragt. */
+.seat{position:absolute;transform:translate(-50%,-50%);width:min(148px,44vw);display:flex;flex-direction:column;align-items:center;gap:3px;z-index:2}
+.seat.side-left{transform:translate(-36%,-50%)}
+.seat.side-right{transform:translate(-64%,-50%)}
 /* Oben/unten an der Tischkante verankern: Badge + Karte bleiben immer im Tisch */
 .seat.side-top{transform:translate(-50%,0);padding-top:6px}
 .seat.side-bottom{transform:translate(-50%,-100%);padding-bottom:6px}
 .seat.side-bottom .seat-card{order:-1}
-.badge{background:rgba(23,18,8,.92);border:1px solid #55431f;border-radius:10px;padding:3px 7px;text-align:center;max-width:112px}
+.badge{display:grid;grid-template-columns:22px minmax(0,1fr);column-gap:5px;align-items:center;
+  width:100%;background:rgba(23,18,8,.92);border:1px solid #55431f;border-radius:10px;
+  padding:4px 6px;text-align:left}
+.badge>.avatar.small{grid-row:1/3;align-self:center;width:20px;height:20px}
+/* Bei 4/6 Spielern sind Seiten-Badges schmaler und außenbündig, damit
+   sie die Karte des Spielers oben nicht überdecken. */
+.table.players-4 .seat.side-left .badge,.table.players-6 .seat.side-left .badge{width:124px;align-self:flex-start}
+.table.players-4 .seat.side-right .badge,.table.players-6 .seat.side-right .badge{width:124px;align-self:flex-end}
 .badge.turn{border-color:#e6c877;box-shadow:0 0 10px rgba(201,164,78,.8)}
 .badge.leader{border-color:#f2c531;box-shadow:0 0 12px rgba(242,197,49,.85),inset 0 0 0 1px rgba(242,197,49,.45)}
 .badge.own-leader{background:rgba(58,44,18,.96)}
-.bname{font-size:14px;font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bscore{color:#e6c877}
-.bbid{font-size:12px;color:#cfc0a0;white-space:nowrap}
-.bchips{line-height:1.5}
+.bname{display:flex;align-items:flex-start;gap:4px;min-width:0;font-size:15px;font-weight:bold;line-height:1.08}
+.bname.name-medium{font-size:13.5px}.bname.name-long{font-size:12px}.bname.name-xlong{font-size:11px}
+.bname-text{flex:1 1 auto;min-width:0;white-space:normal;overflow:visible;overflow-wrap:anywhere}
+.bscore{flex:0 0 auto;color:#e6c877}
+.bbid{font-size:12px;color:#cfc0a0;white-space:normal;line-height:1.2;min-width:0}
+.bchips{grid-column:1/-1;line-height:1.5;text-align:center}
 .seat-card{position:relative;text-align:center}
 /* Tisch-/Stirn-Karten mindestens so groß wie die Handkarten (86px), damit
    Eckzahlen auch für die Schwiegereltern lesbar sind; bei 5/6 Spielern
    einen Tick kleiner, damit sich nichts überlappt. */
 .seat-card img{width:96px;border-radius:8px;border:2px solid #55431f;display:block}
 .table.players-5 .seat-card img{width:94px}
-.table.players-6 .seat-card img{width:90px}
+.table.players-6 .seat-card img{width:86px}
 .seat-card.winner img{border-color:#f2c531;box-shadow:0 0 14px #c9a44e}
 .choice-tag{font-size:11px;color:#e6c877;margin-top:1px;max-width:110px}
 .crown{position:absolute;top:-13px;right:-9px;font-size:16px}
@@ -125,6 +139,9 @@ button{font-family:inherit;cursor:pointer}
 .hand .hcard img{width:86px;border-radius:9px;border:2px solid #55431f;display:block}
 .hand .hcard.legal img{border-color:#e6c877}
 .hand .hcard:not(.legal):not(.static){opacity:.55}
+/* Vorhersage/Ansage: keine Abdunkelung, Zahlen und Farben klar lesbar */
+.hand.hand-bright .hcard:not(.legal):not(.static){opacity:1}
+.hand.hand-bright .hcard img{border-color:#a98a4b}
 .hand.forehead-own{flex-direction:column;align-items:center;gap:2px}
 .newbadge{position:absolute;top:-7px;right:-4px;background:#e23b22;color:#fff;font-size:11px;font-weight:bold;border-radius:10px;padding:1px 6px;z-index:3}
 
@@ -144,8 +161,8 @@ table.scores td.zero{color:#cfc0a0}
 @media (max-height:760px){
   .seat-card img{width:86px}
   .table.players-5 .seat-card img{width:82px}
-  .table.players-6 .seat-card img{width:78px}
-  .badge{padding:2px 5px}.bname{font-size:13px}.bbid{font-size:11px}
+  .table.players-6 .seat-card img{width:72px}
+  .badge{padding:3px 5px}.bbid{font-size:11px}
   .hand{min-height:116px}.hand .hcard,.hand .hcard img{width:78px;flex-basis:78px}
 }
 .trick{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
@@ -428,8 +445,7 @@ body.reduce-motion #tutorial-tip{animation:none!important}
 .avatar.big{width:72px;height:72px;border-width:3px}
 .avatar.small{width:22px;height:22px;border-width:1.5px;vertical-align:middle}
 .avatar.lobby{width:52px;height:52px;margin:2px auto 4px;display:block}
-.bname{display:flex;align-items:center;justify-content:center;gap:5px}
-.bname-text{overflow:hidden;text-overflow:ellipsis}
+/* .bname/.bname-text: siehe Spielansicht – Namen nie mit „...“ abschneiden */
 .profile-head{display:flex;align-items:center;gap:14px;margin:8px 0 4px}
 .profile-name{font-size:24px;font-weight:bold;color:#f2d98c}
 .profile-title{font-size:15px;color:#cfc0a0}
@@ -485,8 +501,8 @@ tr.own-row{background:rgba(242,197,49,.16);outline:1px solid rgba(242,197,49,.6)
 .emote-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
 .emote-btn{background:#241b0d;color:#f0e6d2;border:1px solid #55431f;border-radius:12px;padding:10px 4px;font-size:26px;cursor:pointer}
 .emote-btn span{display:block;font-size:14px;margin-top:3px}
-.emote-bubble{margin-top:4px;background:#f5eeda;color:#241b0d;border-radius:999px;padding:2px 8px;
-  font-size:13px;font-weight:bold;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.45)}
+.emote-bubble{grid-column:1/-1;justify-self:center;max-width:100%;margin-top:4px;background:#f5eeda;color:#241b0d;border-radius:999px;padding:2px 8px;
+  font-size:13px;font-weight:bold;white-space:normal;overflow-wrap:anywhere;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.45)}
 .history-box{max-height:62vh;overflow:auto;text-align:left;font-size:15px;line-height:1.4}
 .history-box h4{color:#d8b96a;margin:14px 0 5px}.history-trick{border-top:1px solid #55431f;padding:8px 2px}
 .end-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}.end-actions .btn{margin:0}

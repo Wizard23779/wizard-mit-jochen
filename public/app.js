@@ -60,6 +60,13 @@ function pollGoneDecision(firstGoneAt, now) {
 let pollGoneSince = null;
 let state = null, pollTimer = null, shownEvents = new Set(), toastQueue = [], toastBusy = false, toastTimer = null;
 let lastVersion = -1, eventsReady = false, currentToast = null;
+// Polling-Antworten können sich überholen (langsames Netz/Server-Start):
+// Eine ältere Antwort darf den Bildschirm nie kurz auf einen früheren
+// Stand zurückwerfen (sah aus wie „Spiel startet im Menü kurz neu“).
+let pollSeq = 0;
+function shouldApplyPoll(seq, latestSeq, version, appliedVersion) {
+  return seq === latestSeq && version >= appliedVersion;
+}
 let modalOpen = false; // für Handy-Zurück: erst Dialog schließen, nicht Spiel verlassen
 const CARD_INFO = {
   zauberer:'Magier: gewinnt fast jeden Stich. Nur ein früher gespielter Magier oder der Drache schlägt ihn.',
@@ -1807,8 +1814,12 @@ $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeM
 function startPolling() {
   clearInterval(pollTimer);
   const tick = async () => {
+    const seq = ++pollSeq;
+    const tickTable = tableId;
     try {
-      const s = await api(`/api/tables/${tableId}?token=${encodeURIComponent(token || '')}`);
+      const s = await api(`/api/tables/${tickTable}?token=${encodeURIComponent(token || '')}`);
+      if (tickTable !== tableId) return; // Tisch inzwischen gewechselt/verlassen
+      if (!shouldApplyPoll(seq, pollSeq, s.version, lastVersion)) return; // veraltet
       pollGoneSince = null;
       if (s.mySeat !== null && s.mySeat !== undefined) saveSeat(tableId, token);
       // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
@@ -1818,6 +1829,7 @@ function startPolling() {
       else state = s;
       pumpToast();
     } catch (e) {
+      if (tickTable !== tableId || seq !== pollSeq) return; // veralteter Tick
       if (e.status === 404 || /nicht gefunden/.test(e.message)) {
         // Erst Gnadenfrist: Server startet evtl. gerade neu und stellt das
         // Spiel wieder her. Solange im Spiel bleiben und weiter versuchen.
@@ -1871,8 +1883,14 @@ function pumpToast() {
   if (ev.delay) toastTimer = setTimeout(show, ev.delay * ((state && state.tempoFactor) || 1)); else show();
 }
 async function act(body) {
-  try { state = await post(`/api/tables/${tableId}/action`, { token, ...body }); lastVersion = state.version; queueEvents(state); observeAudioState(state); if (state.paused) freezeToast(); render(); pumpToast(); }
-  catch (e) { showErr(e); }
+  const seq = ++pollSeq; // ältere Polling-Antworten danach verwerfen
+  const actTable = tableId;
+  try {
+    const s = await post(`/api/tables/${actTable}/action`, { token, ...body });
+    if (actTable !== tableId || s.version < lastVersion) return;
+    state = s; lastVersion = state.version; queueEvents(state);
+    observeAudioState(state); if (state.paused) freezeToast(); render(); pumpToast();
+  } catch (e) { if (actTable === tableId) showErr(e); }
 }
 // Tisch lokal verlassen: Server-Tisch bleibt für die anderen bestehen.
 function leaveGame(ask = true) {
@@ -1955,20 +1973,30 @@ function leaderStatusText() {
   if (!leader) return '';
   return state.leader === state.mySeat ? 'Du spielst aus' : `${leader.name} spielt aus`;
 }
+// Lange Profilnamen (bis 20 Zeichen) vollständig zeigen: Schrift wird
+// stufenweise kleiner und darf umbrechen, statt mit „...“ abzuschneiden.
+function badgeNameClass(name) {
+  const len = String(name || '').length;
+  return len <= 8 ? 'name-short' : len <= 12 ? 'name-medium'
+    : len <= 16 ? 'name-long' : 'name-xlong';
+}
 function badge(p) {
   const latestEmote = [...(state.emotes||[])].reverse().find(e=>e.seat===p.seat && Date.now()-e.at<6000);
   const turn = state.current === p.seat && ['bidding','playing'].includes(state.phase);
   const leader = isLeaderSeat(p.seat);
+  // BOT/GAST steht in der Ansage-Zeile, damit das Badge kompakt bleibt;
+  // SPIELT AUS/GEBER bekommen ihre eigene, gut sichtbare Zeile.
   const chips = [
     leader ? `<span class="chip leader-chip" title="${p.seat===state.mySeat ? 'Du spielst aus' : esc(p.name) + ' spielt aus'}">▶ SPIELT AUS</span>` : '',
     state.dealer===p.seat ? '<span class="chip">🂠 GEBER</span>' : '',
-    p.isBot ? '<span class="chip">BOT</span>' : guestChip(p),
   ].join('');
+  const identityChip = p.isBot ? '<span class="chip">BOT</span>' : guestChip(p);
   return `<div class="badge ${turn?'turn':''} ${leader?'leader':''} ${leader && p.seat===state.mySeat?'own-leader':''}">
-    <div class="bname">${playerAvatarHtml(p,'small')}<span class="bname-text">${esc(p.name)}</span> <span class="bscore">${p.score}</span></div>
+    ${playerAvatarHtml(p,'small')}
+    <div class="bname ${badgeNameClass(p.name)}"><span class="bname-text" title="${esc(p.name)}">${esc(p.name)}</span><span class="bscore" title="Punkte">${p.score}</span></div>
     <div class="bbid">${p.bid!==null ? 'Ansage '+p.bid
       : p.bidDone ? (state.bidMode==='geheim' ? 'Ansage geheim' : 'Ansage ✓')
-      : 'Ansage –'} ${dots(p)}</div>
+      : 'Ansage –'} ${dots(p)} ${identityChip}</div>
     ${chips ? `<div class="bchips">${chips}</div>` : ''}
     ${latestEmote ? `<div class="emote-bubble">${latestEmote.icon} ${esc(latestEmote.text)}</div>` : ''}
   </div>`;
@@ -2134,7 +2162,7 @@ const SEATS = {
   3: { 0:[50,100,'bottom'], 1:[18,26,'left'], 2:[82,26,'right'] },
   4: { 0:[50,100,'bottom'], 1:[17,48,'left'], 2:[50,0,'top'], 3:[83,48,'right'] },
   5: { 0:[50,100,'bottom'], 1:[17,58,'left'], 2:[24,0,'top'], 3:[76,0,'top'], 4:[83,58,'right'] },
-  6: { 0:[50,100,'bottom'], 1:[17,64,'left'], 2:[17,28,'left'], 3:[50,0,'top'], 4:[83,28,'right'], 5:[83,64,'right'] },
+  6: { 0:[50,100,'bottom'], 1:[17,69,'left'], 2:[17,33,'left'], 3:[50,0,'top'], 4:[83,33,'right'], 5:[83,69,'right'] },
 };
 function renderGame() {
   app.className = 'game'; document.body.className = '';
@@ -2262,7 +2290,9 @@ function renderGame() {
     const count = me.hand.length;
     const cardW = innerHeight <= 760 ? 78 : 86;
     const step = count > 1 ? Math.min(cardW, (Math.min(innerWidth, 560) - cardW - 8) / (count - 1)) : cardW;
-    html += `<div class="hand">${me.hand.map((id,i)=>`
+    // In Ansage-/Trumpfwahl-Phase Handkarten hell und klar zeigen –
+    // abgedunkelt wird nur, wer im Spielzug nicht legen darf.
+    html += `<div class="hand ${state.phase==='playing' ? '' : 'hand-bright'}">${me.hand.map((id,i)=>`
       <button class="hcard ${state.legal.includes(id)?'legal':''}" data-card="${id}" style="${i?`margin-left:${(step-cardW).toFixed(1)}px`:''}">
         <img src="${cardImg(id)}" alt="${esc(cardLabel(id))}">
         ${me.newCardId===id?'<span class="newbadge">NEU</span>':''}
@@ -2472,7 +2502,8 @@ function showIntro() {
     introVisible = false;
     if (introState === 'playing') crossfadeToMenuMusic(); // sanft in Menü-Musik
     el.classList.add('intro-out');
-    animateScreen('fade'); // Hauptmenü darunter sanft einblenden
+    // Hauptmenü steht schon darunter und bleibt ruhig stehen –
+    // keine erneute Einblend-Animation (wirkte wie ein kurzer Neustart).
     setTimeout(() => { el.classList.add('hidden'); el.innerHTML = ''; }, 550);
   };
   el.onclick = dismiss; // bleibt stehen, bis getippt wird
@@ -2486,16 +2517,9 @@ function showIntro() {
   window.addEventListener('popstate', handleBackButton);
   CARDS = await api('/cards.json').catch(()=>({}));
   if ('serviceWorker' in navigator) {
-    // Neuer Service Worker aktiv -> einmal neu laden, damit die frische Version läuft.
-    // Nicht bei Erstinstallation (kein alter Controller) und nicht mitten im Spiel (?t=).
-    const hadController = !!navigator.serviceWorker.controller;
-    let reloading = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (reloading || !hadController) return;
-      if (new URLSearchParams(location.search).has('t')) return;
-      reloading = true;
-      location.reload();
-    });
+    // Neuer Service Worker wird aktiv, aber die Seite lädt NIE von selbst
+    // neu: Das sah im Menü wie ein kurzer Neustart aus. HTML/JS/CSS sind
+    // network-first, die frische Version kommt beim nächsten App-Start.
     navigator.serviceWorker.register('/sw.js')
       .then(reg => reg.update()) // aktiv nach neuer Version schauen
       .catch(()=>{});

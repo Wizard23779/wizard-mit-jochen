@@ -79,7 +79,7 @@ for (const marker of ['function enterScreen', 'function animateScreen', 'SCREEN_
   'screen-enter-forward', 'screen-enter-back', 'screen-enter-fade', 'motionReduced',
   "enterScreen('main')", "enterScreen('setup')", "enterScreen('options')",
   "enterScreen('join')", "enterScreen('lobby')", "enterScreen('game')",
-  "animateScreen('fade')", 'prefers-reduced-motion: reduce'])
+  'prefers-reduced-motion: reduce'])
   assert.ok(appJs.includes(marker), `Übergangs-Marker fehlt: ${marker}`);
 for (const marker of ['@keyframes screenForward', '@keyframes screenBack', '@keyframes screenFade',
   '@keyframes modalIn', 'translateX(72px)', 'screenForward .52s', 'body.reduce-motion .screen-enter-forward',
@@ -129,7 +129,7 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v46'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v47'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
@@ -251,3 +251,52 @@ assert.strictEqual((appJs.match(/id="name"/g) || []).length, 1,
 assert.ok(css.includes('.chip.guest-chip') && css.includes('.identity-fixed'),
   'GAST-Badge/Profil-Anzeige nicht gestylt');
 console.log('OK Client: Profil fix, Gast mit GAST-Badge');
+
+
+// Spielernamen am Tisch vollständig lesbar: breites Badge, Schrift wird
+// bei langen Namen kleiner und darf umbrechen – kein „...“ mehr.
+for (const marker of ['function badgeNameClass', 'name-short', 'name-medium',
+  'name-long', 'name-xlong', 'badgeNameClass(p.name)'])
+  assert.ok(appJs.includes(marker), `Namens-Badge-Marker fehlt: ${marker}`);
+for (const marker of ['width:min(148px,44vw)', '.seat.side-left{transform:translate(-36%,-50%)}',
+  '.seat.side-right{transform:translate(-64%,-50%)}', 'grid-template-columns:22px minmax(0,1fr)',
+  '.bname.name-xlong{font-size:11px}', 'overflow-wrap:anywhere'])
+  assert.ok(css.includes(marker), `Namens-Badge-CSS fehlt: ${marker}`);
+assert.ok(!css.includes('text-overflow:ellipsis'),
+  'Spielernamen werden noch mit „...“ abgeschnitten');
+// Bot-Namen und lange Profilnamen (bis 20 Zeichen) landen in lesbaren Stufen
+const bnc = appJs.match(/function badgeNameClass[\s\S]*?\n\}/);
+assert.ok(bnc, 'badgeNameClass gefunden');
+const bctx = {};
+vm.runInNewContext(bnc[0] + '; this.cls = badgeNameClass;', bctx);
+for (const n of ['Morgana','Tharok','Fenris','Lilith','Kael'])
+  assert.strictEqual(bctx.cls(n), 'name-short', `${n} nicht in großer Stufe`);
+assert.strictEqual(bctx.cls('Spielername123456789'), 'name-xlong', '20-Zeichen-Name nicht in kleinster Stufe');
+console.log('OK Client: Spielernamen am Tisch vollständig lesbar');
+
+// Kein kurzer Neustart beim Spielstart: kein Auto-Reload bei neuem
+// Service Worker, keine Menü-Reanimation nach dem Intro, veraltete
+// Polling-Antworten werfen den Bildschirm nicht zurück.
+assert.ok(!appJs.includes('location.reload'), 'Auto-Reload noch da (kurzer Neustart im Menü)');
+assert.ok(!appJs.includes('controllerchange'), 'controllerchange-Reload noch da');
+assert.ok(!appJs.includes("animateScreen('fade'); // Hauptmenü"),
+  'Menü wird nach Intro erneut animiert');
+for (const marker of ['function shouldApplyPoll', 'let pollSeq = 0', 'const seq = ++pollSeq',
+  'tickTable !== tableId', 's.version < lastVersion'])
+  assert.ok(appJs.includes(marker), `Polling-Stale-Guard fehlt: ${marker}`);
+const sap = appJs.match(/function shouldApplyPoll[\s\S]*?\n\}/);
+assert.ok(sap, 'shouldApplyPoll gefunden');
+const sctx = {};
+vm.runInNewContext(sap[0] + '; this.apply = shouldApplyPoll;', sctx);
+assert.strictEqual(sctx.apply(3, 3, 10, 9), true, 'frische Antwort muss gelten');
+assert.strictEqual(sctx.apply(2, 3, 10, 9), false, 'überholte Antwort muss verworfen werden');
+assert.strictEqual(sctx.apply(3, 3, 8, 9), false, 'ältere Version muss verworfen werden');
+console.log('OK Client: kein kurzer Neustart beim Spielstart');
+
+
+// Handkarten in der Vorhersage hell: Abdunkelung nur im Spielzug.
+assert.ok(appJs.includes("state.phase==='playing' ? '' : 'hand-bright'"),
+  'Handkarten werden in der Ansagephase noch abgedunkelt');
+assert.ok(css.includes('.hand.hand-bright .hcard:not(.legal):not(.static){opacity:1}'),
+  'Helle Handkarten in der Ansagephase fehlen im CSS');
+console.log('OK Client: Handkarten in der Vorhersage hell und lesbar');
