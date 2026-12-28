@@ -416,13 +416,10 @@ function gameIdentity(guestName) {
 function identityFieldHtml() {
   if (hasProfile()) {
     const prof = getProfile();
-    return `<label>Du spielst als</label>
-      <div class="identity-fixed">${avatarHtml(prof.avatar, prof.color, 'small', prof.avatarImg)}
-        <span><b>${esc(prof.name || 'Spieler')}</b><br><small>Profil ist fix – Name nur über „Profil bearbeiten“ ändern.</small></span></div>`;
+    return `<div class="identity-fixed">${avatarHtml(prof.avatar, prof.color, 'small', prof.avatarImg)}
+        <b>${esc(prof.name || 'Spieler')}</b></div>`;
   }
-  return `<label>Dein Gastname</label>
-    <input id="name" value="${esc(getGuestName())}" placeholder="Name eingeben" maxlength="20">
-    <div class="hint">Ohne Profil spielst du als Gast: Im Spiel steht ein <span class="chip guest-chip">GAST</span>-Badge an deinem Namen, Ranglisten-Punkte gibt es nur mit Profil.</div>`;
+  return `<input id="name" value="${esc(getGuestName())}" placeholder="Name eingeben" maxlength="20">`;
 }
 function bindIdentityField() {
   const el = $('#name');
@@ -1353,7 +1350,7 @@ let avatarBgPromise = null;
 function loadAvatarBg() {
   if (!avatarBgPromise) avatarBgPromise = new Promise(res => {
     const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null);
-    i.src = '/menu-bg.webp';
+    i.src = '/avatar-bg-feuerberge.webp';
   });
   return avatarBgPromise;
 }
@@ -1361,11 +1358,11 @@ async function cropToAvatar(source, w, h) {
   const size = Math.min(w, h), c = document.createElement('canvas');
   c.width = 256; c.height = 256;
   const x = c.getContext('2d');
-  // Fester düsterer Hintergrund (Menü-Artwork), stark abgedunkelt.
+  // Fester düsterer Hintergrund: dunkle Feuerberge.
   x.fillStyle = '#0a0806'; x.fillRect(0, 0, 256, 256);
   const bg = await loadAvatarBg();
   if (bg) {
-    x.save(); x.filter = 'brightness(0.55) saturate(0.8) contrast(1.1)';
+    x.save(); x.filter = 'brightness(0.92) saturate(1.05) contrast(1.08)';
     const bs = Math.min(bg.naturalWidth, bg.naturalHeight);
     x.drawImage(bg, (bg.naturalWidth - bs) / 2, (bg.naturalHeight - bs) / 2, bs, bs, 0, 0, 256, 256);
     x.restore();
@@ -1376,14 +1373,37 @@ async function cropToAvatar(source, w, h) {
   px.filter = 'brightness(0.92) contrast(1.22) saturate(0.78) sepia(0.28)';
   px.drawImage(source, (w - size) / 2, (h - size) / 2, size, size, 0, 0, 256, 256);
   px.filter = 'none';
-  // Weiche Ellipsen-Maske ums Gesicht (Näherung an Hintergrund-Entfernung).
+  // Hintergrund stärker entfernen: Pixel, die der Eckfarbe ähneln
+  // (Wand/Himmel hinter der Person), werden transparent; das
+  // Gesicht in der Mitte bleibt geschützt.
+  try {
+    const id = px.getImageData(0, 0, 256, 256), dt = id.data;
+    const corner = [0, 0, 0]; let cn = 0;
+    for (const [cx, cy] of [[4,4],[251,4],[4,60],[251,60]]) {
+      const i = (cy * 256 + cx) * 4;
+      corner[0] += dt[i]; corner[1] += dt[i+1]; corner[2] += dt[i+2]; cn++;
+    }
+    corner[0] /= cn; corner[1] /= cn; corner[2] /= cn;
+    for (let y = 0; y < 256; y++) for (let xx = 0; xx < 256; xx++) {
+      const i = (y * 256 + xx) * 4;
+      const dx = (xx - 128) / 92, dy = (y - 116) / 112;
+      const r = Math.sqrt(dx * dx + dy * dy);
+      if (r < 0.62) continue; // Gesichtszentrum nie anfassen
+      const dist = Math.sqrt((dt[i]-corner[0])**2 + (dt[i+1]-corner[1])**2 + (dt[i+2]-corner[2])**2);
+      const key = Math.max(0, Math.min(1, (dist - 30) / 60));
+      const edge = Math.max(0, Math.min(1, (1.08 - r) / 0.34));
+      dt[i+3] = Math.round(dt[i+3] * Math.min(key, edge));
+    }
+    px.putImageData(id, 0, 0);
+  } catch { /* Ellipsen-Maske unten bleibt als Fallback */ }
+  // Weiche, engere Ellipsen-Maske ums Gesicht.
   px.globalCompositeOperation = 'destination-in';
-  const mask = px.createRadialGradient(128, 118, 40, 128, 128, 138);
+  const mask = px.createRadialGradient(128, 116, 34, 128, 122, 126);
   mask.addColorStop(0, 'rgba(0,0,0,1)');
-  mask.addColorStop(0.72, 'rgba(0,0,0,1)');
+  mask.addColorStop(0.62, 'rgba(0,0,0,1)');
   mask.addColorStop(1, 'rgba(0,0,0,0)');
   px.fillStyle = mask;
-  px.save(); px.translate(128, 128); px.scale(0.88, 1.05); px.translate(-128, -128);
+  px.save(); px.translate(128, 122); px.scale(0.8, 1.02); px.translate(-128, -122);
   px.fillRect(-40, -40, 336, 336); px.restore();
   x.drawImage(p, 0, 0);
   // Vignette + goldener Ring.

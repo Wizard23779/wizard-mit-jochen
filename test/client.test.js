@@ -129,7 +129,7 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v45'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v46'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
@@ -215,7 +215,7 @@ for (const marker of ['selfie-retry', 'selfie-settings', 'Einstellungen öffnen'
 console.log('OK Client: Selfie-Rechte mit Einstellungen-Button und Retry');
 
 // Automatischer Selfie-Filter: düsterer Hintergrund, Kontrast, Goldring.
-for (const marker of ['loadAvatarBg', 'menu-bg.webp', 'contrast(1.22)', 'destination-in',
+for (const marker of ['loadAvatarBg', 'avatar-bg-feuerberge.webp', 'contrast(1.22)', 'destination-in', 'getImageData',
   'automatisch im Shadowtrick-Look'])
   assert.ok(appJs.includes(marker), `Selfie-Filter-Marker fehlt: ${marker}`);
 console.log('OK Client: Automatischer Selfie-Filter');
@@ -237,10 +237,15 @@ console.log('OK Client: Freunde statt QR-Scanner im Hauptmenü');
 // Setup/Beitritt/Optionen, ohne Profil Gastfeld + Badge wie BOT.
 for (const marker of ['function gameIdentity', 'function identityFieldHtml',
   'function identityFromField', 'function guestChip', 'guest-chip', '>GAST</span>',
-  'Du spielst als', 'Profil ist fix', 'Dein Gastname', 'wiz-guest-name',
+  'wiz-guest-name',
   "localStorage.getItem('wiz-profile-created') === '1'"])
   assert.ok(appJs.includes(marker), `Profil/Gast-Marker fehlt: ${marker}`);
 assert.ok(!appJs.includes('id="opt-name"'), 'Namensfeld noch in Optionen');
+for (const gone of ['Du spielst als</label>', 'Profil ist fix', 'Dein Gastname',
+  'Ohne Profil spielst du als Gast'])
+  assert.ok(!appJs.includes(gone), `Anmerkungstext noch da: ${gone}`);
+assert.ok(fs.statSync(path.join(__dirname, '..', 'public', 'avatar-bg-feuerberge.webp')).size > 5000,
+  'Feuerberge-Hintergrund fehlt/zu klein');
 assert.strictEqual((appJs.match(/id="name"/g) || []).length, 1,
   'Namensfeld nur noch im Gast-Zweig von identityFieldHtml');
 assert.ok(css.includes('.chip.guest-chip') && css.includes('.identity-fixed'),
