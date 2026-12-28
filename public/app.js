@@ -480,6 +480,14 @@ function displayName(p, opts = {}) {
   const level = Number.isFinite(p.level) && p.level > 0 ? ` · Lv. ${p.level}` : '';
   return `${title}${name}${level}${opts.own ? ' (du)' : ''}`;
 }
+// Namenszeile für Spieler-Karten/Listen: Lange Titel/Namen (z. B.
+// „Schattenwanderer …“) dürfen nie rechts aus der Karte laufen. Die
+// Zeile bleibt im Rahmen (CSS .player-name: sauberer Umbruch in der
+// Karte), lange Namen werden zusätzlich kleiner (Klasse long-name).
+function nameSpanHtml(label) {
+  const s = String(label || '');
+  return `<span class="player-name${s.length > 24 ? ' long-name' : ''}"><b>${esc(s)}</b></span>`;
+}
 function progressFromXp(xp) {
   const clean = Math.max(0, Math.floor(Number(xp) || 0));
   const level = Math.max(1, Math.floor((1 + Math.sqrt(1 + clean / 12.5)) / 2));
@@ -1342,7 +1350,7 @@ async function heartbeat() {
     else if (!progressRestoreDone) restoreProgressBackup();
     pendingInvites = out.invites || [];
     if (out.unreadDm) updateDmNotice(out.unreadDm);
-    updateFriendRequestBadge(out.friendRequestsIn || 0);
+    noteFriendRequests(out.friendRequestsIn || 0);
     const box = $('#invite-box');
     if (box) {
       box.innerHTML = pendingInvites.map(inv=>`<div class="invite-row">📩 <b>${esc(displayName({ name:inv.fromName, title:inv.fromTitle, level:inv.fromLevel }))}</b> lädt dich ein!
@@ -1397,13 +1405,48 @@ function clearDmUnreadLocal(friendId) {
 function updateFriendRequestBadge(n) {
   setStripBadge($('#menu-players'), n || 0, n ? `${n} Freundschaftsanfrage(n) offen` : 'Sozialmenü');
 }
+// Neue Freundschaftsanfrage: nicht nur das Badge zählen, sondern sofort
+// ein Hinweis-Overlay zeigen (wie bei privaten Nachrichten), damit der
+// Empfänger sie zeitnah sieht. Der erste Heartbeat nach dem Öffnen legt
+// nur den Ausgangswert fest, damit alte Anfragen nicht als neu aufpoppen.
+let lastFriendReqCount = null, friendReqToastBusy = false;
+function noteFriendRequests(n) {
+  updateFriendRequestBadge(n);
+  const prev = lastFriendReqCount;
+  lastFriendReqCount = n;
+  if (prev === null || n <= prev || friendReqToastBusy || !hasProfile()) return;
+  friendReqToastBusy = true;
+  (async () => {
+    let who = '';
+    try {
+      const data = await api('/api/friends?profileId=' + encodeURIComponent(getProfile().id));
+      const reqs = (data && data.requestsIn) || [];
+      if (reqs.length) who = displayName(reqs[reqs.length - 1]);
+    } catch {}
+    friendReqToastBusy = false;
+    if (lastFriendReqCount > 0) showFriendRequestToast(who);
+  })();
+}
+function showFriendRequestToast(who) {
+  const old = $('#friend-toast'); if (old) old.remove();
+  const el = document.createElement('button');
+  el.type = 'button'; el.className = 'dm-toast'; el.id = 'friend-toast';
+  el.innerHTML = `📩 <span><b>Neue Freundschaftsanfrage</b>${who ? `<br>von ${esc(who)}` : ''}</span>`;
+  el.onclick = () => { el.remove(); stopLobbyChat(); openLobby('friends'); };
+  document.body.appendChild(el);
+  setTimeout(() => { if (el.parentNode) el.remove(); }, 7000);
+}
 function startPresence() {
   heartbeat();
   clearInterval(presenceTimer);
-  presenceTimer = setInterval(heartbeat, 5000);
+  // 3 s statt 5 s: private Nachrichten, Einladungen und
+  // Freundschaftsanfragen kommen am Empfänger-Handy spürbar früher an.
+  // Mehr Requests entstehen nur, solange die App sichtbar offen ist.
+  presenceTimer = setInterval(heartbeat, 3000);
   if (!presenceListenersBound) {
     presenceListenersBound = true;
     window.addEventListener('pagehide', leavePresence);
+    window.addEventListener('focus', () => heartbeat());
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') heartbeat();
       else leavePresence();
@@ -1522,17 +1565,17 @@ function renderLobbyModal(data) {
     profileList.innerHTML = `<h3 class="menu-subheading">Gerade online (${onlinePeople.length})</h3>`
       + (onlinePeople.length ? onlinePeople.map(p => `
       <div class="friend-row lobby-profile-row">${p.guest ? '<span class="avatar small">👤</span>' : avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
-        <span class="friend-name"><span class="online-dot on"></span><b>${esc(p.guest ? 'Gast (ohne Profil)' : displayName(p, { own:p.own }))}</b>
-        <br><small>Online</small></span>${p.own ? '<span class="chip">DU</span>' : ''}</div>`).join('')
+        <span class="friend-name"><span class="online-dot on"></span>${nameSpanHtml(p.guest ? 'Gast (ohne Profil)' : displayName(p, { own:p.own }))}
+        <small>Online</small></span>${p.own ? '<span class="chip">DU</span>' : ''}</div>`).join('')
         : '<div class="hint lobby-empty">Gerade ist niemand online.</div>');
   } else if (profileList && lobbyTab === 'all') {
     // Nur eine Liste: alle angelegten Profile.
     knownOpenGames = data.openGames || knownOpenGames;
     profileList.innerHTML = '<h3 class="menu-subheading">Alle Profile</h3>' + (data.profiles.length ? data.profiles.map(p => `
       <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
-        <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p, { own:p.own }))}</b>${leagueBadge(p)}
-        <br><small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
-        ${p.own ? '<span class="chip">DU</span>' : !hasProfile() ? '' : friendButtons(p)}
+        <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span>${nameSpanHtml(displayName(p, { own:p.own }))}${leagueBadge(p)}
+        <small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
+        ${p.own ? '<span class="chip">DU</span>' : !hasProfile() ? '' : friendButtons(p, { list:true })}
       </div>`).join('')
       : '<div class="hint lobby-empty">Noch keine Profile angelegt.</div>')
       + '<div class="hint">Alle angelegten Profile im Spiel. Grün heißt: gerade online.</div>';
@@ -1585,8 +1628,8 @@ function renderFriendsOnlineList(data) {
   const on = (data.profiles || []).filter(p => p.friend && p.online && !p.own);
   list.innerHTML = on.length ? on.map(p => { const og = openGameFor(p.id); return `
     <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
-      <span class="friend-name"><span class="online-dot on"></span><b>${esc(displayName(p, { own:p.own }))}</b>
-      <br><small>Online${og ? ' · wartet in einer Lobby' : ''}</small></span>
+      <span class="friend-name"><span class="online-dot on"></span>${nameSpanHtml(displayName(p, { own:p.own }))}
+      <small>Online${og ? ' · wartet in einer Lobby' : ''}</small></span>
       <button class="btn slim" data-fo-dm="${esc(p.id)}">✉ Nachricht${dmBadgeFor(p.id)}</button>
       ${og ? `<button class="btn slim" data-fo-join="${esc(og.tableId)}">🎮 Beitreten</button>` : ''}
       <button class="btn slim" data-fo-invite="${esc(p.id)}">Einladen</button>
@@ -1606,6 +1649,10 @@ function renderFriendsOnlineList(data) {
 // Freundschaft entsteht nur per Anfrage + Annahme. Zustände:
 // friends / outgoing (Anfrage gesendet) / incoming (Anfrage erhalten,
 // Annehmen/Ablehnen) / none (Anfrage schicken).
+// In Spieler-Listen (opts.list) zeigt eine eingehende Anfrage nur den
+// Status „Anfrage erhalten“ – die Annehmen/Ablehnen-Buttons stehen
+// ausschließlich in der Anfragen-Box, sonst sieht man dieselbe Anfrage
+// zweimal mit denselben Buttons (von Dennis/Sophia gemeldet).
 let knownOpenGames = [], lastUnreadDm = { total:0, byFriend:{} };
 function openGameFor(profileId) {
   return (knownOpenGames || []).find(g => g.hostProfileId === profileId) || null;
@@ -1614,7 +1661,7 @@ function dmBadgeFor(profileId) {
   const n = (lastUnreadDm.byFriend || {})[profileId] || 0;
   return n ? ` <span class="dm-badge" style="position:static;display:inline-block">${n}</span>` : '';
 }
-function friendButtons(p) {
+function friendButtons(p, opts = {}) {
   if (!p || p.own) return '<span class="chip">DU</span>';
   const st = p.friendState || (p.friend ? 'friends' : 'none');
   const nm = esc(p.name || 'Freund');
@@ -1626,8 +1673,11 @@ function friendButtons(p) {
       <button class="btn slim secondary" data-friend-remove="${esc(p.id)}">Entfernen</button>`;
   }
   if (st === 'outgoing') return '<span class="chip">🕐 Anfrage gesendet</span>';
-  if (st === 'incoming') return `<button class="btn slim" data-friend-accept="${esc(p.id)}">✓ Annehmen</button>
+  if (st === 'incoming') {
+    if (opts.list) return '<span class="chip">📩 Anfrage erhalten</span>';
+    return `<button class="btn slim" data-friend-accept="${esc(p.id)}">✓ Annehmen</button>
     <button class="btn slim secondary" data-friend-decline="${esc(p.id)}">✕ Ablehnen</button>`;
+  }
   return `<button class="btn slim" data-friend-add="${esc(p.id)}">➕ Freundschaft anfragen</button>`;
 }
 function friendRequestsHtml(data) {
@@ -1635,7 +1685,7 @@ function friendRequestsHtml(data) {
   if (!reqs.length) return '';
   return `<div class="friend-request-box"><h3 class="menu-subheading">📩 Freundschaftsanfragen (${reqs.length})</h3>`
     + reqs.map(p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
-      <span class="friend-name"><b>${esc(displayName(p))}</b><br><small>möchte dein Freund sein</small></span>
+      <span class="friend-name">${nameSpanHtml(displayName(p))}<small>möchte dein Freund sein</small></span>
       ${friendButtons({ ...p, friendState:'incoming' })}</div>`).join('') + '</div>';
 }
 function bindFriendButtons(refresh) {
@@ -1663,9 +1713,9 @@ function bindFriendButtons(refresh) {
 let lobbyFriendsQuery = '', lobbyFriendsData = null;
 function socialFriendRow(p) {
   return `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
-    <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>${leagueBadge(p)}
-    <br><small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
-    ${friendButtons(p)}</div>`;
+    <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span>${nameSpanHtml(displayName(p))}${leagueBadge(p)}
+    <small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
+    ${friendButtons(p, { list:true })}</div>`;
 }
 async function loadLobbyFriends() {
   const fl = $('#lobby-friend-list'), fc = $('#lobby-friend-candidates');
@@ -1699,9 +1749,12 @@ function showLobbyError(e) {
 async function refreshLobbyModal() {
   if (!$('#lobby-modal-content')) { stopLobbyChat(); return; }
   if (lobbyTab === 'friends') {
-    // Freunde-Ansicht nicht unter dem Tippen wegaktualisieren.
+    // Freunde-Ansicht live nachladen (neue Anfragen/Nachrichten sofort
+    // sehen), nur nicht unter dem Tippen wegaktualisieren: Solange die
+    // Suche fokussiert ist, bleibt der Stand stehen; das Eingabefeld
+    // selbst wird vom Nachladen nicht angefasst.
     const q = $('#lobby-friend-q');
-    if (!q || (document.activeElement !== q && !q.value)) loadLobbyFriends();
+    if (!q || document.activeElement !== q) loadLobbyFriends();
     return;
   }
   try {
@@ -1912,6 +1965,14 @@ async function dailyMenu() {
       : '<div class="hint">Heute noch kein Ergebnis. Sei der Erste!</div>';
   } catch { const el=$('#daily-list'); if(el) el.innerHTML='<div class="err">Tages-Rangliste nicht erreichbar.</div>'; }
 }
+// Freunde-Bildschirm: alle 4 s leise nachladen, damit neue Anfragen,
+// Nachrichten-Badges und Online-Änderungen nicht erst beim erneuten
+// Öffnen auftauchen (von Dennis/Sophia als „sehr spät“ gemeldet).
+// Der Timer räumt sich selbst weg, sobald der Bildschirm verlassen wird.
+let friendsScreenTimer = null, friendsScreenQuery = '';
+function stopFriendsScreenRefresh() {
+  if (friendsScreenTimer) { clearInterval(friendsScreenTimer); friendsScreenTimer = null; }
+}
 async function friendsMenu(query='') {
   if (!hasProfile()) {
     menuShell('👥 Freunde', '<div class="hint">Als Gast gibt es keine Freundesliste. Leg dir im Profil eins an, dann siehst du, wer online ist, und kannst Freunde einladen.</div>');
@@ -1929,9 +1990,9 @@ async function friendsMenu(query='') {
     <div class="err" id="err"></div>`);
   enterScreen('friends'); heartbeat();
   const row = p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
-    <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>${leagueBadge(p)}
-    <br><small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
-    ${friendButtons(p)}</div>`;
+    <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span>${nameSpanHtml(displayName(p))}${leagueBadge(p)}
+    <small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
+    ${friendButtons(p, { list:true })}</div>`;
   const load = async q => {
     try {
       const data = await api('/api/friends?profileId='+encodeURIComponent(prof.id)+'&q='+encodeURIComponent(q||''));
@@ -1942,9 +2003,17 @@ async function friendsMenu(query='') {
       bindFriendButtons(() => friendsMenu(q));
     } catch { const fl=$('#friend-list'); if(fl) fl.innerHTML='<div class="err">Freundesliste nicht erreichbar.</div>'; }
   };
-  $('#friend-search-btn').onclick=()=>load($('#friend-q').value);
-  $('#friend-q').onkeydown=e=>{ if(e.key==='Enter') load(e.target.value); };
+  $('#friend-search-btn').onclick=()=>{ friendsScreenQuery = $('#friend-q').value; load(friendsScreenQuery); };
+  $('#friend-q').onkeydown=e=>{ if(e.key==='Enter'){ friendsScreenQuery = e.target.value; load(friendsScreenQuery); } };
+  friendsScreenQuery = query;
   load(query);
+  stopFriendsScreenRefresh();
+  friendsScreenTimer = setInterval(() => {
+    if (currentScreen !== 'friends' || !$('#friend-list')) { stopFriendsScreenRefresh(); return; }
+    const q = $('#friend-q');
+    if (q && document.activeElement === q) return; // nicht unter dem Tippen wegaktualisieren
+    load(friendsScreenQuery);
+  }, 4000);
 }
 // Kurzer Übergang nur in den Portal-Buttons (Spiel starten und
 // Spiel beitreten, optisch identisch): Der Button geht in echten
@@ -1986,8 +2055,8 @@ async function openGamesMenu() {
     knownOpenGames = games;
     list.innerHTML = games.length ? games.map(g => `
       <div class="open-game-row">
-        <span class="friend-name"><b>${esc(g.hostTitle ? g.hostTitle + ' ' : '')}${esc(g.hostName)}</b>
-        <br><small>${esc(modeText(g))} · ${g.humans} von ${g.playerCount} Plätzen besetzt · ${g.freeSeats} frei</small></span>
+        <span class="friend-name">${nameSpanHtml((g.hostTitle ? g.hostTitle + ' ' : '') + (g.hostName || ''))}
+        <small>${esc(modeText(g))} · ${g.humans} von ${g.playerCount} Plätzen besetzt · ${g.freeSeats} frei</small></span>
         <button class="btn slim" data-open-join="${esc(g.tableId)}">Beitreten</button>
       </div>`).join('')
       : '<div class="hint lobby-empty">Gerade wartet kein offenes Spiel. Starte selbst eins oder lade Freunde ein.</div>';

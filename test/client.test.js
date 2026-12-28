@@ -180,8 +180,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v81'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=81') && swJs.includes('/style.css?v=81'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v82'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=82') && swJs.includes('/style.css?v=82'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -496,7 +496,7 @@ for (const marker of ['id="lobby-box"', 'Spieler online', 'Spiele online',
   'function startLobbyPolling', '/api/lobby', '/api/chat', 'guestPresenceId',
   'data-friend-add', 'data-friend-invite', 'data-friend-accept', 'data-friend-decline', 'presenceSessionId',
   'wiz-presence-session-id', 'deviceId', 'leavePresence', "window.addEventListener('pagehide', leavePresence)",
-  'setInterval(heartbeat, 5000)', 'presenceVersion:2', 'presenceIsActive', "screen:presenceScreen()", 'Gerade online', 'Gast (ohne Profil)'])
+  'setInterval(heartbeat, 3000)', 'presenceVersion:2', 'presenceIsActive', "screen:presenceScreen()", 'Gerade online', 'Gast (ohne Profil)'])
   assert.ok(appJs.includes(marker), `Lobby-Marker fehlt: ${marker}`);
 for (const marker of ['.lobby-box{', '.strip-icon{', '.modal-box.lobby-modal',
   '.lobby-chat-list', '.chat-row.own', '.lobby-profile-row'])
@@ -1076,10 +1076,10 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
 
 // Freundeslisten-Layout: Name mit Mindestbreite, Buttons umbrechen statt
 // den Namen zeichenweise senkrecht zu zerlegen.
-for (const marker of ['.friend-name{flex:1 1 150px;min-width:150px', 'flex-wrap:wrap',
-  '.friend-name b{overflow-wrap:break-word;word-break:normal}', '.friend-row .btn{margin:0;padding:9px 10px;flex:0 0 auto}'])
+for (const marker of ['.friend-name{flex:1 1 150px;min-width:0', 'flex-wrap:wrap',
+  '.friend-name b{overflow-wrap:anywhere;word-break:normal}', '.friend-row .btn{margin:0;padding:9px 10px;flex:0 0 auto}'])
   assert.ok(css.includes(marker), `Freunde-Layout-CSS fehlt: ${marker}`);
-console.log('OK Client: Freundesliste – Name waagerecht mit Mindestbreite, Buttons umbrechen');
+console.log('OK Client: Freundesliste – Name waagerecht, Spalte darf schrumpfen, Buttons umbrechen');
 
 // Freundschaftsanfragen, DM-Benachrichtigung, Beitreten, Lobby-Invite,
 // Weitergabe-Markierung, Farb-Badges, Bannkreis-/Farbwechsel-Auswahl.
@@ -1106,4 +1106,109 @@ for (const marker of ['.hcard.give-selected{', '.suit-choice-badge.suit-rot{', '
   assert.ok(passAt >= 0 && diebAt >= 0 && zoomAt > diebAt, 'Weitergabe-Schritte laufen noch in den Zoom');
   assert.ok(ht.includes('giveSelection = id'), 'Weitergabe-Auswahl wird nicht markiert');
   console.log('OK Client: Weitergabe markiert statt Zoom, Bestätigungs-Buttons verdrahtet');
+}
+
+// --- Dennis/Sophia-Fixes: doppelte Anfrage-Buttons, späte Sozial-
+// Updates, Namens-Überlauf in Lobby-Karten, kleiner Rejoin-Button ---
+{
+  // Echte Client-Funktionen aus app.js ziehen und ausführen.
+  const grabFn = name => {
+    const m = appJs.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n\\}`));
+    assert.ok(m, `${name} in app.js gefunden`);
+    return m[0];
+  };
+  const escLine = appJs.match(/const esc = .*/)[0];
+  const ctx = { knownOpenGames: [], lastUnreadDm: { total:0, byFriend:{} } };
+  vm.runInNewContext([
+    escLine,
+    'function avatarHtml() { return "<span class=\\"avatar\\"></span>"; }',
+    'function leagueBadge() { return ""; }',
+    'function openGameFor() { return null; }',
+    'function dmBadgeFor() { return ""; }',
+    grabFn('displayName'), grabFn('nameSpanHtml'), grabFn('friendButtons'),
+    grabFn('friendRequestsHtml'), grabFn('socialFriendRow'),
+    '; this.friendButtons = friendButtons; this.friendRequestsHtml = friendRequestsHtml;',
+    'this.socialFriendRow = socialFriendRow; this.nameSpanHtml = nameSpanHtml;'
+  ].join('\n'), ctx);
+
+  const dennis = { id:'p-dennis', name:'Dennis', title:'Stichjäger', level:5, friendState:'incoming', online:true };
+
+  // 1) Eingehende Anfrage: In der Spieler-Liste NUR Status, keine
+  //    Annehmen/Ablehnen-Buttons (die stehen nur in der Anfragen-Box).
+  const rowHtml = ctx.socialFriendRow(dennis);
+  assert.ok(rowHtml.includes('📩 Anfrage erhalten'), 'Spieler-Liste zeigt keinen Status „Anfrage erhalten“');
+  assert.ok(!rowHtml.includes('data-friend-accept') && !rowHtml.includes('data-friend-decline'),
+    'Spieler-Liste zeigt doppelte Annehmen/Ablehnen-Buttons');
+  const listBtns = ctx.friendButtons(dennis, { list:true });
+  assert.ok(listBtns.includes('Anfrage erhalten') && !listBtns.includes('data-friend-accept'),
+    'friendButtons im Listen-Modus zeigt noch Buttons statt Status');
+  // Ausgehende Anfrage in der Liste: ebenfalls nur Status.
+  const outBtns = ctx.friendButtons({ ...dennis, friendState:'outgoing' }, { list:true });
+  assert.ok(outBtns.includes('Anfrage gesendet') && !outBtns.includes('<button'),
+    'Ausgehende Anfrage in der Liste zeigt keinen reinen Status');
+
+  // Anfragen-Box: dort (und nur dort) stehen die Buttons – genau einmal
+  // pro Anfrage im kombinierten Freunde-Inhalt.
+  const boxHtml = ctx.friendRequestsHtml({ requestsIn:[dennis] });
+  assert.ok(boxHtml.includes('data-friend-accept') && boxHtml.includes('data-friend-decline'),
+    'Anfragen-Box ohne Annehmen/Ablehnen-Buttons');
+  const combined = boxHtml + rowHtml;
+  assert.strictEqual((combined.match(/data-friend-accept/g) || []).length, 1,
+    'Annehmen-Button kommt im Freunde-Inhalt nicht genau einmal vor');
+  assert.strictEqual((combined.match(/data-friend-decline/g) || []).length, 1,
+    'Ablehnen-Button kommt im Freunde-Inhalt nicht genau einmal vor');
+  // Ohne Listen-Modus (Anfragen-Box-Pfad) bleiben die Buttons erhalten.
+  assert.ok(ctx.friendButtons(dennis).includes('data-friend-accept'),
+    'friendButtons ohne Listen-Modus hat keine Annehmen-Buttons mehr');
+  // Alle Listen-Aufrufe im Client nutzen den Listen-Modus.
+  assert.ok(appJs.includes("friendButtons(p, { list:true })"),
+    'Listen-Aufrufe ohne Listen-Modus');
+  console.log('OK Client: Freundschaftsanfrage nur einmal mit Buttons, in Listen nur Status');
+
+  // 2) Schnellere Sozial-Updates: Heartbeat 3 s, Anfragen-Toast,
+  //    Fokus-Heartbeat, Live-Nachladen im offenen Freunde-Menü.
+  assert.ok(appJs.includes('setInterval(heartbeat, 3000)'), 'Heartbeat nicht auf 3000 ms verkürzt');
+  assert.ok(!appJs.includes('setInterval(heartbeat, 5000)'), 'Alter 5-s-Heartbeat noch vorhanden');
+  for (const marker of ['function noteFriendRequests', 'function showFriendRequestToast',
+    'Neue Freundschaftsanfrage', 'friend-toast', "window.addEventListener('focus'",
+    'function stopFriendsScreenRefresh', 'friendsScreenTimer = setInterval'])
+    assert.ok(appJs.includes(marker), `Sozial-Update-Marker fehlt: ${marker}`);
+  const friendsRefresh = appJs.slice(appJs.indexOf('friendsScreenTimer = setInterval'),
+    appJs.indexOf('friendsScreenTimer = setInterval') + 400);
+  assert.ok(friendsRefresh.includes('4000'), 'Freunde-Bildschirm lädt nicht alle 4 s nach');
+  const modalRefresh = appJs.slice(appJs.indexOf('async function refreshLobbyModal'),
+    appJs.indexOf('async function refreshLobbyModal') + 700);
+  assert.ok(modalRefresh.includes('loadLobbyFriends()')
+    && modalRefresh.includes('document.activeElement !== q'),
+    'Offenes Sozialmenü (Freunde-Tab) lädt nicht live nach');
+  console.log('OK Client: Sozial-Updates schneller (Heartbeat 3 s, Toast, Live-Nachladen)');
+
+  // 3) Langer Titel bleibt im Rahmen: Shrink-Klasse greift, CSS hat
+  //    Ellipsis-Regel und keine starre Mindestbreite mehr.
+  const longHtml = ctx.nameSpanHtml('Schattenwanderer Sophia · Lv. 5');
+  assert.ok(longHtml.includes('player-name long-name'),
+    'Langer Name bekommt keine Shrink-Klasse (long-name)');
+  assert.ok(longHtml.includes('<b>Schattenwanderer Sophia · Lv. 5</b>'), 'Langer Name falsch gerendert');
+  const shortHtml = ctx.nameSpanHtml('Dennis');
+  assert.ok(shortHtml.includes('class="player-name"') && !shortHtml.includes('long-name'),
+    'Kurzer Name bekommt unnötig die Shrink-Klasse');
+  for (const marker of ['.friend-name .player-name{display:inline-block;max-width:100%;min-width:0;',
+    '.friend-name .player-name.long-name{font-size:13.5px}',
+    '.friend-name small{color:#cfc0a0;display:block;overflow-wrap:anywhere}'])
+    assert.ok(css.includes(marker), `Namens-Rahmen-CSS fehlt: ${marker}`);
+  assert.ok(!css.includes('.friend-name{flex:1 1 150px;min-width:150px'),
+    'Alte starre Mindestbreite der Namensspalte noch vorhanden');
+  assert.ok(!css.includes('min-width:170px'), 'Alte starre Mindestbreite (Lobby-Zeile) noch vorhanden');
+  assert.ok(appJs.includes('nameSpanHtml(displayName(p))'), 'Spieler-Zeilen nutzen nameSpanHtml nicht');
+  console.log('OK Client: Lange Titel/Namen bleiben im Rahmen (Umbruch + Shrink)');
+
+  // 4) „Zurück ins Spiel“-Button deutlich kleiner, aber antippbar.
+  const rejoinRule = css.match(/\.btn\.rejoin\{[^}]*\}/);
+  assert.ok(rejoinRule, '.btn.rejoin-Regel fehlt');
+  assert.ok(rejoinRule[0].includes('font-size:15px'), 'Rejoin-Button nicht verkleinert (Schrift)');
+  assert.ok(rejoinRule[0].includes('padding:10px 18px'), 'Rejoin-Button nicht verkleinert (Padding)');
+  assert.ok(rejoinRule[0].includes('width:fit-content'), 'Rejoin-Button füllt noch die volle Breite');
+  assert.ok(rejoinRule[0].includes('min-height:44px'), 'Rejoin-Button ohne Mindest-Tap-Höhe 44 px');
+  assert.ok(!rejoinRule[0].includes('font-size:20px'), 'Alter großer Rejoin-Button noch im CSS');
+  console.log('OK Client: Rejoin-Button klein (15 px, fit-content), Tap-Höhe 44 px');
 }

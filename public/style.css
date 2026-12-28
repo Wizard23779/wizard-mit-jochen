@@ -347,9 +347,13 @@ body.menu-bg label{font-size:15px;letter-spacing:.4px}
 }
 
 /* --- Wiedereinstieg --- */
-.btn.rejoin{font-size:20px;padding:16px;margin:0 0 10px;letter-spacing:.3px;
+/* Bewusst klein (Dennis-Wunsch): schmale, zentrierte Pille statt
+   Riesen-Button – dominiert das Hauptmenü nicht mehr, bleibt aber mit
+   44 px Mindesthöhe und genug Breite gut antippbar. */
+.btn.rejoin{font-size:15px;padding:10px 18px;min-height:44px;width:fit-content;max-width:94%;
+  margin:0 auto 8px;letter-spacing:.2px;border-radius:999px;
   background:linear-gradient(180deg,#f2d98c,#c9a44e 55%,#9a7527);
-  box-shadow:0 6px 22px rgba(0,0,0,.6),0 0 18px rgba(230,200,119,.45)}
+  box-shadow:0 4px 14px rgba(0,0,0,.55),0 0 10px rgba(230,200,119,.35)}
 #rejoin-hint{color:#f0b9a6;font-size:14px;margin:0 0 10px;text-shadow:0 2px 8px #000}
 
 .plusminus-row{margin-top:10px;font-size:14px;white-space:normal}
@@ -402,7 +406,7 @@ button.zoomable:focus-visible{outline:2px solid #f2c531;outline-offset:2px;borde
 .main-menu .btn.main-btn.primary{font-size:23px;padding:19px 14px;text-transform:uppercase;color:#241b0d;
   background:linear-gradient(180deg,#f2d98c,#c9a44e 55%,#9a7527);
   box-shadow:0 8px 26px rgba(0,0,0,.65),0 0 20px rgba(230,200,119,.4)}
-.main-menu .btn.rejoin{margin:0 0 6px}
+.main-menu .btn.rejoin{margin:0 auto 6px}
 /* Musik an/aus nur noch in den Optionen; Hauptmenü hat X zum Schließen. */
 .music-option{font-size:19px;font-weight:bold}
 .music-option.music-off{color:#e0a08e}
@@ -523,11 +527,13 @@ tr.own-row{background:rgba(242,197,49,.16);outline:1px solid rgba(242,197,49,.6)
 .friend-search{display:flex;gap:8px}.friend-search input{flex:1}.friend-search .btn{margin:0}
 .friend-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;background:rgba(36,27,13,.75);border:1px solid #55431f;
   border-radius:12px;padding:8px;margin:7px 0;font-size:16px}
-/* Name nie auf eine Zeichen-Spalte quetschen: Er bekommt eine echte
-   Mindestbreite und bricht an Wortgrenzen um; die Buttons rutschen
-   lieber in die nächste Zeile, statt den Namen senkrecht zu zerlegen. */
-.friend-name{flex:1 1 150px;min-width:150px;text-align:left;overflow-wrap:break-word;word-break:normal}
-.friend-name b{overflow-wrap:break-word;word-break:normal}
+/* Name nie auf eine Zeichen-Spalte quetschen und nie aus der Karte
+   laufen lassen: Die Namensspalte darf schrumpfen (min-width:0), die
+   Namenszeile selbst bleibt einzeilig im Rahmen (.player-name mit
+   Ellipsis, lange Namen kleiner), die Buttons rutschen lieber in die
+   nächste Zeile, statt den Namen senkrecht zu zerlegen. */
+.friend-name{flex:1 1 150px;min-width:0;text-align:left;overflow-wrap:anywhere;word-break:normal}
+.friend-name b{overflow-wrap:anywhere;word-break:normal}
 .friend-row .btn{margin:0;padding:9px 10px;flex:0 0 auto}
 .friend-row .chip{flex:0 0 auto}
 .online-dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:#777;margin-right:6px}
@@ -625,11 +631,11 @@ table.scores.score-table td.score-player{text-align:left}
 .lobby-empty{font-size:15px;line-height:1.45;padding:18px 8px}
 .lobby-profile-list .friend-row{margin:0 0 7px}
 .lobby-profile-row .avatar.small{width:38px;height:38px}
-.lobby-profile-row .friend-name{flex:1 1 150px;min-width:150px;overflow-wrap:break-word;word-break:normal}
+.lobby-profile-row .friend-name{flex:1 1 150px;min-width:0;overflow-wrap:anywhere;word-break:normal}
 .lobby-profile-row .btn{flex:0 0 auto}
 @media (max-width:390px){
   .lobby-profile-row{flex-wrap:wrap}
-  .lobby-profile-row .friend-name{flex:1 1 calc(100% - 56px);min-width:170px}
+  .lobby-profile-row .friend-name{flex:1 1 calc(100% - 56px);min-width:0}
   .lobby-profile-row .btn{margin-left:auto}
   .lobby-box{gap:7px;padding:8px}
 }
@@ -725,7 +731,14 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 
 /* Titel vor Name, Level hinter Name + EP/Ladder */
 .profile-name{overflow-wrap:anywhere;line-height:1.15}
-.friend-name small{color:#cfc0a0}
+.friend-name small{color:#cfc0a0;display:block;overflow-wrap:anywhere}
+/* Namenszeile in Spieler-Karten: immer vollständig im Rahmen.
+   Lange Titel/Namen (z. B. „Schattenwanderer“) werden kleiner
+   geschrieben (long-name) und brechen sauber innerhalb der Karte um,
+   statt rechts aus der Karte zu laufen. */
+.friend-name .player-name{display:inline-block;max-width:100%;min-width:0;
+  overflow-wrap:anywhere;word-break:normal;vertical-align:bottom}
+.friend-name .player-name.long-name{font-size:13.5px}
 
 /* --- Weitergabe-Auswahl (Klingentänzer/Dieb): markiert statt Zoom --- */
 .hcard.give-selected{outline:3px solid #f2c531;outline-offset:2px;box-shadow:0 0 16px rgba(242,197,49,.85);transform:translateY(-8px)}
@@ -744,7 +757,7 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
    Start-Buttons (.primary.portal-play inkl. Flammen-Übergang) –
    kein eigenes Blau, keine eigene Animation. --- */
 .open-game-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;background:rgba(36,27,13,.75);border:1px solid #55431f;border-radius:12px;padding:9px;margin:7px 0;font-size:16px;text-align:left}
-.open-game-row .friend-name{flex:1 1 150px;min-width:150px}
+.open-game-row .friend-name{flex:1 1 150px;min-width:0}
 
 /* --- DM-Benachrichtigung: Badge an der Leiste + Hinweis-Overlay --- */
 .dm-badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;border-radius:999px;background:#e0483e;color:#fff;
