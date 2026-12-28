@@ -129,8 +129,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v63'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=63') && swJs.includes('/style.css?v=63'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v64'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=64') && swJs.includes('/style.css?v=64'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -409,12 +409,30 @@ console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Lis
     'motionReduced() || !btn', "$('#menu-play').onclick = e => portalToSetup(e.currentTarget)",
     'portal-play-label', 'id="menu-close"', 'function closeGameFromMenu',
     'function doCloseGame', 'ShadowtrickNative.closeApp', 'window.close()',
+    'function nativeAppInfo', '__shadowtrickNativeApp', 'ShadowtrickApp\\/',
+    'info.canClose', 'info.native', 'App-Version zu alt',
+    'zu alt zum Schließen per Knopf',
     '.main-menu > *:not(.lobby-strip)', "$('#menu-close').onclick = closeGameFromMenu"])
     assert.ok(appJs.includes(marker), `Button-Flammen-Marker fehlt: ${marker}`);
   for (const gone of ['portal-transition', 'portal-zoom', 'portal-fog',
     'portal-embers', 'portal-ring'])
     assert.ok(!appJs.includes(gone) && !css.includes(gone),
       `Schwerer Vollbild-Übergang noch vorhanden: ${gone}`);
+  // Schließen-Reihenfolge in doCloseGame: erst APK-Brücke, dann
+  // „App zu alt“ (erkannte App ohne Schließ-Brücke), erst danach der
+  // Browser-Fallback „Fast geschlossen“ – der darf in der App nie kommen.
+  {
+    const at = appJs.indexOf('function doCloseGame()');
+    const src = appJs.slice(at, appJs.indexOf('let presenceTimer', at));
+    const iBridge = src.indexOf('ShadowtrickNative.closeApp()');
+    const iOld = src.indexOf('App-Version zu alt');
+    const iBrowser = src.indexOf('Fast geschlossen');
+    assert.ok(iBridge > 0 && iOld > iBridge && iBrowser > iOld,
+      'Schließen-Wege in falscher Reihenfolge (Brücke → alte App → Browser)');
+    assert.ok(src.indexOf('window.close()') > iOld,
+      'window.close() darf erst nach der App-Erkennung kommen');
+    console.log('OK Client: X-Schließen – APK-Brücke vor Browser-Fallback');
+  }
   for (const marker of ['.lobby-box.lobby-strip{position:fixed;top:0;left:0;right:0',
     'width:100%;max-width:100vw;min-width:0;margin:0;overflow:hidden',
     'env(safe-area-inset-top,0px)', 'env(safe-area-inset-right,0px)',

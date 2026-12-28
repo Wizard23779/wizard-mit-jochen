@@ -1108,6 +1108,20 @@ function closeGameFromMenu() {
     <button class="btn secondary" onclick="closeModal()">Abbrechen</button>`, 'close-game-modal');
   $('#menu-close-confirm').onclick = doCloseGame;
 }
+function nativeAppInfo() {
+  // Installierte APK zuverlässig erkennen – drei unabhängige Zeichen:
+  // 1) JS-Brücke ShadowtrickNative (ab APK 1.4, closeApp ab 1.5),
+  // 2) User-Agent-Marker „ShadowtrickApp/<Version>“,
+  // 3) von der APK in die Seite gesetztes Flag __shadowtrickNativeApp.
+  // Nur wenn KEINS davon da ist, läuft die Seite im echten Browser.
+  const bridge = window.ShadowtrickNative || null;
+  const ua = navigator.userAgent || '';
+  const m = ua.match(/ShadowtrickApp\/(\d+(?:\.\d+)?)/);
+  const version = (m && m[1]) || window.__shadowtrickNativeApp || null;
+  const native = !!(bridge || m || window.__shadowtrickNativeApp);
+  const canClose = !!(bridge && typeof bridge.closeApp === 'function');
+  return { native, canClose, version };
+}
 function doCloseGame() {
   closeModal();
   leavePresence();
@@ -1116,12 +1130,23 @@ function doCloseGame() {
   for (const el of [musicEl, introEl]) {
     if (el) { try { el.pause(); } catch {} }
   }
-  // Installierte APK: echte Android-Brücke schließt die App/Task.
-  if (window.ShadowtrickNative && window.ShadowtrickNative.closeApp) {
-    window.ShadowtrickNative.closeApp();
+  const info = nativeAppInfo();
+  // Installierte APK: echte Android-Brücke schließt die App/Task –
+  // keine Browser-Fehlermeldung in der App.
+  if (info.canClose) {
+    try { window.ShadowtrickNative.closeApp(); return; } catch {}
+  }
+  if (info.native) {
+    // App erkannt, aber ihre Brücke kann (noch) nicht schließen:
+    // Das ist eine zu alte installierte APK (vor 1.5/1.6), kein Browser.
+    // Ehrlicher Update-Hinweis statt der falschen Browser-Meldung.
+    modal(`<h3>App-Version zu alt</h3>
+      <p>Deine installierte Shadowtrick-App ist zu alt zum Schließen per Knopf. Bitte einmal die neue App-Version installieren, dann geht das X hier direkt. Bis dahin schließt du die App über die App-Übersicht deines Handys.</p>
+      <button class="btn" id="close-keep-playing">Weiter spielen</button>`, 'close-game-modal');
+    $('#close-keep-playing').onclick = () => { closeModal(); startPresence(); startLobbyPolling(); };
     return;
   }
-  // Browser/PWA dürfen fremd geöffnete Tabs oft nicht per Skript schließen.
+  // Nur im echten Browser: Tabs darf ein Skript oft nicht selbst schließen.
   try { window.close(); } catch {}
   setTimeout(() => {
     if (document.visibilityState === 'hidden') return;
