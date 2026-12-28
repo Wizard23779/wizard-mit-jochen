@@ -1,0 +1,81 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const E = require('../engine');
+const R = require('../ranking');
+
+// Tages-Seed: gleiche Verteilung bei gleichem Seed
+function dailyHands(seed) {
+  const t = E.createTable({ daily:true, dailyDate:'2026-12-28', seed, profile:{id:'p1',name:'Dennis'} });
+  E.startGame(t);
+  return { hands:t.players.map(p=>[...p.hand]), trump:t.trumpCard, phase:t.phase, rounds:t.totalRounds };
+}
+assert.deepStrictEqual(dailyHands('shadowtrick-daily-2026-12-28'), dailyHands('shadowtrick-daily-2026-12-28'));
+assert.strictEqual(dailyHands('x').rounds, 8);
+
+// Emotes + Spam-Schutz
+{
+  const t = E.createTable({ profile:{id:'p1',name:'Dennis'} });
+  const e = E.sendEmote(t, 0, 'gg', 1000);
+  assert.strictEqual(e.text, 'Gutes Spiel!');
+  assert.throws(() => E.sendEmote(t, 0, 'gg', 2000), /Emote-Pause/);
+  E.sendEmote(t, 0, 'wow', 4500);
+  assert.strictEqual(E.viewFor(t,0).emotes.length, 2);
+}
+
+// Verlauf + Erfolge-Flags über einen echten Stich (Bannkreis gegen Drache)
+{
+  const t = E.createTable({ playerCount:3, profile:{id:'p1',name:'Dennis'} });
+  E.startGame(t);
+  t.phase='playing'; t.round=2; t.trump=null; t.trick=[]; t.current=0; t.leader=0;
+  t.players[0].hand=['sonder-bannkreis','rot-01'];
+  t.players[1].hand=['sonder-drache','rot-02'];
+  t.players[2].hand=['blau-13','rot-03'];
+  t.players.forEach(p=>{p.bid=1;p.tricks=0;});
+  E.playCard(t,0,'sonder-bannkreis'); E.playCard(t,1,'sonder-drache'); E.playCard(t,2,'blau-13');
+  E.finishTrick(t);
+  assert.strictEqual(t.players[0].stats.bannVsDrache, true);
+  assert.strictEqual(t.trickHistory.length, 1);
+  assert.strictEqual(t.trickHistory[0].plays.length, 3);
+}
+
+// Erfolge + Tages-Rangliste + Freunde/Presence/Einladung
+{
+  const store = R.emptyStore();
+  const t = E.createTable({ daily:true, dailyDate:'2026-12-28', seed:'s', profile:{id:'p1',name:'Dennis'} });
+  E.startGame(t); t.phase='gameEnd';
+  t.players[0].score=120; t.players[0].stats.maxExactBid=10; t.players[0].stats.bombeLast=true;
+  const award = R.recordGame(store, t);
+  assert.ok(award.dailyAward);
+  assert.strictEqual(R.dailyLeaderboard(store,'2026-12-28').list[0].score, 120);
+  const ach = R.achievementsFor(store,'p1');
+  assert.ok(ach.achievements.find(a=>a.id==='exact-10').unlocked);
+  assert.ok(ach.achievements.find(a=>a.id==='daily-win').unlocked);
+  assert.ok(ach.unlockedCardBacks.includes('phoenix'));
+  assert.strictEqual(R.recordGame(store,t), null); // keine Doppelwertung
+  R.upsertProfile(store,{id:'p2',name:'Sophia'});
+  assert.strictEqual(R.setFriend(store,'p1','p2',true), true);
+  assert.strictEqual(R.friendsData(store,'p1','soph').friends[0].name, 'Sophia');
+  const hb = R.heartbeat(store,{id:'p2',name:'Sophia'});
+  assert.ok(hb.ok);
+  assert.strictEqual(R.friendsData(store,'p1','').friends[0].online, true);
+  R.addInvite(store,'p1','p2','t123');
+  assert.strictEqual(R.heartbeat(store,{id:'p2',name:'Sophia'}).invites[0].tableId, 't123');
+}
+
+// Turnierserie-Struktur
+{
+  const t = E.createTable({ seriesGames:3, profile:{id:'p1',name:'Dennis'} });
+  assert.deepStrictEqual([t.series.games,t.series.current], [3,1]);
+  assert.strictEqual(E.viewFor(t,0).series.games, 3);
+}
+
+// Client-Marker
+{
+  const app = fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
+  for (const marker of ['menu-daily','menu-achievements','menu-friends','showEmotes','showHistory','requestRematch','next-series','series-games','cardback-grid'])
+    assert.ok(app.includes(marker), 'Client-Marker fehlt: '+marker);
+  assert.ok(!app.includes('Ansagen. Stiche. Sonderkarten.'), 'Banner-Satz muss raus sein');
+}
+console.log('features.test.js OK');

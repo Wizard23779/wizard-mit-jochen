@@ -87,7 +87,7 @@ function loadRanking() {
   try {
     if (fs.existsSync(RANKING_FILE)) {
       const data = JSON.parse(fs.readFileSync(RANKING_FILE, 'utf8'));
-      if (data && data.players && data.countedGames) ranking = data;
+      if (data && data.players && data.countedGames) ranking = R.ensureStore(data);
     }
   } catch (e) { console.error('Rangliste laden fehlgeschlagen:', e.message); }
 }
@@ -100,10 +100,59 @@ function saveRanking() {
   } catch (e) { console.error('Rangliste sichern fehlgeschlagen:', e.message); }
 }
 // Beendetes Spiel genau einmal werten (recordGame prüft Tutorial/Doppel).
+function berlinDateKey(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone:'Europe/Berlin', year:'numeric', month:'2-digit', day:'2-digit' }).format(now);
+}
+function recordSeries(t) {
+  if (!t.series || t.phase !== 'gameEnd' || t.seriesRecorded) return;
+  t.seriesRecorded = true;
+  for (const p of t.players) {
+    const key = p.profileId || ('bot:' + p.name);
+    t.series.scores[key] = (t.series.scores[key] || 0) + (p.score || 0);
+    t.series.names[key] = p.name;
+  }
+  if (t.series.current >= t.series.games) {
+    t.series.finished = true;
+    const best = Object.entries(t.series.scores).sort((a,b)=>b[1]-a[1])[0];
+    t.series.winner = best ? best[0] : null;
+    t.series.winnerName = best ? t.series.names[best[0]] : null;
+    if (best && !best[0].startsWith('bot:')) {
+      const ach = R.evaluateAchievements(ranking, t, { seriesWinnerId: best[0] });
+      if (ach.length) t.achievementAward = [...(t.achievementAward||[]), ...ach];
+      saveRanking();
+    }
+  }
+}
 function maybeRecordRanking(t) {
+  recordSeries(t);
   const award = R.recordGame(ranking, t);
-  if (award) { t.rankingAward = award; saveRanking(); saveSoon(); }
+  if (award) {
+    t.rankingAward = award;
+    if (award.dailyAward) t.dailyAward = award.dailyAward;
+    if (award.achievements && award.achievements.length)
+      t.achievementAward = [...(t.achievementAward||[]), ...award.achievements];
+    saveRanking(); saveSoon();
+  }
   return award;
+}
+function cloneForRematch(old, requesterSeat, nextSeries) {
+  const host = old.players[requesterSeat];
+  const series = nextSeries && old.series && !old.series.finished
+    ? { ...old.series, current: old.series.current + 1, scores:{...old.series.scores}, names:{...old.series.names} }
+    : (old.series ? { games:old.series.games, current:1, scores:{}, names:{}, finished:false, winner:null } : null);
+  const hostToken = token();
+  const t = E.createTable({
+    hostName: host.name, hostToken,
+    profile: { id:host.profileId, name:host.name, avatar:host.avatar, avatarImg:host.avatarImg, title:host.title, color:host.color, cardBack:host.cardBack },
+    playerCount: old.playerCount, totalRounds: old.tournament ? undefined : old.totalRounds,
+    rounds: old.tournament ? 'turnier' : undefined,
+    mode: old.mode, specials: old.specials, bidMode: old.bidMode, plusMinus: old.plusMinus,
+    einfarbig: old.einfarbig, grossmagier: old.grossmagier, difficulty: old.difficulty,
+    tempo: old.tempo, announce: old.announce, series,
+  });
+  tables.set(t.id, t); touch(t);
+  old.rematchId = t.id; old.version++; saveSoon();
+  return { tableId:t.id, token:hostToken, seat:0 };
 }
 // Bot-Takt: ruhiges Tempo, Ansagen abwarten.
 // Wichtig: Jeder Timer muss sich beim Feuern selbst löschen (t._timer = null),
@@ -256,10 +305,14 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && parts[1] === 'tables' && parts.length === 2) {
         const b = await readBody(req);
         const hostToken = token();
+        const dailyDate = berlinDateKey();
         const t = E.createTable({ hostName: (b.name||'Spieler 1').slice(0,20), hostToken,
-          profile: b.profile, playerCount: b.playerCount, rounds: b.rounds, mode: b.mode, specials: b.specials,
-          bidMode: b.bidMode, plusMinus: b.plusMinus,
-          einfarbig: b.einfarbig, grossmagier: b.grossmagier, difficulty: b.difficulty, tempo: b.tempo, announce: b.announce, tutorial: b.tutorial === true });
+          profile: b.profile, playerCount: b.playerCount, rounds: b.rounds, mode: b.daily ? 'dennis' : b.mode, specials: b.specials,
+          bidMode: b.daily ? 'offen' : b.bidMode, plusMinus: true,
+          einfarbig: b.daily ? false : b.einfarbig, grossmagier: b.daily ? false : b.grossmagier,
+          difficulty: b.difficulty, tempo: b.tempo, announce: b.announce, tutorial: b.tutorial === true,
+          daily: b.daily === true, dailyDate, seed: b.daily ? 'shadowtrick-daily-' + dailyDate : null,
+          seriesGames: b.seriesGames });
         tables.set(t.id, t); touch(t);
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
       }
@@ -269,9 +322,33 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         const prof = E.normalizeProfile(b.profile, b.name);
         if (!prof.profileId) return json(res, 400, { error: 'Profil-ID fehlt.' });
-        R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color });
+        R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack });
         saveRanking();
         return json(res, 200, { ok: true });
+      }
+      if (req.method === 'GET' && parts[1] === 'daily' && parts.length === 2)
+        return json(res, 200, R.dailyLeaderboard(ranking, berlinDateKey()));
+      if (req.method === 'GET' && parts[1] === 'achievements' && parts.length === 2)
+        return json(res, 200, R.achievementsFor(ranking, url.searchParams.get('profileId') || ''));
+      if (req.method === 'POST' && parts[1] === 'presence' && parts.length === 2) {
+        const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
+        if (!prof.profileId) return json(res, 400, { error:'Profil-ID fehlt.' });
+        const out = R.heartbeat(ranking, { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack });
+        saveRanking(); return json(res, 200, out);
+      }
+      if (req.method === 'GET' && parts[1] === 'friends' && parts.length === 2)
+        return json(res, 200, R.friendsData(ranking, url.searchParams.get('profileId') || '', url.searchParams.get('q') || ''));
+      if (req.method === 'POST' && parts[1] === 'friends' && parts.length === 2) {
+        const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
+        if (!prof.profileId) return json(res, 400, { error:'Profil-ID fehlt.' });
+        R.upsertProfile(ranking, { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack });
+        if (b.action === 'invite') {
+          const inv = R.addInvite(ranking, prof.profileId, b.friendId, b.tableId);
+          if (!inv) return json(res, 400, { error:'Einladung nicht möglich.' });
+        } else if (!R.setFriend(ranking, prof.profileId, b.friendId, b.action !== 'remove'))
+          return json(res, 400, { error:'Freund nicht gefunden.' });
+        saveRanking();
+        return json(res, 200, R.friendsData(ranking, prof.profileId, ''));
       }
       const t = tables.get(parts[2]);
       if (parts[1] === 'tables' && !t) return json(res, 404, { error: 'Spiel nicht gefunden. Link prüfen oder neues Spiel starten.' });
@@ -312,6 +389,15 @@ const server = http.createServer(async (req, res) => {
           }
           touch(t); // schedule() läuft nur, wenn nicht pausiert
           return json(res, 200, view(t, seat));
+        }
+        if (b.type === 'emote') { E.sendEmote(t, seat, b.emoteId); touch(t); return json(res, 200, view(t, seat)); }
+        if (b.type === 'rematch' || b.type === 'nextSeries') {
+          if (t.phase !== 'gameEnd') throw new Error('Spiel läuft noch.');
+          if (b.type === 'nextSeries' && (!t.series || t.series.finished)) throw new Error('Kein nächstes Turnierspiel.');
+          if (t.rematchId && tables.has(t.rematchId) && b.type === 'rematch')
+            return json(res, 200, { ...view(t, seat), rematchId:t.rematchId });
+          const made = cloneForRematch(t, seat, b.type === 'nextSeries');
+          return json(res, 200, { ...view(t, seat), rematch:made });
         }
         if (t.paused) throw new Error('Pause – erst auf Weiter tippen.');
         // Karten-Pause gilt auch Mensch gegen Mensch: nächste Karte erst,
@@ -382,4 +468,6 @@ if (require.main === module) {
 }
 server._ranking = () => ranking;
 server._maybeRecordRanking = maybeRecordRanking;
+server._tables = tables;
+server._berlinDateKey = berlinDateKey;
 module.exports = server;

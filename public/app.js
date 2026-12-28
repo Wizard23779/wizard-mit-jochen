@@ -117,7 +117,7 @@ function modeText(s) {
   const list = (s.specials || []).map(x => SPECIAL_LABEL[x]).join(', ');
   const bid = s.bidModeLabel ? ` · ${s.bidModeLabel}` : '';
   const pm = s.bidMode === 'offen' ? (s.plusMinus ? ' · Kein Gleichstand an' : ' · Kein Gleichstand aus') : '';
-  const extra = [s.tutorial?'Tutorial':null, s.difficultyLabel||null, s.tournament?'Schatten-Turnier':null, s.einfarbig?'Einfarben-Fluch':null,
+  const extra = [s.daily?'Tägliche Herausforderung':null, s.series?`Turnier Spiel ${s.series.current}/${s.series.games}`:null, s.tutorial?'Tutorial':null, s.difficultyLabel||null, s.tournament?'Schatten-Turnier':null, s.einfarbig?'Einfarben-Fluch':null,
     s.grossmagier?'Großmagier-Modus':null].filter(Boolean).join(' · ');
   return `${s.modeLabel} · ${s.deckSize} Karten${list ? ' · ' + list : ' · keine Sonderkarten'}${bid}${pm}${extra?' · '+extra:''}`;
 }
@@ -351,7 +351,18 @@ const AVATARS = [
   ['rot-13','Phönix'],['blau-13','Leviathan'],['gruen-13','Baumriese'],['gelb-13','Riesenadler'],
 ];
 const PROFILE_TITLES = ['Schattenwanderer','Bannkreis-Novize','Stichjäger','Nebelkind',
-  'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke'];
+  'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke',
+  'Erster Sieger','Präzisionsmagier','Bombenleger','Drachentöter','Bannbrecher','Tagesheld','Turniermeister'];
+const CARD_BACKS = [
+  ['standard','Shadowtrick','/cards/rueckseite-shadowtrick.webp'],['drache','Drache','/cards/sonder-drache.webp'],
+  ['fee','Fee','/cards/sonder-fee.webp'],['werwolf','Werwolf','/cards/sonder-werwolf.webp'],
+  ['bannkreis','Bannkreis','/cards/sonder-bannkreis.webp'],['phoenix','Phönix','/cards/rot-13.webp'],
+  ['leviathan','Leviathan','/cards/blau-13.webp'],['baumriese','Baumriese','/cards/gruen-13.webp'],
+  ['riesenadler','Riesenadler','/cards/gelb-13.webp']];
+const cardBackImg = id => (CARD_BACKS.find(x=>x[0]===id)||CARD_BACKS[0])[2];
+const EMOTES = [['gl','🍀','Viel Glück!'],['stark','💪','Stark!'],['aua','😖','Aua!'],['haha','😂','Haha!'],
+  ['denk','🤔','Hmm …'],['wow','😲','Wow!'],['drache','🐉','Drache!'],['nebel','🌫️','Nebel!'],
+  ['prost','🍺','Prost!'],['gg','🤝','Gutes Spiel!'],['knapp','😅','Knapp!'],['rache','😈','Rache!']];
 const PROFILE_COLORS = ['#e6c877','#e0664f','#7a9cc6','#8fd0a8','#b48ce0','#e8e3d5'];
 function getProfile() {
   let id = localStorage.getItem('wiz-profile-id');
@@ -363,6 +374,7 @@ function getProfile() {
   const title = localStorage.getItem('wiz-title');
   const color = localStorage.getItem('wiz-color');
   const avatarImg = localStorage.getItem('wiz-avatar-img');
+  const cardBack = localStorage.getItem('wiz-cardback');
   return {
     id,
     name: (localStorage.getItem('wiz-name') || '').trim(),
@@ -370,6 +382,7 @@ function getProfile() {
     avatarImg: validAvatarImg(avatarImg) ? avatarImg : '',
     title: PROFILE_TITLES.includes(title) ? title : PROFILE_TITLES[0],
     color: PROFILE_COLORS.includes(color) ? color : PROFILE_COLORS[0],
+    cardBack: CARD_BACKS.some(x=>x[0]===cardBack) ? cardBack : 'standard',
   };
 }
 // Selfie-Avatar: kleines JPEG als Data-URL (256x256, max. ~80 KB).
@@ -393,6 +406,7 @@ function saveProfile(prof) {
     localStorage.setItem('wiz-profile-created', '1');
     localStorage.setItem('wiz-title', prof.title);
     localStorage.setItem('wiz-color', prof.color);
+    localStorage.setItem('wiz-cardback', prof.cardBack || 'standard');
   } catch {}
   // Profil serverseitig bekannt machen (für die Rangliste), Fehler egal.
   post('/api/profile', { profile: getProfile() }).catch(() => {});
@@ -818,7 +832,7 @@ document.addEventListener('change', e => {
 // nicht erneut. Eingaben bleiben die ganze Zeit möglich (kein Overlay,
 // kein pointer-events-Block), Spielen selbst wird nicht verzögert.
 let currentScreen = null;
-const SCREEN_DEPTH = { main:1, setup:2, options:2, profile:2, ranking:2, join:2, lobby:3, game:4 };
+const SCREEN_DEPTH = { main:1, setup:2, options:2, profile:2, ranking:2, achievements:2, daily:2, friends:2, join:2, lobby:3, game:4 };
 function motionReduced() {
   return getOptions().reduceMotion
     || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -860,7 +874,7 @@ function enterScreen(name) {
 // mitgeführt, der gespeicherte Platz wird beim Zurück aus
 // Lobby/Beitritt nicht gelöscht.
 function desiredBackGuardUrl() {
-  if (tableId && !['main','setup','options','profile','ranking'].includes(currentScreen))
+  if (tableId && !['main','setup','options','profile','ranking','achievements','daily','friends'].includes(currentScreen))
     return '/?t=' + tableId;
   return '/';
 }
@@ -927,7 +941,7 @@ function handleBackButton() {
   // 4. Lobby / Beitritt: eine Ebene zurück ins Hauptmenü, Platz bleibt.
   else if (tableId) detachToMainPreservingSeat();
   // 5. Untermenüs: eine Ebene zurück ins Hauptmenü.
-  else if (['setup','options','profile','ranking'].includes(currentScreen)) mainMenu();
+  else if (['setup','options','profile','ranking','achievements','daily','friends'].includes(currentScreen)) mainMenu();
   // 6. Hauptmenü: einfach hier bleiben, kein Dialog.
   else { /* Hauptmenü bleibt */ }
   // Wächter-Stapel wieder auffüllen, damit auch das nächste
@@ -936,10 +950,10 @@ function handleBackButton() {
 }
 function bannerHtml(small, sub) {
   return `<div class="menu-banner ${small ? 'small' : ''}">
-    <img class="banner-card" src="/cards/rueckseite-shadowtrick.webp" alt="">
+    <img class="banner-card" src="${cardBackImg(getProfile().cardBack)}" alt="">
     <div class="banner-text"><h1>SHADOWTRICK</h1>
     <div class="game-subtitle">Das dunkle Stichspiel</div>
-    <div class="sub">${sub || 'Ansagen. Stiche. Sonderkarten.'}</div></div>
+    ${sub ? `<div class="sub">${sub}</div>` : ''}</div>
   </div>`;
 }
 async function startTutorial() {
@@ -973,6 +987,112 @@ function bindMusicToggle() {
     bindMusicToggle();
   };
 }
+let presenceTimer = null, pendingInvites = [];
+async function heartbeat() {
+  try {
+    const prof = getProfile();
+    const out = await post('/api/presence', { profile:prof });
+    pendingInvites = out.invites || [];
+    const box = $('#invite-box');
+    if (box) {
+      box.innerHTML = pendingInvites.map(inv=>`<div class="invite-row">📩 <b>${esc(inv.fromName)}</b> lädt dich ein!
+        <button class="btn slim" data-join-invite="${esc(inv.tableId)}">Beitreten</button></div>`).join('');
+      box.classList.toggle('hidden', !pendingInvites.length);
+      box.querySelectorAll('[data-join-invite]').forEach(b=>b.onclick=()=>joinTableById(b.dataset.joinInvite));
+    }
+  } catch {}
+}
+function startPresence() { heartbeat(); clearInterval(presenceTimer); presenceTimer = setInterval(heartbeat, 15000); }
+function joinTableById(id) {
+  tableId = id; token = localStorage.getItem('wiz-token-' + id);
+  state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
+  pushBackGuard('/?t=' + tableId); startPolling();
+}
+function menuShell(title, inner) {
+  clearInterval(pollTimer); pollTimer = null;
+  app.className = 'home'; document.body.className = 'menu-bg'; applyReduceMotion();
+  app.innerHTML = `${bannerHtml(true)}<div class="panel menu-panel"><h2 class="menu-heading">${title}</h2>${inner}</div>
+    <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
+  $('#back-main').onclick = mainMenu;
+}
+async function achievementsMenu() {
+  menuShell('✨ Erfolge', '<div id="ach-list"><div class="hint">Lade Erfolge …</div></div>');
+  enterScreen('achievements');
+  try {
+    const data = await api('/api/achievements?profileId=' + encodeURIComponent(getProfile().id));
+    const el = $('#ach-list'); if (!el) return;
+    const done = data.achievements.filter(a=>a.unlocked).length;
+    el.innerHTML = `<div class="hint">${done} von ${data.achievements.length} Erfolgen freigeschaltet. Belohnungen wählst du im Profil (Titel/Kartenrücken).</div>` +
+      data.achievements.map(a=>`<div class="achievement ${a.unlocked?'unlocked':'locked'}">
+        <div class="ach-icon">${a.unlocked?a.icon:'🔒'}</div><div><b>${esc(a.name)}</b>
+        <div>${esc(a.desc)}</div><small>Belohnung: ${esc(a.reward)}${a.unlocked?' · ✓ freigeschaltet':''}</small></div></div>`).join('');
+  } catch { const el=$('#ach-list'); if(el) el.innerHTML='<div class="err">Erfolge gerade nicht erreichbar.</div>'; }
+}
+async function dailyMenu() {
+  const prof = getProfile();
+  menuShell('📅 Tägliche Herausforderung', `
+    <p>Jeden Tag dasselbe Spiel für alle: 4 Spieler, Großes Deck, 8 Runden, Schatten-Spieler-Bots, gleiche Kartenverteilung (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste.</p>
+    <button class="btn primary" id="daily-start">▶ Tages-Challenge spielen</button>
+    <h3 class="menu-subheading">🏆 Tages-Rangliste</h3><div id="daily-list"><div class="hint">Lade …</div></div>
+    <div class="err" id="err"></div>`);
+  enterScreen('daily');
+  $('#daily-start').onclick = async () => {
+    try {
+      const name = prof.name || 'Spieler 1'; const p2 = {...prof, name}; saveProfile(p2);
+      const d = await post('/api/tables', { name, profile:p2, daily:true, tempo:getOptions().tempo, announce:getOptions().announce });
+      tableId=d.tableId; token=d.token; saveSeat(tableId,token); pushBackGuard('/?t='+tableId);
+      await post(`/api/tables/${tableId}/action`, { token, type:'start' }); startPolling();
+    } catch(e) { showErr(e); }
+  };
+  try {
+    const data = await api('/api/daily'); const el=$('#daily-list'); if(!el) return;
+    el.innerHTML = data.list.length ? `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Versuche</th></tr>
+      ${data.list.map((r,i)=>`<tr class="${r.id===prof.id?'own-row':''}"><td>${i+1}</td>
+      <td class="ranking-player">${avatarHtml(r.avatar,r.color,'small',r.avatarImg)}<span>${esc(r.name)}${r.id===prof.id?' (du)':''}</span></td>
+      <td><b>${r.score}</b></td><td>${r.games}</td></tr>`).join('')}</table>`
+      : '<div class="hint">Heute noch kein Ergebnis. Sei der Erste!</div>';
+  } catch { const el=$('#daily-list'); if(el) el.innerHTML='<div class="err">Tages-Rangliste nicht erreichbar.</div>'; }
+}
+async function friendsMenu(query='') {
+  const prof = getProfile();
+  menuShell('👥 Freunde', `
+    <div id="invite-box" class="hidden"></div>
+    <label>Spieler suchen</label>
+    <div class="friend-search"><input id="friend-q" value="${esc(query)}" placeholder="Name suchen" maxlength="20">
+    <button class="btn slim" id="friend-search-btn">Suchen</button></div>
+    <h3 class="menu-subheading">Meine Freunde</h3><div id="friend-list"><div class="hint">Lade …</div></div>
+    <h3 class="menu-subheading">Spieler</h3><div id="friend-candidates"></div>
+    <div class="hint">Einladen erstellt ein Spiel und schickt deinem Freund die Einladung in die App. Online = in den letzten 60 Sekunden in der App gewesen.</div>
+    <div class="err" id="err"></div>`);
+  enterScreen('friends'); heartbeat();
+  const row = p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
+    <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(p.name)}</b>
+    ${p.title?`<br><small>${esc(p.title)}</small>`:''}</span>
+    ${p.friend?`<button class="btn slim" data-invite-friend="${p.id}">Einladen</button>
+      <button class="btn slim secondary" data-remove-friend="${p.id}">Entfernen</button>`
+      :`<button class="btn slim" data-add-friend="${p.id}">➕ Freund</button>`}</div>`;
+  const load = async q => {
+    try {
+      const data = await api('/api/friends?profileId='+encodeURIComponent(prof.id)+'&q='+encodeURIComponent(q||''));
+      const fl=$('#friend-list'), fc=$('#friend-candidates'); if(!fl||!fc) return;
+      fl.innerHTML = data.friends.length ? data.friends.map(row).join('') : '<div class="hint">Noch keine Freunde. Suche unten einen Spieler und füge ihn hinzu.</div>';
+      fc.innerHTML = data.candidates.length ? data.candidates.map(row).join('') : '<div class="hint">Keine Spieler gefunden. Freunde müssen die App einmal geöffnet und ein Profil haben.</div>';
+      document.querySelectorAll('[data-add-friend]').forEach(b=>b.onclick=async()=>{ await post('/api/friends',{profile:prof,friendId:b.dataset.addFriend,action:'add'}); friendsMenu(q); });
+      document.querySelectorAll('[data-remove-friend]').forEach(b=>b.onclick=async()=>{ await post('/api/friends',{profile:prof,friendId:b.dataset.removeFriend,action:'remove'}); friendsMenu(q); });
+      document.querySelectorAll('[data-invite-friend]').forEach(b=>b.onclick=async()=>{
+        try {
+          const name=prof.name||'Spieler 1'; const p2={...prof,name}; saveProfile(p2);
+          const d=await post('/api/tables',{name,profile:p2,playerCount:4,rounds:8,mode:'dennis',difficulty:getOptions().difficulty,tempo:getOptions().tempo,announce:getOptions().announce});
+          await post('/api/friends',{profile:p2,friendId:b.dataset.inviteFriend,action:'invite',tableId:d.tableId});
+          tableId=d.tableId; token=d.token; saveSeat(tableId,token); pushBackGuard('/?t='+tableId); startPolling();
+        } catch(e){ showErr(e); }
+      });
+    } catch { const fl=$('#friend-list'); if(fl) fl.innerHTML='<div class="err">Freundesliste nicht erreichbar.</div>'; }
+  };
+  $('#friend-search-btn').onclick=()=>load($('#friend-q').value);
+  $('#friend-q').onkeydown=e=>{ if(e.key==='Enter') load(e.target.value); };
+  load(query);
+}
 function mainMenu() {
   clearInterval(pollTimer); pollTimer = null;
   app.className = 'home'; document.body.className = 'menu-bg';
@@ -981,6 +1101,7 @@ function mainMenu() {
     ${bannerHtml(false)}
     <div class="main-menu">
       <div class="music-row">${musicToggleHtml()}</div>
+      <div id="invite-box" class="hidden"></div>
       <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
       <div class="hint hidden" id="rejoin-hint"></div>
       <button class="btn main-btn primary" id="menu-play">▶ Spiel starten</button>
@@ -989,6 +1110,9 @@ function mainMenu() {
         <button class="btn main-btn" id="menu-ranking">🏆 Rangliste</button>
         <button class="btn main-btn" id="menu-scan">📷 QR-Code scannen</button>
         <button class="btn main-btn" id="menu-tutorial">🎓 Tutorial spielen</button>
+        <button class="btn main-btn" id="menu-daily">📅 Tages-Challenge</button>
+        <button class="btn main-btn" id="menu-achievements">✨ Erfolge</button>
+        <button class="btn main-btn" id="menu-friends">👥 Freunde</button>
         <button class="btn main-btn" id="menu-rules">📖 Regeln</button>
         <button class="btn main-btn" id="menu-options">⚙ Optionen</button>
       </div>
@@ -1000,6 +1124,9 @@ function mainMenu() {
   $('#menu-ranking').onclick = () => rankingMenu('online');
   $('#menu-scan').onclick = openQrScanner;
   $('#menu-tutorial').onclick = startTutorial;
+  $('#menu-daily').onclick = dailyMenu;
+  $('#menu-achievements').onclick = achievementsMenu;
+  $('#menu-friends').onclick = () => friendsMenu();
   $('#menu-rules').onclick = showRules;
   $('#menu-options').onclick = optionsMenu;
   const installBtn = $('#install-app');
@@ -1007,6 +1134,7 @@ function mainMenu() {
   bindMusicToggle();
   updateInstallButton();
   enterScreen('main');
+  startPresence();
   checkSavedTable();
 }
 
@@ -1094,6 +1222,8 @@ function profileEditMenu(isNew) {
       </div>
       <label>Titel</label>
       <select id="prof-title">${PROFILE_TITLES.map(t=>`<option ${t===draft.title?'selected':''}>${t}</option>`).join('')}</select>
+      <label>Kartenrücken (durch Erfolge freischalten)</label>
+      <div class="cardback-grid" id="cardback-grid"></div>
       <label>Farbe</label>
       <div class="color-row">${PROFILE_COLORS.map(c=>`
         <button type="button" class="color-btn" data-color="${c}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}
@@ -1102,6 +1232,19 @@ function profileEditMenu(isNew) {
       <button class="btn primary" id="prof-save">💾 Profil speichern</button>
       <button class="btn secondary" id="prof-cancel">${isNew ? '← Zurück zum Hauptmenü' : 'Abbrechen'}</button>
     </div>`;
+  let unlockedBacks = ['standard', draft.cardBack];
+  const renderBacks = () => {
+    const grid = $('#cardback-grid'); if (!grid) return;
+    grid.innerHTML = CARD_BACKS.map(([id,label,img])=>{
+      const locked = !unlockedBacks.includes(id);
+      return `<button type="button" class="cardback-btn ${draft.cardBack===id?'sel':''}" data-cardback="${id}" ${locked?'disabled':''} title="${esc(label)}${locked?' (gesperrt)':''}">
+        <img src="${img}" alt=""><span>${locked?'🔒 ':''}${esc(label)}</span></button>`; }).join('');
+    grid.querySelectorAll('[data-cardback]').forEach(b=>b.onclick=()=>{ draft.cardBack=b.dataset.cardback; renderBacks(); });
+  };
+  renderBacks();
+  api('/api/achievements?profileId='+encodeURIComponent(draft.id)).then(d=>{
+    unlockedBacks = d.unlockedCardBacks || unlockedBacks; renderBacks();
+  }).catch(()=>{});
   const refresh = () => {
     $('#profile-head').innerHTML = `${avatarHtml(draft.avatar, draft.color, 'big', draft.avatarImg)}
       <div><div class="profile-name">${esc(draft.name || 'Spieler')}</div>
@@ -1358,6 +1501,11 @@ function setupMenu() {
         <option value="schatten" ${difficulty==='schatten'?'selected':''}>Schatten-Spieler – Aufsteiger, solide Bots</option>
         <option value="bannkreis" ${difficulty==='bannkreis'?'selected':''}>Bannkreis-Meister – Profi, Bots zählen Karten und drücken</option>
       </select>
+      <label>Turnierserie (mehrere Spiele, Punkte zählen zusammen)</label>
+      <select id="series-games">
+        <option value="1">Einzelspiel</option><option value="2">Turnier: 2 Spiele</option>
+        <option value="3">Turnier: 3 Spiele</option><option value="5">Turnier: 5 Spiele</option>
+      </select>
       <label>Ansage-Modus</label>
       <select id="bidmode">
         <option value="offen" ${bidMode==='offen'?'selected':''}>Offen – nacheinander, alle hören mit</option>
@@ -1445,7 +1593,7 @@ function setupMenu() {
         ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
       const prof = getProfile(); prof.name = name; saveProfile(prof);
       const d = await post('/api/tables', { name, profile: prof, playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
-        einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce });
+        einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce, seriesGames:+$('#series-games').value });
       tableId = d.tableId; token = d.token;
       saveSeat(tableId, token);
       pushBackGuard('/?t=' + tableId);
@@ -1662,6 +1810,7 @@ function leaderStatusText() {
   return state.leader === state.mySeat ? 'Du spielst aus' : `${leader.name} spielt aus`;
 }
 function badge(p) {
+  const latestEmote = [...(state.emotes||[])].reverse().find(e=>e.seat===p.seat && Date.now()-e.at<6000);
   const turn = state.current === p.seat && ['bidding','playing'].includes(state.phase);
   const leader = isLeaderSeat(p.seat);
   const chips = [
@@ -1675,6 +1824,7 @@ function badge(p) {
       : p.bidDone ? (state.bidMode==='geheim' ? 'Ansage geheim' : 'Ansage ✓')
       : 'Ansage –'} ${dots(p)}</div>
     ${chips ? `<div class="bchips">${chips}</div>` : ''}
+    ${latestEmote ? `<div class="emote-bubble">${latestEmote.icon} ${esc(latestEmote.text)}</div>` : ''}
   </div>`;
 }
 function playerBox(p) { // Lobby-Kacheln
@@ -1872,6 +2022,8 @@ function renderGame() {
       : `<div class="trumpbox"><span>${esc(trumpLabel)}</span></div>`}
     <button class="iconbtn" id="scores" title="Punkte">🏆</button>
     <button class="iconbtn" id="lasttrick" title="Letzter Stich" aria-label="Letzter Stich"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="11" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" transform="rotate(8 13.5 10.5)"/><rect x="4" y="6" width="11" height="15" rx="2" fill="#241b0d" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 10.2a3.4 3.4 0 1 1-3 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6.2 11.2l3.2 3.6 3.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(-.6 -.4)"/></svg></button>
+    <button class="iconbtn" id="history" title="Spielverlauf" aria-label="Spielverlauf">📜</button>
+    <button class="iconbtn" id="emotes" title="Emotes" aria-label="Emotes">💬</button>
     <button class="iconbtn" id="rules" title="Regeln">📖</button>
     <button class="iconbtn pause" id="pause" title="${state.paused?'Weiter':'Pause'}" aria-label="${state.paused?'Weiter':'Pause'}">${state.paused?'▶':'⏸'}</button>
     <button class="iconbtn quit" id="quit" title="Spiel beenden" aria-label="Spiel beenden">✕ Beenden</button>
@@ -1930,12 +2082,17 @@ function renderGame() {
   } else if (state.phase==='roundEnd') {
     html += `<button class="btn slim" id="next">Nächste Runde</button>`;
   } else if (state.phase==='gameEnd') {
-    html += `<button class="btn slim" id="again">Neues Spiel</button>`;
+    const seriesNext = state.series && !state.series.finished;
+    html += `<div class="end-actions">
+      ${seriesNext ? '<button class="btn slim primary" id="next-series">🏟️ Nächstes Turnierspiel</button>' : ''}
+      ${state.rematchId ? '<button class="btn slim primary" id="join-rematch">🔁 Revanche beitreten</button>'
+        : '<button class="btn slim primary" id="rematch">🔁 Revanche</button>'}
+      <button class="btn slim secondary" id="again">Neues Spiel</button></div>`;
   }
   html += `</div>`;
   // Eigene Hand (Fächer, überlappt bei vielen Karten)
   if (forehead) {
-    html += `<div class="hand forehead-own"><div class="hcard static"><img src="/cards/rueckseite-shadowtrick.webp" alt=""></div></div>`;
+    html += `<div class="hand forehead-own"><div class="hcard static"><img src="${cardBackImg(me.cardBack)}" alt=""></div></div>`;
   } else {
     const count = me.hand.length;
     const cardW = innerHeight <= 760 ? 78 : 86;
@@ -1958,9 +2115,16 @@ function scoreTable() {
   if (last) for (const r of last.rows) roundPts[r.seat] = r.points;
   const cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : 'zero';
   const fmt = v => v > 0 ? '+' + v : String(v);
-  const award = state.phase === 'gameEnd' && state.rankingAward
+  const award = state.phase === 'gameEnd' && state.rankingAward && state.rankingAward.category !== 'daily'
     ? `<div class="hint">🏆 Rangliste (${esc(state.rankingAward.categoryLabel)}): ${state.rankingAward.awards.filter(a=>a.won).map(a=>`${esc(state.players[a.seat].name)} +${a.points} Punkte`).join(', ') || 'kein Sieger'}</div>` : '';
-  return `<div class="panel"><h3 style="color:#d8b96a;margin:4px 0">Punkte</h3>${award}
+  const dailyAward = state.phase === 'gameEnd' && state.dailyAward
+    ? `<div class="hint">📅 Tages-Challenge: ${state.dailyAward.awards.map(a=>`${esc(state.players[a.seat].name)} ${a.score} Punkte (bestes Ergebnis ${a.best})`).join(', ')}</div>` : '';
+  const achAward = state.phase === 'gameEnd' && state.achievementAward && state.achievementAward.length
+    ? `<div class="hint">✨ Neuer Erfolg: ${state.achievementAward.map(a=>`${esc(state.players[a.seat].name)}: ${a.unlocked.join(', ')}`).join(' · ')}</div>` : '';
+  const seriesBox = state.series ? `<div class="hint">🏟️ Turnier Spiel ${state.series.current}/${state.series.games}: ${
+    Object.entries(state.series.scores||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${esc(state.series.names[k]||k)} ${v}`).join(' · ') || 'noch keine Punkte'
+    }${state.series.finished && state.series.winnerName ? `<br><b>Turniersieger: ${esc(state.series.winnerName)} 👑</b>` : ''}</div>` : '';
+  return `<div class="panel"><h3 style="color:#d8b96a;margin:4px 0">Punkte</h3>${award}${dailyAward}${achAward}${seriesBox}
     <table class="scores"><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th>${last?'<th>Runde</th>':''}<th>Punkte</th></tr>
     ${rows.map(p=>`<tr><td class="ranking-player">${playerAvatarHtml(p,'small')}<span>${esc(p.name)}</span></td><td>${p.bid??'–'}</td><td>${p.tricks}</td>${
       last?`<td class="${cls(roundPts[p.seat] ?? 0)}">${fmt(roundPts[p.seat] ?? 0)}</td>`:''}
@@ -1995,11 +2159,48 @@ function bindGame() {
   const col=$('#collect'); if (col) col.onclick=()=>act({type:'collect'});
   const nx=$('#next'); if (nx) nx.onclick=()=>act({type:'nextRound'});
   const ag=$('#again'); if (ag) ag.onclick=()=>leaveGame(false);
+  const histBtn=$('#history'); if(histBtn) histBtn.onclick=showHistory;
+  const emBtn=$('#emotes'); if(emBtn) emBtn.onclick=showEmotes;
+  const rem=$('#rematch'); if(rem) rem.onclick=()=>requestRematch('rematch');
+  const ns=$('#next-series'); if(ns) ns.onclick=()=>requestRematch('nextSeries');
+  const jr=$('#join-rematch'); if(jr) jr.onclick=()=>joinTableById(state.rematchId);
   document.querySelectorAll('[data-card]').forEach(b=>b.onclick=()=>handTap(b.dataset.card));
   bindZoomCards();
   const pb=$('#pause'); if (pb) pb.onclick=()=>act({type:'pause',paused:!state.paused});
   const rb=$('#resume'); if (rb) rb.onclick=()=>act({type:'pause',paused:false});
   const pq=$('#pause-quit'); if (pq) pq.onclick=()=>leaveGame(true);
+}
+async function requestRematch(type) {
+  try {
+    const d = await post(`/api/tables/${tableId}/action`, { token, type });
+    if (d.rematch) { tableId=d.rematch.tableId; token=d.rematch.token; saveSeat(tableId,token);
+      state=null; lastVersion=-1; eventsReady=false; shownEvents.clear(); pushBackGuard('/?t='+tableId); startPolling(); }
+    else { state=d; lastVersion=d.version; render(); }
+  } catch(e) { showErr(e); }
+}
+function showEmotes() {
+  modal(`<h3>💬 Emote schicken</h3><div class="emote-grid">${EMOTES.map(([id,icon,text])=>
+    `<button type="button" class="emote-btn" data-emote="${id}">${icon}<span>${esc(text)}</span></button>`).join('')}</div>
+    <div class="hint">Alle Mitspieler sehen es kurz an deinem Platz. Spam-Schutz: 3 Sekunden Pause.</div>
+    <button class="btn secondary" onclick="closeModal()">Schließen</button>`);
+  document.querySelectorAll('[data-emote]').forEach(b=>b.onclick=async()=>{
+    closeModal(); await act({type:'emote', emoteId:b.dataset.emote});
+    setTimeout(()=>{ if(state && tableId) render(); }, 6200);
+  });
+}
+function showHistory() {
+  const rounds = state.history || [], tricks = state.trickHistory || [];
+  const roundHtml = rounds.map(h=>`<h4>Runde ${h.round} – Ansagen & Punkte</h4>
+    <table class="scores"><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Punkte</th><th>Gesamt</th></tr>
+    ${h.rows.map(r=>`<tr><td>${esc(r.name)}</td><td>${r.bid}</td><td>${r.tricks}</td><td>${r.points>0?'+':''}${r.points}</td><td><b>${r.score}</b></td></tr>`).join('')}</table>`).join('');
+  const trickHtml = tricks.length ? `<h4>Stiche</h4>` + tricks.map((tr,i)=>`<div class="history-trick">
+    <b>Runde ${tr.round}, Stich ${tricks.filter(x=>x.round===tr.round).indexOf(tr)+1}</b>
+    ${tr.pot?` · Nebel-Pott ${tr.pot}`:''}<br>
+    ${tr.plays.map(pl=>`${esc(state.players[pl.seat].name)}: ${esc(cardLabel(pl.cardId))}${tr.winner===pl.seat?' 👑':''}`).join(' · ')}
+    <br><small>${tr.winner!==null&&tr.winner!==undefined?esc(state.players[tr.winner].name)+' gewinnt':'Niemand bekommt den Stich'}${tr.bids&&tr.bids.some(b=>b!==null)?' · Ansagen: '+tr.bids.map((b,seat)=>esc(state.players[seat].name)+' '+(b??'–')).join(', '):''}</small></div>`).join('')
+    : '<div class="hint">Noch keine Stiche gespielt.</div>';
+  modal(`<h3>📜 Spielverlauf</h3><div class="history-box">${roundHtml}${trickHtml}</div>
+    <button class="btn" onclick="closeModal()">Schließen</button>`, 'history-modal');
 }
 function handTap(id) {
   const c = CARDS[id];

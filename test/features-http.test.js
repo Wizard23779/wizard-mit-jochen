@@ -1,0 +1,40 @@
+'use strict';
+const assert=require('assert');
+process.env.PORT='0'; process.env.SHADOWTRICK_BOT_MS='100';
+const server=require('../server');
+(async()=>{
+ await new Promise(r=>server.listen(0,r));
+ const base=`http://127.0.0.1:${server.address().port}`;
+ const post=async(p,b)=>{const r=await fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const d=await r.json();assert.ok(r.ok,JSON.stringify(d));return d;};
+ const get=async p=>{const r=await fetch(base+p);assert.ok(r.ok);return r.json();};
+ const prof={id:'p-http-1',name:'Dennis',avatar:'rot-zauberer',title:'Schattenwanderer',color:'#e6c877',cardBack:'standard'};
+ await post('/api/profile',{profile:prof});
+ await post('/api/profile',{profile:{...prof,id:'p-http-2',name:'Sophia'}});
+ await post('/api/presence',{profile:{...prof,id:'p-http-2',name:'Sophia'}});
+ let friends=await post('/api/friends',{profile:prof,friendId:'p-http-2',action:'add'});
+ assert.strictEqual(friends.friends[0].online,true);
+ const daily=await post('/api/tables',{name:'Dennis',profile:prof,daily:true});
+ let v=await get(`/api/tables/${daily.tableId}?token=${daily.token}`);
+ assert.strictEqual(v.daily,true); assert.strictEqual(v.totalRounds,8); assert.strictEqual(v.playerCount,4);
+ const em=await post(`/api/tables/${daily.tableId}/action`,{token:daily.token,type:'emote',emoteId:'gg'});
+ assert.strictEqual(em.emotes.length,1);
+ const ach=await get('/api/achievements?profileId=p-http-1');
+ assert.strictEqual(ach.achievements.length,12);
+ const day=await get('/api/daily'); assert.ok(day.date);
+ // Turnier + Revanche: Tisch künstlich beenden
+ const h=await post('/api/tables',{name:'Dennis',profile:prof,playerCount:4,rounds:5,mode:'basis',seriesGames:2});
+ await post(`/api/tables/${h.tableId}/action`,{token:h.token,type:'start'});
+ const t=server._tables.get(h.tableId); t.phase='gameEnd'; t.players.forEach((p,i)=>p.score=100-i*10);
+ v=await get(`/api/tables/${h.tableId}?token=${h.token}`);
+ assert.strictEqual(v.series.scores['p-http-1'],100);
+ const next=await post(`/api/tables/${h.tableId}/action`,{token:h.token,type:'nextSeries'});
+ assert.ok(next.rematch.tableId);
+ const nv=await get(`/api/tables/${next.rematch.tableId}?token=${next.rematch.token}`);
+ assert.strictEqual(nv.series.current,2); assert.strictEqual(nv.series.scores['p-http-1'],100);
+ const nt=server._tables.get(next.rematch.tableId); nt.phase='lobby';
+ // Revanche aus beendetem Tisch
+ const rem=await post(`/api/tables/${h.tableId}/action`,{token:h.token,type:'rematch'});
+ assert.ok(rem.rematchId || rem.rematch);
+ console.log('features-http.test.js OK');
+ server.close(); process.exit(0);
+})().catch(e=>{console.error(e);process.exit(1);});

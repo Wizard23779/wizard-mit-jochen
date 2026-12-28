@@ -27,7 +27,9 @@ const AVATARS = ['rot-zauberer','blau-zauberer','gruen-zauberer','gelb-zauberer'
   'sonder-bannkreis','sonder-umkehr','sonder-fluchweberin','sonder-bluttrinker',
   'rot-13','blau-13','gruen-13','gelb-13'];
 const PROFILE_TITLES = ['Schattenwanderer','Bannkreis-Novize','Stichjäger','Nebelkind',
-  'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke'];
+  'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke',
+  'Erster Sieger','Präzisionsmagier','Bombenleger','Drachentöter','Bannbrecher','Tagesheld','Turniermeister'];
+const CARD_BACKS = ['standard','drache','fee','werwolf','bannkreis','phoenix','leviathan','baumriese','riesenadler'];
 const PROFILE_COLORS = ['#e6c877','#e0664f','#7a9cc6','#8fd0a8','#b48ce0','#e8e3d5'];
 function normalizeProfile(profile, fallbackName) {
   const pr = profile && typeof profile === 'object' ? profile : {};
@@ -39,6 +41,7 @@ function normalizeProfile(profile, fallbackName) {
       && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(pr.avatarImg)) ? pr.avatarImg : '',
     title: PROFILE_TITLES.includes(pr.title) ? pr.title : PROFILE_TITLES[0],
     color: PROFILE_COLORS.includes(pr.color) ? pr.color : PROFILE_COLORS[0],
+    cardBack: CARD_BACKS.includes(pr.cardBack) ? pr.cardBack : 'standard',
   };
 }
 const JUBILAEUM = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler'];
@@ -110,13 +113,23 @@ function cardLabel(c) {
 }
 function shuffle(a, rng) { for (let i=a.length-1;i>0;i--){ const j=Math.floor(rng()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
 
+function seedFromString(str) { let h = 2166136261; for (const ch of String(str)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function tableRng(t) {
+  if (!t || !t.seed) return Math.random;
+  if (!t.rngState) t.rngState = seedFromString(t.seed) || 1;
+  return () => { t.rngState = (t.rngState + 0x6D2B79F5) >>> 0; let x = t.rngState;
+    x = Math.imul(x ^ (x >>> 15), x | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+}
+function resolveRng(t, rng) { return rng || tableRng(t); }
 let tableSeq = 0;
 function createTable(opts = {}) {
   const tutorial = opts.tutorial === true;
-  const playerCount = tutorial ? 4 : Math.min(6, Math.max(3, opts.playerCount || 4));
+  const daily = opts.daily === true;
+  const playerCount = (tutorial || daily) ? 4 : Math.min(6, Math.max(3, opts.playerCount || 4));
   const { mode, modeLabel, specials, deckSize } = normalizeMode(opts);
   const { bidMode, bidModeLabel, plusMinus } = normalizeBidMode(opts);
-  const { difficulty, difficultyLabel } = normalizeDifficulty(tutorial ? { difficulty:'lehrling' } : opts);
+  const { difficulty, difficultyLabel } = normalizeDifficulty(tutorial ? { difficulty:'lehrling' } : daily ? { difficulty:'schatten' } : opts);
   const { tempo, tempoFactor, announce, announceFactor } = normalizePaceOptions(opts);
   // Runden (Dennis): Standard nach Spielerzahl (3:20, 4:15, 5:12, 6:10),
   // schnell 5/8, Schatten-Turnier 10 Runden mit höherer Kartenzahl.
@@ -124,7 +137,7 @@ function createTable(opts = {}) {
   const fullRounds = Math.floor(deckSize / playerCount);
   const standardRounds = Math.min({3:20,4:15,5:12,6:10}[playerCount], fullRounds);
   const tournament = opts.rounds === 'turnier' || opts.tournament === true;
-  const wanted = tutorial ? 3 : tournament ? 10 : ([5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
+  const wanted = tutorial ? 3 : daily ? 8 : tournament ? 10 : (Number.isInteger(opts.totalRounds) ? opts.totalRounds : [5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
   const totalRounds = Math.min(wanted, fullRounds);
   // Schatten-Turnier: 2,3,…,11 Karten; wenn das Deck zu sechst nicht reicht
   // (Basis 60), Staffel 1,…,10.
@@ -135,13 +148,18 @@ function createTable(opts = {}) {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
     playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
-    lastTrick:null, events:[], eventSeq:0, history:[], pending:null, version:0, paused:false, pausedBy:null, potWolke:false,
+    lastTrick:null, events:[], eventSeq:0, history:[], trickHistory:[], emotes:[], emoteSeq:0,
+    daily, dailyDate: daily ? String(opts.dailyDate || '') : null, seed: opts.seed ? String(opts.seed) : null, rngState: opts.seed ? seedFromString(opts.seed) : null,
+    rematchId:null, series: opts.series && typeof opts.series === 'object' ? opts.series
+      : (opts.seriesGames > 1 ? { games: Math.min(5, Math.max(2, opts.seriesGames|0)), current:1, scores:{}, names:{}, finished:false, winner:null } : null),
+    pending:null, version:0, paused:false, pausedBy:null, potWolke:false,
     players: Array.from({length:playerCount}, (_,i)=>{
       const prof = i===0 ? normalizeProfile(opts.profile, opts.hostName||'Spieler 1') : null;
       return {
       seat:i, name: prof ? prof.name : `Spieler ${i+1}`,
       profileId: prof ? prof.profileId : null,
-      avatar: prof ? prof.avatar : null, avatarImg: prof ? prof.avatarImg : '', title: prof ? prof.title : '', color: prof ? prof.color : '',
+      avatar: prof ? prof.avatar : null, avatarImg: prof ? prof.avatarImg : '', title: prof ? prof.title : '', color: prof ? prof.color : '', cardBack: prof ? prof.cardBack : 'standard',
+      stats: { exactRounds:0, maxExactBid:0, exactZero:0, bombeLast:false, bannVsDrache:false, feeVsDrache:false, umkehrWin:false, nebelPotWin:false },
       isBot:false, claimed:i===0, token: i===0 ? opts.hostToken : null,
       tokens: i===0 && opts.hostToken ? [opts.hostToken] : [],
       hand:[], bid:null, tricks:0, score:0, newCardId:null }; }),
@@ -168,18 +186,18 @@ function joinTable(t, name, token, profile) {
   if (existing) {
     existing.tokens = [...(existing.tokens || [existing.token].filter(Boolean)), token].slice(-5);
     existing.token = token;
-    if (prof.profileId) { existing.profileId = prof.profileId; existing.avatar = prof.avatar; existing.avatarImg = prof.avatarImg; existing.title = prof.title; existing.color = prof.color; }
+    if (prof.profileId) { existing.profileId = prof.profileId; existing.avatar = prof.avatar; existing.avatarImg = prof.avatarImg; existing.title = prof.title; existing.color = prof.color; existing.cardBack = prof.cardBack; }
     t.version++; return existing;
   }
   const p = t.players.find(p => !p.claimed);
   if (!p) throw new Error('Das Spiel ist voll.');
   p.claimed = true; p.name = prof.name || `Spieler ${p.seat+1}`;
-  p.profileId = prof.profileId; p.avatar = prof.avatar; p.avatarImg = prof.avatarImg; p.title = prof.title; p.color = prof.color;
+  p.profileId = prof.profileId; p.avatar = prof.avatar; p.avatarImg = prof.avatarImg; p.title = prof.title; p.color = prof.color; p.cardBack = prof.cardBack;
   p.token = token; p.tokens = [token];
   t.version++;
   return p;
 }
-function startGame(t, rng = Math.random) {
+function startGame(t, rng) { rng = resolveRng(t, rng);
   if (t.phase !== 'lobby') throw new Error('Spiel läuft schon.');
   let bi = 0;
   for (const p of t.players) if (!p.claimed) { const bp = BOT_PROFILES[bi++] || { name:`Bot ${p.seat}`, avatar:'sonder-nebel', title:'Schattenbot', color:'#b8a888' };
@@ -190,7 +208,7 @@ function startGame(t, rng = Math.random) {
 function cardsThisRound(t) {
   return t.tournament ? (t.tournamentStart || 1) + t.round - 1 : t.round;
 }
-function nextRound(t, rng = Math.random) {
+function nextRound(t, rng) { rng = resolveRng(t, rng);
   t.round++; t.dealer = (t.dealer + 1) % t.playerCount;
   t.leader = (t.dealer + 1) % t.playerCount; t.current = t.leader;
   // lastTrick NICHT zurücksetzen: Der letzte Stich der Vorrunde bleibt in
@@ -246,10 +264,10 @@ function nextRound(t, rng = Math.random) {
   }
   beginBidding(t, rng);
 }
-function beginBidding(t, rng = Math.random) {
+function beginBidding(t, rng) {
   t.phase = 'bidding'; t.current = t.leader; t.pending = null; t.version++;
 }
-function chooseTrump(t, seat, suit, rng = Math.random) {
+function chooseTrump(t, seat, suit, rng) {
   if (t.phase !== 'trumpChoice' || t.pending.seat !== seat) throw new Error('Du bist nicht mit Trumpfwahl dran.');
   if (suit === 'none' || suit === null) {
     if (t.pending.reason !== 'werwolf') throw new Error('Kein Trumpf geht nur beim Werwolf.');
@@ -434,7 +452,7 @@ function trickResult(t) {
   const w = winningPlay(t, t.trick);
   return { winner: w.play.seat, reason: w.reason, cardId: w.play.cardId };
 }
-function playCard(t, seat, cardId, choice, rng = Math.random) {
+function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
   if (t.phase !== 'playing' || t.current !== seat) throw new Error('Du bist nicht dran.');
   const p = t.players[seat];
   if (!p.hand.includes(cardId)) throw new Error('Karte nicht auf der Hand.');
@@ -482,7 +500,7 @@ function playCard(t, seat, cardId, choice, rng = Math.random) {
   }
   advanceAfterPlay(t, rng);
 }
-function advanceAfterPlay(t, rng = Math.random) {
+function advanceAfterPlay(t, rng) {
   if (t.trick.length >= t.playerCount) {
     // Stich ist voll, aber noch NICHT ausgewertet: erst liegt er eine Pause
     // lang komplett auf dem Tisch (Phase trickPause), dann ruft der Server
@@ -493,7 +511,7 @@ function advanceAfterPlay(t, rng = Math.random) {
   else t.current = (t.trick[t.trick.length-1].seat + 1) % t.playerCount;
   t.version++;
 }
-function diebSwap(t, seat, targetSeat, giveCardId, rng = Math.random) {
+function diebSwap(t, seat, targetSeat, giveCardId, rng) { rng = resolveRng(t, rng);
   if (t.phase !== 'diebChoice' || t.pending.seat !== seat) throw new Error('Kein Dieb-Tausch offen.');
   const p = t.players[seat], target = t.players[targetSeat];
   if (!target || targetSeat === seat || !target.hand.length) throw new Error('Ungültiges Tauschziel.');
@@ -512,6 +530,20 @@ function finishTrick(t) {
   const res = trickResult(t);
   t.phase = 'trickEnd'; t.pending = { type:'trickEnd', result:res };
   t.lastTrick = { plays:[...t.trick], winner:res.winner, reason:res.reason, cardId:res.cardId||null, leader:res.leader ?? res.winner, pot:t.pot, round:t.round };
+  (t.trickHistory || (t.trickHistory = [])).push({ round:t.round, plays:t.trick.map(x=>({...x})), winner:res.winner,
+    reason:res.reason, cardId:res.cardId||null, leader:res.leader ?? res.winner, pot:t.pot,
+    bids:t.players.map(p=>bidModeOf(t)==='geheim' ? null : p.bid) });
+  const specialsInTrick = t.trick.map(x=>CARDS[x.cardId].special);
+  const lastTrickOfRound = t.players.every(p=>!p.hand.length);
+  for (const play of t.trick) {
+    const st = t.players[play.seat].stats || (t.players[play.seat].stats = {});
+    const sp = CARDS[play.cardId].special;
+    if (sp === 'bombe' && lastTrickOfRound) st.bombeLast = true;
+    if (sp === 'bannkreis' && specialsInTrick.includes('drache')) st.bannVsDrache = true;
+    if (sp === 'fee' && res.winner === play.seat && specialsInTrick.includes('drache')) st.feeVsDrache = true;
+    if (res.reason === 'umkehr' && res.winner === play.seat && CARDS[play.cardId].kind === 'narr') st.umkehrWin = true;
+  }
+  if (res.winner !== null && t.pot > 0) { const st=t.players[res.winner].stats||(t.players[res.winner].stats={}); st.nebelPotWin = true; }
   if (res.winner !== null) {
     const w = t.players[res.winner];
     const extra = t.pot ? ` und bekommt den Nebel-Pott dazu (${t.pot+1} Stiche)` : '';
@@ -520,7 +552,7 @@ function finishTrick(t) {
   else if (res.reason === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen. ${t.players[res.leader].name} spielt als Nächster aus.`, 'sonder-nebel', true, 6000);
   t.version++;
 }
-function collectTrick(t, rng = Math.random) {
+function collectTrick(t, rng) {
   if (t.phase !== 'trickEnd') throw new Error('Kein Stich zum Einsammeln.');
   const res = t.pending.result;
   const jongleur = t.trick.find(p=>CARDS[p.cardId].special==='jongleur');
@@ -553,7 +585,7 @@ function collectTrick(t, rng = Math.random) {
   }
   afterTrickEffects(t, !!jongleur && !bann, cardsLeft, rng);
 }
-function wolkeAdjust(t, seat, delta, rng = Math.random) {
+function wolkeAdjust(t, seat, delta, rng) {
   if (t.phase !== 'wolkeChoice' || t.pending.seat !== seat) throw new Error('Keine Wolke offen.');
   if (![1,-1].includes(delta)) throw new Error('Nur +1 oder −1.');
   const p = t.players[seat];
@@ -571,7 +603,7 @@ function wolkeAdjust(t, seat, delta, rng = Math.random) {
   t.pending = null;
   afterTrickEffects(t, jongleur, cardsLeft, rng);
 }
-function afterTrickEffects(t, jongleur, cardsLeft, rng = Math.random) {
+function afterTrickEffects(t, jongleur, cardsLeft, rng) {
   if (jongleur && cardsLeft) {
     t.phase = 'jongleurPass'; t.pending = { type:'jongleur', choices:{} };
     emit(t, 'Jongleur! Jeder gibt jetzt eine Karte nach links weiter.', 'sonder-jongleur', false, 5400, ACTION_DELAY);
@@ -596,11 +628,11 @@ function jongleurPass(t, seat, cardId) {
       emit(t, `Jongleur! Du bekommst ${cardLabel(CARDS[got])} von ${giver.name}.`, got, false, 5400, 0, false, p.seat, group);
     });
     t.pending = null;
-    nextTrickOrRoundEnd(t);
+    nextTrickOrRoundEnd(t, tableRng(t));
   }
   t.version++;
 }
-function nextTrickOrRoundEnd(t, rng = Math.random) {
+function nextTrickOrRoundEnd(t, rng) {
   if (t.players.some(p=>p.hand.length>0)) { t.phase='playing'; t.current=t.leader; t.version++; return; }
   t.pot = 0; t.potWolke = false; // Nebel-Pott am Rundenende verfällt
   // Runde werten
@@ -608,6 +640,8 @@ function nextTrickOrRoundEnd(t, rng = Math.random) {
     const diff = Math.abs(p.bid - p.tricks);
     const pts = diff === 0 ? 20 + 10*p.tricks : -10*diff;
     p.score += pts;
+    if (diff === 0) { const st=p.stats||(p.stats={}); st.exactRounds=(st.exactRounds||0)+1;
+      st.maxExactBid=Math.max(st.maxExactBid||0,p.bid); if (p.bid===0) st.exactZero=(st.exactZero||0)+1; }
     return { seat:p.seat, name:p.name, bid:p.bid, tricks:p.tricks, points:pts, score:p.score };
   });
   t.history.push({ round:t.round, rows });
@@ -1104,7 +1138,7 @@ function botGiveCard(t, seat) {
   }
   return best;
 }
-function botStep(t, rng = Math.random) {
+function botStep(t, rng) { rng = resolveRng(t, rng);
   // Führt genau einen Bot-Schritt aus, wenn ein Bot dran ist. Rückgabe true, wenn getan.
   const styleOf = seat => t.players[seat].botStyle === 'old' ? 'old' : (t.players[seat].botDifficulty || t.difficulty || 'schatten');
   if (t.phase==='trumpChoice' && t.players[t.pending.seat].isBot) {
@@ -1166,6 +1200,26 @@ function botStep(t, rng = Math.random) {
   }
   return false;
 }
+const EMOTES = [
+  { id:'gl', icon:'🍀', text:'Viel Glück!' }, { id:'stark', icon:'💪', text:'Stark!' },
+  { id:'aua', icon:'😖', text:'Aua!' }, { id:'haha', icon:'😂', text:'Haha!' },
+  { id:'denk', icon:'🤔', text:'Hmm …' }, { id:'wow', icon:'😲', text:'Wow!' },
+  { id:'drache', icon:'🐉', text:'Drache!' }, { id:'nebel', icon:'🌫️', text:'Nebel!' },
+  { id:'prost', icon:'🍺', text:'Prost!' }, { id:'gg', icon:'🤝', text:'Gutes Spiel!' },
+  { id:'knapp', icon:'😅', text:'Knapp!' }, { id:'rache', icon:'😈', text:'Rache!' },
+];
+function sendEmote(t, seat, emoteId, now = Date.now()) {
+  const em = EMOTES.find(e=>e.id===emoteId);
+  if (!em) throw new Error('Unbekanntes Emote.');
+  t.emotes = t.emotes || [];
+  const last = [...t.emotes].reverse().find(e=>e.seat===seat);
+  if (last && now - last.at < 3000) throw new Error('Nicht so schnell – Emote-Pause.');
+  t.emoteSeq = (t.emoteSeq || 0) + 1;
+  const item = { id:t.emoteSeq, seat, emoteId:em.id, icon:em.icon, text:em.text, at:now };
+  t.emotes.push(item);
+  if (t.emotes.length > 30) t.emotes.splice(0, t.emotes.length-30);
+  t.version++; return item;
+}
 // --- Ansicht für einen Spieler (Hände anderer bleiben geheim) ---
 function viewFor(t, seat) {
   const forehead = cardsThisRound(t)===1 && (t.phase==='bidding'||t.phase==='trumpChoice');
@@ -1178,11 +1232,13 @@ function viewFor(t, seat) {
     pot:t.pot, version:t.version, mySeat:seat, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,
       choices: t.pending.choices ? Object.keys(t.pending.choices).map(Number) : undefined } : null,
-    trick: t.trick, lastTrick:t.lastTrick, rankingAward: t.rankingAward || null, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
+    trick: t.trick, lastTrick:t.lastTrick, trickHistory:t.trickHistory || [], emotes:t.emotes || [],
+    daily:!!t.daily, dailyDate:t.dailyDate || null, rematchId:t.rematchId || null, series:t.series || null,
+    rankingAward: t.rankingAward || null, achievementAward:t.achievementAward || null, dailyAward:t.dailyAward || null, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
     legal: seat!==null ? legalCards(t,seat) : [],
     players: t.players.map(p=>({
       seat:p.seat, name:p.name, isBot:p.isBot, claimed:p.claimed,
-      avatar:p.avatar || null, avatarImg:p.avatarImg || '', title:p.title || '', color:p.color || '',
+      avatar:p.avatar || null, avatarImg:p.avatarImg || '', title:p.title || '', color:p.color || '', cardBack:p.cardBack || 'standard',
       profileId: p.seat===seat ? (p.profileId || null) : null,
       // Verdeckt: fremde Ansagen erst nach dem Aufdecken. Geheim: erst am
       // Rundenende. Eigene Ansage sieht man immer.
@@ -1195,6 +1251,6 @@ function viewFor(t, seat) {
     })),
   };
 }
-module.exports = { BOT_PROFILES, BOT_NAMES, AVATARS, PROFILE_TITLES, PROFILE_COLORS, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
+module.exports = { BOT_PROFILES, BOT_NAMES, AVATARS, PROFILE_TITLES, PROFILE_COLORS, CARD_BACKS, EMOTES, sendEmote, seedFromString, tableRng, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
   jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY };

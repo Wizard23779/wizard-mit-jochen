@@ -431,3 +431,34 @@ tr.own-row{background:rgba(242,197,49,.16);outline:1px solid rgba(242,197,49,.6)
 .profile-selfie-row .btn{margin:0}
 .selfie-box video{transform:scaleX(-1)}
 .selfie-frame{position:absolute;inset:8% 18%;border:3px solid rgba(242,197,49,.85);border-radius:50%;pointer-events:none}
+
+/* Erfolge, Tages-Challenge, Freunde, Emotes, Verlauf, Revanche/Turnier */
+.menu-subheading{color:#d8b96a;margin:16px 0 6px;font-size:19px}
+.achievement{display:flex;gap:12px;align-items:flex-start;background:rgba(36,27,13,.75);
+  border:1px solid #55431f;border-radius:13px;padding:11px;margin:8px 0;font-size:16px;line-height:1.35}
+.achievement.unlocked{border-color:#f2c531;background:rgba(58,44,18,.85)}
+.achievement.locked{opacity:.72}.ach-icon{font-size:30px;line-height:1}
+.cardback-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(70px,1fr));gap:8px;margin:6px 0}
+.cardback-btn{background:rgba(36,27,13,.7);border:2px solid #55431f;border-radius:12px;padding:5px;color:#f0e6d2;cursor:pointer;font-size:13px}
+.cardback-btn img{width:100%;aspect-ratio:64/89;object-fit:cover;border-radius:7px;display:block}
+.cardback-btn.sel{border-color:#f2c531;box-shadow:0 0 10px rgba(242,197,49,.7)}
+.cardback-btn:disabled{opacity:.45;cursor:not-allowed}
+.friend-search{display:flex;gap:8px}.friend-search input{flex:1}.friend-search .btn{margin:0}
+.friend-row{display:flex;align-items:center;gap:9px;background:rgba(36,27,13,.75);border:1px solid #55431f;
+  border-radius:12px;padding:8px;margin:7px 0;font-size:16px}
+.friend-name{flex:1;text-align:left}.friend-row .btn{margin:0;padding:9px 10px}
+.online-dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:#777;margin-right:6px}
+.online-dot.on{background:#5fd35f;box-shadow:0 0 7px #5fd35f}
+.invite-row{background:rgba(58,44,18,.95);border:1px solid #f2c531;border-radius:12px;padding:10px;margin:8px 0;font-size:16px}
+.emote-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.emote-btn{background:#241b0d;color:#f0e6d2;border:1px solid #55431f;border-radius:12px;padding:10px 4px;font-size:26px;cursor:pointer}
+.emote-btn span{display:block;font-size:14px;margin-top:3px}
+.emote-bubble{margin-top:4px;background:#f5eeda;color:#241b0d;border-radius:999px;padding:2px 8px;
+  font-size:13px;font-weight:bold;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.45)}
+.history-box{max-height:62vh;overflow:auto;text-align:left;font-size:15px;line-height:1.4}
+.history-box h4{color:#d8b96a;margin:14px 0 5px}.history-trick{border-top:1px solid #55431f;padding:8px 2px}
+.end-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}.end-actions .btn{margin:0}
+@media (max-height:760px){.menu-grid .btn.main-btn{padding:9px 5px;font-size:15px}}
+.friend-search input{flex:1 1 auto;min-width:0;width:auto}
+.topbar{gap:3px}.iconbtn{padding:5px 5px}.roundbox{max-width:118px}
+@media (max-width:430px){.iconbtn{padding:5px 4px}.iconbtn.quit{padding:6px 6px}.roundbox{max-width:104px}}
