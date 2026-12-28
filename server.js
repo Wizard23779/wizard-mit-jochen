@@ -109,8 +109,11 @@ function saveRanking() {
 // werden aber eindeutige Menschen. Gleiches Profil in App + Browser,
 // mehreren Tabs/Geräten oder nach Reconnect = 1 Spieler. Gäste werden
 // über ihre Geräte-ID dedupliziert, Bots haben keine Presence und zählen
-// nie mit. Heartbeat kommt alle 10 s, nach 35 s ist eine Session weg;
-// beim Schließen meldet der Client sich zusätzlich per pagehide ab.
+// nie mit. Heartbeat kommt alle 5 s, nach 15 s ist eine Session weg;
+// beim Schließen/Verstecken meldet der Client sich zusätzlich ab.
+// Gezählt wird nur Presence v2 mit active=true aus Hauptmenü/Spiel:
+// Intro, reine Seitenaufrufe (z. B. Live-Check) und alte App-Versionen
+// erzeugen keinen zweiten Spieler.
 const PRESENCE_TTL_MS = R.PRESENCE_TTL_MS || 35000;
 const GAME_ONLINE_TTL_MS = 90e3;
 const presenceSessions = new Map(); // sessionId -> {identity, profileId, deviceId, at}
@@ -121,6 +124,13 @@ function prunePresenceSessions(now = Date.now()) {
       presenceSessions.delete(sessionId);
   }
   R.prunePresence(ranking, now);
+  const activeProfiles = new Set([...presenceSessions.values()].map(x => x.profileId).filter(Boolean));
+  for (const profileId of Object.keys(ranking.presence || {}))
+    if (!activeProfiles.has(profileId)) delete ranking.presence[profileId];
+}
+const PRESENCE_SCREENS = new Set(['main','setup','profile','ranking','friends','achievements','daily','options','join','lobby','game']);
+function isActivePresence(b) {
+  return b && b.presenceVersion === 2 && b.active === true && PRESENCE_SCREENS.has(String(b.screen || ''));
 }
 function activePresence(now = Date.now()) {
   prunePresenceSessions(now);
@@ -128,19 +138,15 @@ function activePresence(now = Date.now()) {
   for (const s of presenceSessions.values()) {
     if (s.identity) identities.set(s.identity, s);
   }
-  // Chat/Legacy-Clients setzen nur ranking.presence. Auch das ist eine
-  // Profil-Identität und wird mit Sessions desselben Profils dedupliziert.
-  for (const profileId of Object.keys(ranking.presence || {})) {
-    const identity = 'profile:' + profileId;
-    if (!identities.has(identity))
-      identities.set(identity, { identity, profileId, deviceId:'', at:ranking.presence[profileId] });
-  }
+  // ranking.presence allein zählt nicht: Das konnte ein alter Client im
+  // Intro oder ein reiner Seitenaufruf setzen. Maßgeblich sind nur
+  // aktive Sessions; Chat meldet seine Session ausdrücklich mit.
   let profiles = 0, guests = 0;
   for (const identity of identities.keys()) {
     if (identity.startsWith('profile:')) profiles++;
     else if (identity.startsWith('guest:')) guests++;
   }
-  return { total: profiles + guests, profiles, guests };
+  return { total: profiles + guests, profiles, guests, identities:[...identities.values()] };
 }
 function removeProfilePresenceIfGone(profileId) {
   if (!profileId) return;
@@ -208,20 +214,34 @@ function lobbyPayload(profileId = '', opts = {}) {
       && now - (t.lastSeen || 0) < GAME_ONLINE_TTL_MS
       && (t.players || []).some(p => p.claimed && !p.isBot));
   const data = R.lobbyData(ranking, profileId, now);
+  const onlineProfileIds = new Set(presence.identities.map(x => x.profileId).filter(Boolean));
+  for (const p of data.profiles) p.online = onlineProfileIds.has(p.id);
+  let guestNo = 0;
+  const onlinePeople = presence.identities.map(x => {
+    if (x.profileId) {
+      const p = data.profiles.find(y => y.id === x.profileId);
+      return p ? { id:p.id, name:p.name, title:p.title, level:p.level, avatar:p.avatar,
+        avatarImg:p.avatarImg, color:p.color, own:p.own, guest:false, online:true }
+        : { id:x.profileId, name:'Spieler', guest:false, online:true };
+    }
+    guestNo++;
+    return { id:'guest-online-' + guestNo, name:'Gast', guest:true, online:true };
+  }).sort((a,b) => Number(b.own||false)-Number(a.own||false) || a.name.localeCompare(b.name,'de'));
   const payload = {
     ...data,
     friendsOnline: data.profiles.filter(p => p.friend && p.online).length,
     onlinePlayers: presence.total,
     onlineProfiles: presence.profiles,
     onlineGuests: presence.guests,
+    onlinePeople,
     onlineGames: activeTables.length,
     waitingGames: activeTables.filter(t => t.phase === 'lobby').length,
     runningGames: activeTables.filter(t => t.phase !== 'lobby').length,
   };
   // Hauptmenü-Polling braucht nur Zähler, Chat-Polling keine Profil-Liste
   // mit Selfie-Avataren. So bleibt der Datenverkehr klein.
-  if (opts.summary) { delete payload.profiles; delete payload.chat; }
-  if (opts.chatOnly) delete payload.profiles;
+  if (opts.summary) { delete payload.profiles; delete payload.chat; delete payload.onlinePeople; }
+  if (opts.chatOnly) { delete payload.profiles; delete payload.onlinePeople; }
   return payload;
 }
 // Beendetes Spiel genau einmal werten (recordGame prüft Tutorial/Doppel).
@@ -479,13 +499,15 @@ const server = http.createServer(async (req, res) => {
           leavePresence({ sessionId, deviceId, profileId:prof.profileId || '' });
           return json(res, 200, { ok:true, left:true, invites:[] });
         }
+        const active = isActivePresence(b);
         if (!prof.profileId) {
           if (!deviceId) return json(res, 400, { error:'Profil-ID fehlt.' });
+          if (!active) return json(res, 200, { ok:true, guest:true, ignored:true, invites:[] });
           notePresence({ sessionId, deviceId, profileId:'' });
           return json(res, 200, { ok:true, guest:true, invites:[] });
         }
-        notePresence({ sessionId, deviceId, profileId:prof.profileId });
-        const out = R.heartbeat(ranking, { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack });
+        if (active) notePresence({ sessionId, deviceId, profileId:prof.profileId });
+        const out = R.heartbeat(ranking, { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack }, Date.now(), { presence:active });
         saveRanking(); return json(res, 200, out);
       }
       if (req.method === 'GET' && parts[1] === 'lobby' && parts.length === 2)
@@ -500,11 +522,17 @@ const server = http.createServer(async (req, res) => {
         const message = R.addChatMessage(ranking,
           { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack },
           b.text);
+        // Erst nach erfolgreichem Senden als aktive Lobby-Session zählen;
+        // ein abgelehnter Spam-Versuch darf keinen Geist erzeugen.
+        notePresence({ sessionId:cleanPresenceId(b.sessionId) || ('chat:' + prof.profileId),
+          deviceId:cleanPresenceId(b.deviceId), profileId:prof.profileId });
         saveRanking();
         return json(res, 200, { ok:true, message, lobby:lobbyPayload(prof.profileId, { chatOnly:true }) });
       }
-      if (req.method === 'GET' && parts[1] === 'friends' && parts.length === 2)
+      if (req.method === 'GET' && parts[1] === 'friends' && parts.length === 2) {
+        prunePresenceSessions();
         return json(res, 200, R.friendsData(ranking, url.searchParams.get('profileId') || '', url.searchParams.get('q') || ''));
+      }
       if (req.method === 'POST' && parts[1] === 'friends' && parts.length === 2) {
         const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
         if (!prof.profileId) return json(res, 400, { error:'Profil-ID fehlt.' });

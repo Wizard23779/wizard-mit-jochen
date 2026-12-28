@@ -58,7 +58,7 @@ const ACHIEVEMENTS = [
 const CHAT_MAX_MESSAGES = 200;
 const CHAT_MAX_LENGTH = 240;
 const CHAT_MIN_INTERVAL_MS = 2500;
-const PRESENCE_TTL_MS = 35000;
+const PRESENCE_TTL_MS = 15000;
 function emptyStore() {
   return { players: {}, countedGames: {}, daily: {}, friends: {}, invites: [], presence: {}, chat: [], chatSeq: 0 };
 }
@@ -355,10 +355,11 @@ function publicProfile(store, id, now = Date.now()) {
     online: seen > 0 && seen <= now + PRESENCE_TTL_MS && now - seen < PRESENCE_TTL_MS,
     achievements:Object.keys(p.achievements||{}).length };
 }
-function heartbeat(store, profile, now = Date.now()) {
+function heartbeat(store, profile, now = Date.now(), opts = {}) {
   ensureStore(store); prunePresence(store, now);
   const p = upsertProfile(store, profile); if (!p) return null;
-  store.presence[p.id] = now;
+  if (opts.presence !== false) store.presence[p.id] = now;
+  else if (!store.presence[p.id]) delete store.presence[p.id];
   const invites = store.invites.filter(i=>i.to===p.id && now-i.at < 3600e3);
   return { ok:true, invites, profile:publicProfile(store, p.id, now), progress:progressForXp(p.xp), ladder:{ ...p.ladder } };
 }

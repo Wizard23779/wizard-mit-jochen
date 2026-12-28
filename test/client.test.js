@@ -129,8 +129,13 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v54'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=54') && swJs.includes('/style.css?v=54'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v56'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=56') && swJs.includes('/style.css?v=56'), 'Asset-Cache-Busting nicht erhöht');
+for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
+  'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
+  assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
+assert.ok(!css.includes("url('/menu-bg.webp') center top/cover"),
+  'Hauptmenü-Hintergrund zeigt noch die dunkle Bildoberkante');
 for (const marker of ['Musik: An', 'Musik: Aus', 'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Optionen/Klick-Marker fehlt: ${marker}`);
 assert.ok(!appJs.includes('musicToggleHtml') && !appJs.includes('id="music-toggle"'),
@@ -329,7 +334,7 @@ for (const marker of ['id="lobby-box"', 'Spieler online', 'Spiele online', 'id="
   'function startLobbyPolling', '/api/lobby', '/api/chat', 'guestPresenceId',
   'data-lobby-add', 'data-lobby-invite', 'presenceSessionId',
   'wiz-presence-session-id', 'deviceId', 'leavePresence', "window.addEventListener('pagehide', leavePresence)",
-  'setInterval(heartbeat, 10000)'])
+  'setInterval(heartbeat, 5000)', 'presenceVersion:2', 'presenceIsActive', "screen:presenceScreen()", 'Gerade online', 'Gast (ohne Profil)'])
   assert.ok(appJs.includes(marker), `Lobby-Marker fehlt: ${marker}`);
 for (const marker of ['.lobby-box{', '.lobby-stats b{', '.modal-box.lobby-modal',
   '.lobby-chat-list', '.chat-row.own', '.lobby-profile-row'])

@@ -10,7 +10,7 @@ const server=require('../server');
  const prof={id:'p-http-1',name:'Dennis',avatar:'rot-zauberer',title:'Schattenwanderer',color:'#e6c877',cardBack:'standard'};
  await post('/api/profile',{profile:prof});
  await post('/api/profile',{profile:{...prof,id:'p-http-2',name:'Sophia'}});
- await post('/api/presence',{profile:{...prof,id:'p-http-2',name:'Sophia'}});
+ await post('/api/presence',{profile:{...prof,id:'p-http-2',name:'Sophia'},sessionId:'sophia-main',deviceId:'sophia-device',presenceVersion:2,active:true,screen:'main'});
  let friends=await post('/api/friends',{profile:prof,friendId:'p-http-2',action:'add'});
  assert.strictEqual(friends.friends[0].online,true);
  assert.strictEqual(friends.friends[0].level,1,'Freund ohne Level');
@@ -23,16 +23,18 @@ const server=require('../server');
  const em=await post(`/api/tables/${daily.tableId}/action`,{token:daily.token,type:'emote',emoteId:'gg'});
  assert.strictEqual(em.emotes.length,1);
  // Hauptmenü-Lobby: Gast zählt online, Spiele/ Profile zählen, Chat + Spam-Schutz
- await post('/api/presence',{guestId:'guest-http-1'});
+ await post('/api/presence',{guestId:'guest-http-1',deviceId:'guest-http-1',sessionId:'guest-tab-1',presenceVersion:2,active:true,screen:'main'});
  let lobby=await get('/api/lobby?profileId=p-http-1');
  assert.strictEqual(lobby.onlinePlayers,2,'Profil + Gast online');
  assert.strictEqual(lobby.onlineGuests,1);
+ assert.strictEqual(lobby.onlinePeople.length,2,'Online-Liste passt nicht zur Zahl');
+ assert.ok(lobby.onlinePeople.some(p=>p.guest),'Gast nicht in Online-Liste sichtbar');
  assert.strictEqual(lobby.profileCount,2);
  assert.strictEqual(lobby.profiles.length,2);
  assert.ok(lobby.profiles.every(p=>p.level===1 && p.ladderPoints===1000),'Lobby-Profile ohne Level/Ladder');
  assert.strictEqual(lobby.onlineGames,1,'Tages-Spiel zählt als online');
  assert.strictEqual(lobby.waitingGames,1);
- const chat=await post('/api/chat',{profile:prof,text:'Moin aus der Lobby!'});
+ const chat=await post('/api/chat',{profile:prof,text:'Moin aus der Lobby!',sessionId:'dennis-app',deviceId:'dennis-device',presenceVersion:2,active:true,screen:'main'});
  assert.strictEqual(chat.message.text,'Moin aus der Lobby!');
  assert.strictEqual(chat.message.title,'Schattenwanderer');
  assert.strictEqual(chat.message.level,1,'Chat ohne Level');
@@ -52,17 +54,23 @@ const server=require('../server');
  const chatOnly=await get('/api/chat?profileId=p-http-1');
  assert.strictEqual(chatOnly.chat.length,1);
  assert.strictEqual(chatOnly.profiles,undefined,'Chat-Polling ohne Profil-Liste');
+ // Intro/reiner Seitenaufruf/alte App-Version erzeugt keinen Spieler:
+ await post('/api/presence',{guestId:'intro-guest',deviceId:'intro-guest',sessionId:'intro-tab'});
+ await post('/api/presence',{guestId:'intro-guest-2',deviceId:'intro-guest-2',sessionId:'intro-tab-2',presenceVersion:2,active:false,screen:'intro'});
+ await post('/api/presence',{profile:{...prof,id:'p-http-2',name:'Sophia'},sessionId:'sophia-intro',deviceId:'sophia-device',presenceVersion:2,active:false,screen:'intro'});
+ lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
+ assert.strictEqual(lobby.onlinePlayers,3,'Intro/Legacy-Client zählt als Spieler online');
  // Dedupe: gleiches Profil in App + Browser + Reconnect = 1 Spieler.
- await post('/api/presence',{profile:prof,sessionId:'dennis-app',deviceId:'dennis-device'});
- await post('/api/presence',{profile:prof,sessionId:'dennis-browser',deviceId:'dennis-browser-device'});
- await post('/api/presence',{profile:prof,sessionId:'dennis-app',deviceId:'dennis-device'});
+ await post('/api/presence',{profile:prof,sessionId:'dennis-app',deviceId:'dennis-device',presenceVersion:2,active:true,screen:'main'});
+ await post('/api/presence',{profile:prof,sessionId:'dennis-browser',deviceId:'dennis-browser-device',presenceVersion:2,active:true,screen:'main'});
+ await post('/api/presence',{profile:prof,sessionId:'dennis-app',deviceId:'dennis-device',presenceVersion:2,active:true,screen:'main'});
  lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
  assert.strictEqual(lobby.onlinePlayers,3,'Gleiches Profil doppelt gezählt');
  assert.strictEqual(lobby.onlineProfiles,2);
  assert.strictEqual(lobby.onlineGuests,1);
  // Gleicher Gast in zwei Tabs und alter Gast-Tab auf Profil-Gerät: kein Extra-Spieler.
- await post('/api/presence',{guestId:'guest-http-1',deviceId:'guest-http-1',sessionId:'guest-tab-2'});
- await post('/api/presence',{guestId:'dennis-device',deviceId:'dennis-device',sessionId:'old-guest-tab'});
+ await post('/api/presence',{guestId:'guest-http-1',deviceId:'guest-http-1',sessionId:'guest-tab-2',presenceVersion:2,active:true,screen:'main'});
+ await post('/api/presence',{guestId:'dennis-device',deviceId:'dennis-device',sessionId:'old-guest-tab',presenceVersion:2,active:true,screen:'main'});
  lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
  assert.strictEqual(lobby.onlinePlayers,3,'Gast wurde doppelt gezählt');
  // Eine Session schließen: Profil bleibt über andere Session online.
@@ -86,7 +94,7 @@ const server=require('../server');
  dailyTable.lastSeen=Date.now();
  lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
  assert.strictEqual(lobby.onlineGames,1,'Aktiver Tisch fehlt in Online-Spielen');
- await post('/api/presence',{profile:prof,sessionId:'dennis-app',deviceId:'dennis-device'});
+ await post('/api/presence',{profile:prof,sessionId:'dennis-app',deviceId:'dennis-device',presenceVersion:2,active:true,screen:'main'});
  const ach=await get('/api/achievements?profileId=p-http-1');
  assert.strictEqual(ach.achievements.length,28);
  assert.strictEqual(ach.achievementXp,50);
@@ -115,6 +123,19 @@ const server=require('../server');
  // Revanche aus beendetem Tisch
  const rem=await post(`/api/tables/${h.tableId}/action`,{token:h.token,type:'rematch'});
  assert.ok(rem.rematchId || rem.rematch);
+ // Exakt Dennis: andere Sessions abmelden, Profil+Gast gleiches Gerät = 1.
+ await post('/api/presence',{profile:{...prof,id:'p-http-2',name:'Sophia'},sessionId:'sophia-main',deviceId:'sophia-device',leave:true});
+ await post('/api/presence',{guestId:'guest-http-1',deviceId:'guest-http-1',sessionId:'guest-tab-1',leave:true});
+ await post('/api/presence',{guestId:'guest-http-1',deviceId:'guest-http-1',sessionId:'guest-tab-2',leave:true});
+ await post('/api/presence',{guestId:'dennis-device',deviceId:'dennis-device',sessionId:'dennis-guest-same-device',presenceVersion:2,active:true,screen:'main'});
+ lobby=await get('/api/lobby?profileId=p-http-1');
+ assert.strictEqual(lobby.onlinePlayers,1,'Nur Dennis online, Anzeige nicht exakt 1');
+ assert.strictEqual(lobby.onlinePeople.length,1);
+ assert.strictEqual(lobby.onlinePeople[0].own,true);
+ // Geschlossener Tab: Session künstlich altern lassen -> verfällt.
+ for (const sess of server._presenceSessions.values()) sess.at=Date.now()-16000;
+ lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
+ assert.strictEqual(lobby.onlinePlayers,0,'Geschlossene Session verfällt nicht');
  console.log('features-http.test.js OK');
  server.close(); process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});

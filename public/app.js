@@ -1102,9 +1102,18 @@ function presenceSessionId() {
     return fallbackPresenceSessionId;
   }
 }
+function presenceScreen() {
+  if (introVisible) return 'intro';
+  return currentScreen || (tableId ? 'game' : 'intro');
+}
+function presenceIsActive() {
+  return document.visibilityState === 'visible' && !introVisible
+    && ['main','setup','profile','ranking','friends','achievements','daily','options','join','lobby','game'].includes(presenceScreen());
+}
 function presencePayload(extra = {}) {
   const deviceId = guestPresenceId();
-  const payload = { sessionId:presenceSessionId(), deviceId, guestId:deviceId, ...extra };
+  const payload = { sessionId:presenceSessionId(), deviceId, guestId:deviceId,
+    presenceVersion:2, active:presenceIsActive(), screen:presenceScreen(), ...extra };
   if (hasProfile()) payload.profile = getProfile();
   return payload;
 }
@@ -1121,6 +1130,9 @@ function leavePresence() {
   } catch {}
 }
 async function heartbeat() {
+  // Intro/reiner Seitenaufruf zählt nicht als Spieler online. Erst nach
+  // dem Tippen ins Hauptmenü oder direkt in Lobby/Spiel wird gemeldet.
+  if (!presenceIsActive()) return;
   try {
     if (!hasProfile()) {
       // Gäste zählen als online mit, bekommen aber kein Profil.
@@ -1144,12 +1156,13 @@ async function heartbeat() {
 function startPresence() {
   heartbeat();
   clearInterval(presenceTimer);
-  presenceTimer = setInterval(heartbeat, 10000);
+  presenceTimer = setInterval(heartbeat, 5000);
   if (!presenceListenersBound) {
     presenceListenersBound = true;
     window.addEventListener('pagehide', leavePresence);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') heartbeat();
+      else leavePresence();
     });
   }
 }
@@ -1234,7 +1247,15 @@ function renderLobbyModal(data) {
   }
   const profileList = $('#lobby-profile-list');
   if (profileList) {
-    profileList.innerHTML = data.profiles.length ? data.profiles.map(p => `
+    const onlinePeople = data.onlinePeople || [];
+    const onlineHtml = `<h3 class="menu-subheading">Gerade online (${onlinePeople.length})</h3>`
+      + (onlinePeople.length ? onlinePeople.map(p => `
+      <div class="friend-row lobby-profile-row">${p.guest ? '<span class="avatar small">👤</span>' : avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
+        <span class="friend-name"><span class="online-dot on"></span><b>${esc(p.guest ? 'Gast (ohne Profil)' : displayName(p, { own:p.own }))}</b>
+        <br><small>Online</small></span>${p.own ? '<span class="chip">DU</span>' : ''}</div>`).join('')
+        : '<div class="hint lobby-empty">Gerade ist niemand online.</div>')
+      + '<h3 class="menu-subheading">Alle Profile</h3>';
+    profileList.innerHTML = onlineHtml + (data.profiles.length ? data.profiles.map(p => `
       <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
         <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p, { own:p.own }))}</b>
         <br><small>${p.online ? 'Online' : 'Offline'} · Ladder ${p.ladderPoints ?? 1000}</small></span>
@@ -1244,7 +1265,7 @@ function renderLobbyModal(data) {
               <button class="btn slim secondary" data-lobby-remove="${esc(p.id)}">Entfernen</button>`
           : `<button class="btn slim" data-lobby-add="${esc(p.id)}">➕ Freund</button>`}
       </div>`).join('')
-      : '<div class="hint lobby-empty">Noch keine Profile angelegt.</div>';
+      : '<div class="hint lobby-empty">Noch keine Profile angelegt.</div>');
     bindLobbyProfileActions();
   }
 }
@@ -1328,7 +1349,7 @@ function openLobby(tab = 'chat') {
     if (!text) return;
     send.disabled = true;
     try {
-      const out = await post('/api/chat', { profile:getProfile(), text });
+      const out = await post('/api/chat', { ...presencePayload(), profile:getProfile(), text });
       input.value = '';
       showLobbyError({ message:'' });
       lobbyCache = { ...(lobbyCache || {}), ...out.lobby, profiles:(lobbyCache && lobbyCache.profiles) || [] };
@@ -2893,6 +2914,7 @@ function showIntro() {
     }
     gone = true;
     introVisible = false;
+    heartbeat(); updateLobbyBox();
     if (introState === 'playing') crossfadeToMenuMusic(); // sanft in Menü-Musik
     el.classList.add('intro-out');
     // Hauptmenü steht schon darunter und bleibt ruhig stehen –
