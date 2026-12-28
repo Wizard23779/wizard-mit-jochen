@@ -76,14 +76,14 @@ function normalizePaceOptions(opts = {}) {
   return { tempo, tempoFactor: TEMPOS[tempo], announce, announceFactor: ANNOUNCE_DURATIONS[announce] };
 }
 const BID_MODES = {
-  offen: { label:'Offene Ansage' },
+  offen: { label:'Standard – Ansagen nacheinander' },
   verdeckt: { label:'Nebel-Ansage' },
   geheim: { label:'Schweigegelübde' },
 };
 function normalizeBidMode(opts = {}) {
   const aliases = { open:'offen', hidden:'verdeckt', secret:'geheim' };
   const bidMode = BID_MODES[opts.bidMode] ? opts.bidMode : (aliases[opts.bidMode] || 'offen');
-  // +1/-1 geht nur bei offener Ansage (nacheinander). Verdeckt/geheim:
+  // +1/-1 geht nur bei Standard (Ansagen nacheinander). Verdeckt/geheim:
   // automatisch aus, egal was der Client schickt.
   const plusMinus = bidMode === 'offen' && opts.plusMinus !== false;
   return { bidMode, bidModeLabel: BID_MODES[bidMode].label, plusMinus };
@@ -887,7 +887,7 @@ function botBid(t, seat, rng, level) {
     est = estimateHand(t, p.hand, t.trump, seenCards(t, seat));
     // Konkurrenzdruck: Haben die bisherigen Ansager schon viel angesagt,
     // wird es enger; haben sie wenig angesagt, bleibt mehr übrig.
-    // Konkurrenzdruck nur bei offener Ansage: verdeckt/geheim kennt der
+    // Konkurrenzdruck nur bei Standard-Ansage: verdeckt/geheim kennt der
     // Bot die fremden Ansagen nicht und darf sie nicht einrechnen.
     const done = bidModeOf(t) === 'offen' ? t.players.filter(x => x.bid !== null) : [];
     if (done.length) {

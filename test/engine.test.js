@@ -614,6 +614,7 @@ function scenario(hands, plays, trump='rot') {
 
 // Eigene Modi-Namen + Schatten-Turnier/Einfarben-Fluch/Großmagier/neue Sonderkarten
 {
+  assert.strictEqual(E.createTable({playerCount:4,hostToken:'h'}).bidModeLabel,'Standard – Ansagen nacheinander');
   assert.strictEqual(E.createTable({playerCount:4,bidMode:'verdeckt',hostToken:'h'}).bidModeLabel,'Nebel-Ansage');
   assert.strictEqual(E.createTable({playerCount:4,bidMode:'geheim',hostToken:'h'}).bidModeLabel,'Schweigegelübde');
 

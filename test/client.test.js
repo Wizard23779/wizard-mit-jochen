@@ -34,6 +34,15 @@ for (const brand of ['Amigo','Board Game Arena','Wizard Maximus'])
   assert.ok(!appJs.includes(brand) && !serverJs.includes(brand), `fremde Marke in Oberfläche: ${brand}`);
 console.log('OK Client: eigene Modus-Namen, keine fremden Marken');
 
+// Ansage-Modus heißt „Standard – Ansagen nacheinander“, nicht mehr „Offen“
+assert.ok(appJs.includes('Standard – Ansagen nacheinander'), 'Standard-Ansage-Modus fehlt im Setup');
+assert.ok(!appJs.includes('Offen – nacheinander, alle hören mit'), 'alter Offen-Modusname noch im Setup');
+assert.ok(!appJs.includes('Offene Ansage'), 'altes Label „Offene Ansage“ noch im Client');
+const anleitungHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'anleitung.html'), 'utf8');
+assert.ok(anleitungHtml.includes('<strong>Standard</strong> (Ansagen nacheinander)'), 'Anleitung: Standard-Modus fehlt');
+assert.ok(!anleitungHtml.includes('<strong>Offen</strong>'), 'Anleitung: alter Offen-Modusname noch da');
+console.log('OK Client: Ansage-Modus „Standard – Ansagen nacheinander“');
+
 // Tischkarten antippbar: Großansicht mit Besitzer + Spezialregel-Button
 for (const marker of ['data-zoom-card', 'hat gespielt', 'Stirn-Karte von', 'Trumpfkarte',
   'Spezialregel', 'special-rule-btn', 'bindZoomCards', 'Fluchweberin:', 'Bluttrinker:'])
@@ -129,8 +138,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v67'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=67') && swJs.includes('/style.css?v=67'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v68'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=68') && swJs.includes('/style.css?v=68'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);

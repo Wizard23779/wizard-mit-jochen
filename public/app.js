@@ -2267,7 +2267,7 @@ function setupMenu() {
       </select>
       <label>Ansage-Modus</label>
       <select id="bidmode">
-        <option value="offen" ${bidMode==='offen'?'selected':''}>Offen – nacheinander, alle hören mit</option>
+        <option value="offen" ${bidMode==='offen'?'selected':''}>Standard – Ansagen nacheinander</option>
         <option value="verdeckt" ${bidMode==='verdeckt'?'selected':''}>Nebel-Ansage – gleichzeitig verdeckt, dann aufdecken</option>
         <option value="geheim" ${bidMode==='geheim'?'selected':''}>Schweigegelübde – Ansagen erst am Rundenende</option>
       </select>
@@ -2319,7 +2319,7 @@ function setupMenu() {
     else pm.checked = plusMinus;
     $('#bidmode-hint').textContent = bidMode === 'offen'
       ? 'Runde 1 ist Hellsehen: eigene Karte an der Stirn, du siehst nur die anderen.'
-      : 'Kein Gleichstand geht nur bei offener Ansage und ist hier aus. Runde 1 ist Hellsehen: eigene Karte an der Stirn.';
+      : 'Kein Gleichstand geht nur bei Standard (Ansagen nacheinander) und ist hier aus. Runde 1 ist Hellsehen: eigene Karte an der Stirn.';
   };
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
     mode = b.dataset.mode; localStorage.setItem('wiz-mode', mode);
