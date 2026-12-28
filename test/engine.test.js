@@ -475,6 +475,21 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(E.botBid(t, 1, r), 0, 'Ausspieler mit 13 sichtbar -> 0');
   t = bidScen([['rot-02'],['gruen-01'],['blau-03'],['gelb-narr']], 1);
   assert.strictEqual(E.botBid(t, 1, r), 1, 'schwache Stirn-Karten -> standardmäßig 1');
+  // Dennis-Lage: Kalle (1, eigene Karte Gaukler unbekannt) ist nicht
+  // Ausspieler, Ausspieler Jochen (0) hat sichtbar Blau 8 -> 0 statt 1.
+  t = bidScen([['blau-08'],['rot-narr'],['gruen-03']], 1, [1,null,null], 0);
+  assert.strictEqual(E.botBid(t, 1, r), 0, 'Ausspieler mit sichtbarer 8, Bot nicht Ausspieler -> 0');
+  // Ausspieler mit 7 ist noch keine ordentliche Karte -> Standard 1.
+  t = bidScen([['blau-07'],['rot-narr'],['gruen-03']], 1, [1,null,null], 0);
+  assert.strictEqual(E.botBid(t, 1, r), 1, 'Ausspieler mit sichtbarer 7 -> standardmäßig 1');
+  // Starke Sonderkarte beim Ausspieler (Wolke 9½ / Jongleur 7½) -> 0.
+  t = bidScen([['sonder-wolke'],['rot-narr'],['gruen-03']], 1, [1,null,null], 0);
+  assert.strictEqual(E.botBid(t, 1, r), 0, 'Ausspieler mit sichtbarer Wolke -> 0');
+  t = bidScen([['sonder-jongleur'],['rot-narr'],['gruen-03']], 1, [1,null,null], 0);
+  assert.strictEqual(E.botBid(t, 1, r), 0, 'Ausspieler mit sichtbarem Jongleur -> 0');
+  // Bot ist selbst Ausspieler mit ordentlicher Karte -> Standard 1 bleibt.
+  t = bidScen([['blau-08'],['rot-narr'],['gruen-03']], 0, [null,null,null], 0);
+  assert.strictEqual(E.botBid(t, 0, r), 1, 'Bot selbst Ausspieler mit 8 -> standardmäßig 1');
   // +1/−1-Regel letzter Ansager: 1 verboten -> 0, 0 verboten -> 1 (auch gegen Magier)
   t = bidScen([['rot-02'],['blau-03'],['gelb-04'],['gruen-01']], 3, [0,0,0,null]);
   assert.strictEqual(E.botBid(t, 3, r), 0, 'letzter Ansager: 1 geht genau auf -> 0');
@@ -670,6 +685,66 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(all.phase,'gameEnd');
   assert.strictEqual(all.history.length,10,'Schatten-Turnier 10 Runden');
   console.log('OK Schatten-Turnier, Einfarben-Fluch, Großmagier, Fluchweberin, Bluttrinker');
+}
+
+
+// Stichwertung Regression (Dennis, 28.12.): Grün aufgespielt, Trumpf Blau,
+// Gelb darf den Stich NICHT bekommen. Nur im Einfarben-Fluch zählt der Wert.
+{
+  function playTrick({ trump = 'blau', einfarbig = false, leader = 0, hands, plays }) {
+    const t = E.createTable({ playerCount: 3, einfarbig, hostToken: 'h' });
+    t.phase = 'playing'; t.round = 2; t.trump = trump; t.leader = leader; t.current = leader;
+    t.players.forEach((p, i) => { p.claimed = true; p.bid = 0; p.hand = [...hands[i]]; });
+    for (const [seat, cardId] of plays) E.playCard(t, seat, cardId);
+    E.finishTrick(t);
+    return t;
+  }
+  // Genau Dennis' Lage: Kalle (1) Grün 4, Dennis (0) Gelb 8, Jochen (2) Gelb 3.
+  const exact = playTrick({ leader: 1,
+    hands: [['gelb-08'], ['gruen-04'], ['gelb-03']],
+    plays: [[1, 'gruen-04'], [2, 'gelb-03'], [0, 'gelb-08']] });
+  assert.strictEqual(exact.einfarbig, false, 'Standard: kein Einfarben-Fluch');
+  assert.strictEqual(exact.lastTrick.winner, 1, 'Grün 4 gewinnt: einzige Karte der aufgespielten Farbe, kein Trumpf im Stich');
+  // Gleiche Karten mit Einfarben-Fluch: dann (und nur dann) gewinnt Gelb 8.
+  const fluch = playTrick({ leader: 1, einfarbig: true,
+    hands: [['gelb-08'], ['gruen-04'], ['gelb-03']],
+    plays: [[1, 'gruen-04'], [2, 'gelb-03'], [0, 'gelb-08']] });
+  assert.strictEqual(fluch.lastTrick.winner, 0, 'Einfarben-Fluch: höchster Zahlenwert gewinnt');
+
+  // Trumpf schlägt aufgespielte Farbe, höchste Trumpfkarte gewinnt.
+  const trumpTrick = playTrick({
+    hands: [['gruen-13'], ['blau-02'], ['blau-05']],
+    plays: [[0, 'gruen-13'], [1, 'blau-02'], [2, 'blau-05']] });
+  assert.strictEqual(trumpTrick.lastTrick.winner, 2, 'Blau 5 (höchster Trumpf) schlägt Grün 13');
+
+  // Höchste Karte der aufgespielten Farbe gewinnt unter mehreren.
+  const ledTrick = playTrick({
+    hands: [['gruen-04'], ['gruen-08'], ['gelb-13']],
+    plays: [[0, 'gruen-04'], [1, 'gruen-08'], [2, 'gelb-13']] });
+  assert.strictEqual(ledTrick.lastTrick.winner, 1, 'Grün 8 gewinnt, Gelb 13 ist fremde Farbe ohne Trumpf');
+
+  // Gaukler-Anspiel: erste Zahlenkarte bestimmt die Farbe (Farbzwang danach).
+  const gaukler = E.createTable({ playerCount: 3, hostToken: 'h' });
+  gaukler.phase = 'playing'; gaukler.round = 2; gaukler.trump = 'blau'; gaukler.leader = 0; gaukler.current = 0;
+  gaukler.players.forEach((p, i) => { p.claimed = true; p.bid = 0;
+    p.hand = [['rot-narr'], ['gelb-08'], ['gruen-13', 'gelb-03']][i]; });
+  E.playCard(gaukler, 0, 'rot-narr');
+  assert.deepStrictEqual(E.legalCards(gaukler, 1), ['gelb-08'], 'nach Gaukler-Anspiel noch keine Farbe gesetzt');
+  E.playCard(gaukler, 1, 'gelb-08');
+  assert.deepStrictEqual(E.legalCards(gaukler, 2), ['gelb-03'], 'Gelb ist jetzt die Farbe, muss bedient werden');
+  E.playCard(gaukler, 2, 'gelb-03'); E.finishTrick(gaukler);
+  assert.strictEqual(gaukler.lastTrick.winner, 1, 'Gelb 8 gewinnt den Gaukler-Stich');
+
+  // Magier-Anspiel: kein Farbzwang, erster Magier gewinnt.
+  const magier = E.createTable({ playerCount: 3, hostToken: 'h' });
+  magier.phase = 'playing'; magier.round = 2; magier.trump = 'blau'; magier.leader = 0; magier.current = 0;
+  magier.players.forEach((p, i) => { p.claimed = true; p.bid = 0;
+    p.hand = [['rot-zauberer'], ['gelb-08', 'gruen-13'], ['blau-zauberer']][i]; });
+  E.playCard(magier, 0, 'rot-zauberer');
+  assert.deepStrictEqual(E.legalCards(magier, 1).sort(), ['gelb-08', 'gruen-13'], 'nach Magier-Anspiel kein Farbzwang');
+  E.playCard(magier, 1, 'gelb-08'); E.playCard(magier, 2, 'blau-zauberer'); E.finishTrick(magier);
+  assert.strictEqual(magier.lastTrick.winner, 0, 'erster Magier gewinnt');
+  console.log('OK Stichwertung: aufgespielte Farbe/Trumpf/Gaukler-/Magier-Anspiel');
 }
 
 console.log('Alle Engine-Tests bestanden.');

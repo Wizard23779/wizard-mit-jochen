@@ -57,7 +57,8 @@ const CARDS = Object.fromEntries(buildDeck().map(c => [c.id, c]));
 function cardLabel(c) {
   if (!c) return '';
   if (c.kind === 'suit') return `${SUIT_LABEL[c.suit]} ${c.value} (${c.name})`;
-  if (c.kind === 'narr' || c.kind === 'zauberer') return `${c.name} ${SUIT_LABEL[c.suit]}`;
+  // Gaukler/Magier ohne Farbzusatz (Dennis): nur „Gaukler“ bzw. „Magier“
+  if (c.kind === 'narr' || c.kind === 'zauberer') return c.name;
   return c.name;
 }
 function shuffle(a, rng) { for (let i=a.length-1;i>0;i--){ const j=Math.floor(rng()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
@@ -718,6 +719,10 @@ function botBid(t, seat, rng) {
     // (z. B. Ausspieler hat eine 13). Dann 0. Eine einzelne 12 gegen
     // den Ausspieler reicht nicht: Der gewinnt dann immer noch in
     // knapp 60 % der Fälle. +1/−1-Regel für den letzten Ansager geht vor.
+    // Feiner (Dennis): Ist man nicht selbst Ausspieler und der Ausspieler
+    // hat sichtbar eine ordentliche Karte (Zahlenkarte 8+ oder starke
+    // Sonderkarte wie Wolke/Jongleur), ist der eigene Stich unwahr-
+    // scheinlich – dann ebenfalls 0 statt der Standard-1.
     const forbidden = forbiddenBid(t);
     if (forbidden === 1) return 0;
     if (forbidden === 0) return 1;
@@ -725,6 +730,14 @@ function botBid(t, seat, rng) {
     const strongVisible = visible.some(c => c.kind === 'zauberer' || c.special === 'drache' || c.special === 'gestaltenwandler');
     const highCount = visible.filter(c => c.kind === 'suit' && c.value >= 12).length;
     if (strongVisible || highCount >= 2) return 0;
+    if (seat !== t.leader) {
+      const lead = t.players[t.leader] && t.players[t.leader].hand.length
+        ? CARDS[t.players[t.leader].hand[0]] : null;
+      const leadDecent = lead && ((lead.kind === 'suit' && lead.value >= 8)
+        || lead.kind === 'zauberer'
+        || ['drache','gestaltenwandler','wolke','jongleur'].includes(lead.special));
+      if (leadDecent) return 0;
+    }
     return round1WinProb(t, seat) < 0.10 ? 0 : 1;
   }
   let est;
@@ -760,9 +773,14 @@ function couldBeat(t, cand, myPlay, trump) {
   if (c.special==='drache') return true;
   if (c.kind==='zauberer' || c.special==='gestaltenwandler') return !(mine.kind==='zauberer');
   if (mine.kind==='zauberer') return false;
-  const led = ledSuit(t) || effectiveSuit({trump}, myPlay);
-  const mySuit = effectiveSuit({trump}, myPlay);
+  const ctx = { trump, einfarbig: !!t.einfarbig };
+  const led = ledSuit(t) || effectiveSuit(ctx, myPlay);
+  const mySuit = effectiveSuit(ctx, myPlay);
   const myVal = mine.value || 0;
+  // Einfarben-Fluch: Jede höhere Zahlenkarte schlägt unsere Zahlenkarte,
+  // egal welche Farbe sie hat (gleiche Wertung wie trickResult).
+  if (t.einfarbig && c.kind==='suit' && (mine.kind==='suit' || ['jongleur','wolke','bannkreis','dieb','bluttrinker'].includes(mine.special)))
+    return c.value > myVal;
   if (c.kind==='suit' && trump && c.suit===trump)
     return !(mySuit===trump && myVal>c.value);
   if (c.kind==='suit' && led && c.suit===led)

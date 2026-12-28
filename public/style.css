@@ -53,6 +53,7 @@ button{font-family:inherit;cursor:pointer}
 .iconbtn{background:#241b0d;border:1px solid #8a713f;color:#e6c877;border-radius:9px;padding:5px 7px;font-size:13px;flex:0 0 auto;line-height:1}
 .iconbtn svg{width:17px;height:17px;display:block}
 .iconbtn.quit{color:#f0b9a6;border-color:#7a4030;background:#2b120b;font-weight:bold}
+.mode-strip{flex:0 0 auto;margin-top:5px;text-align:center;font-size:12px;font-weight:bold;color:#f2d98c;background:#2b1d08;border:1px solid #8a713f;border-radius:8px;padding:3px 6px}
 .table{position:relative;flex:1 1 auto;min-height:0;margin-top:6px;border:1px solid #55431f;border-radius:18px;
   background:radial-gradient(ellipse at center,#33240f 0%,#211708 55%,#140e05 100%)}
 .pot{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);color:#cfc0a0;font-size:14px;text-align:center}
@@ -282,3 +283,14 @@ body.menu-bg label{font-size:15px;letter-spacing:.4px}
 .plusminus-row{margin-top:10px;font-size:14px;white-space:normal}
 .plusminus-row input{flex:0 0 auto}
 #bidmode-hint{text-align:left}
+
+/* --- Tischkarten antippbar: Großansicht + Spezialregel --- */
+button.seat-card,button.trumpbox,button.slot{background:none;border:none;padding:0;font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button.trumpbox{background:#171208;border:1px solid #8a713f}
+button.seat-card .choice-tag,button.slot .who{display:block}
+button.zoomable:focus-visible{outline:2px solid #f2c531;outline-offset:2px;border-radius:10px}
+.modal-box.card-zoom{position:relative}
+.modal-x{position:absolute;top:8px;right:8px;width:36px;height:36px;border-radius:50%;
+  background:#241b0d;border:1px solid #8a713f;color:#e6c877;font-size:16px;font-weight:bold;cursor:pointer}
+.card-owner{color:#d8b96a;font-size:15px;font-weight:bold;margin:2px 0}
+#special-rule-btn{margin:6px 0}

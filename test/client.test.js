@@ -33,3 +33,19 @@ for (const name of ['Schnell: 5 Runden','Schnell: 8 Runden','Schatten-Turnier','
 for (const brand of ['Amigo','Board Game Arena','Wizard Maximus'])
   assert.ok(!appJs.includes(brand) && !serverJs.includes(brand), `fremde Marke in Oberfläche: ${brand}`);
 console.log('OK Client: eigene Modus-Namen, keine fremden Marken');
+
+// Tischkarten antippbar: Großansicht mit Besitzer + Spezialregel-Button
+for (const marker of ['data-zoom-card', 'hat gespielt', 'Stirn-Karte von', 'Trumpfkarte',
+  'Spezialregel', 'special-rule-btn', 'bindZoomCards', 'Fluchweberin:', 'Bluttrinker:'])
+  assert.ok(appJs.includes(marker), `Zoom-Marker fehlt: ${marker}`);
+console.log('OK Client: Tischkarten-Großansicht mit Spezialregel');
+
+// Gaukler/Magier ohne Farbzusatz in Labels/Ansagen
+assert.ok(!appJs.includes('${c.name} ${SUIT_LABEL[c.suit]}'), 'Gaukler/Magier noch mit Farbe betitelt');
+console.log('OK Client: Gaukler/Magier ohne Farbzusatz');
+
+// Aktiver Einfarben-Fluch muss im Spiel sichtbar sein (sonst wirkt die
+// Wertung wie ein Fehler: Gelb 8 schlägt Grün 4 nur in diesem Modus).
+assert.ok(appJs.includes('Einfarben-Fluch aktiv – nur der Zahlenwert zählt'), 'Modus-Hinweis im Spiel fehlt');
+assert.ok(appJs.includes('mode-strip'), 'Modus-Leiste im Spiel fehlt');
+console.log('OK Client: aktiver Einfarben-Fluch im Spiel sichtbar');

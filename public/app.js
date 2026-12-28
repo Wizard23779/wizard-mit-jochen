@@ -89,12 +89,13 @@ const cardImg = id => `/cards/${id.replace(/-narr$/,'-gaukler').replace(/-zauber
 function cardLabel(id) {
   const c = CARDS[id]; if (!c) return id;
   if (c.kind === 'suit') return `${SUIT_LABEL[c.suit]} ${c.value} (${c.name})`;
-  if (c.kind === 'narr' || c.kind === 'zauberer') return `${c.name} ${SUIT_LABEL[c.suit]}`;
+  // Gaukler/Magier ohne Farbzusatz (Dennis): nur „Gaukler“ bzw. „Magier“
+  if (c.kind === 'narr' || c.kind === 'zauberer') return c.name;
   return c.name;
 }
 function tableLabel(id, play) {
   const c = CARDS[id]; if (!c || c.kind === 'suit') return '';
-  let label = (c.kind === 'narr' || c.kind === 'zauberer') ? `${c.name} ${SUIT_LABEL[c.suit]}` : c.name;
+  let label = c.name; // Gaukler/Magier ohne Farbzusatz
   if (play && play.choice) {
     if (SUIT_LABEL[play.choice]) label += ` ${SUIT_LABEL[play.choice]}`;
     else if (play.choice==='zauberer') label += ' als Magier';
@@ -645,14 +646,18 @@ function renderGame() {
     : (state.trump ? SUIT_LABEL[state.trump] : 'Kein Trumpf');
   let html = `<div class="topbar">
     <div class="roundbox">R${state.round}/${state.totalRounds} · <span class="ansagen ${state.bidMode==='offen' && bidsSum>(state.cardsThisRound || state.round)?'over':''}">${ansagenText}</span></div>
-    <div class="trumpbox ${choosing?'choice':''}">${trumpDisplayId?`<img src="${cardImg(trumpDisplayId)}" alt="${esc(trumpLabel)}">`:''}
-      <span>${esc(trumpLabel)}</span></div>
+    ${trumpDisplayId
+      ? `<button type="button" class="trumpbox zoomable ${choosing?'choice':''}" data-zoom-card="${trumpDisplayId}" data-zoom-owner="Trumpfkarte" aria-label="Trumpfkarte groß ansehen"><img src="${cardImg(trumpDisplayId)}" alt="${esc(trumpLabel)}"><span>${esc(trumpLabel)}</span></button>`
+      : `<div class="trumpbox"><span>${esc(trumpLabel)}</span></div>`}
     <button class="iconbtn" id="scores" title="Punkte">🏆</button>
     <button class="iconbtn" id="lasttrick" title="Letzter Stich" aria-label="Letzter Stich"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="11" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" transform="rotate(8 13.5 10.5)"/><rect x="4" y="6" width="11" height="15" rx="2" fill="#241b0d" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 10.2a3.4 3.4 0 1 1-3 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6.2 11.2l3.2 3.6 3.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(-.6 -.4)"/></svg></button>
     <button class="iconbtn" id="rules" title="Regeln">📖</button>
     <button class="iconbtn pause" id="pause" title="${state.paused?'Weiter':'Pause'}" aria-label="${state.paused?'Weiter':'Pause'}">${state.paused?'▶':'⏸'}</button>
     <button class="iconbtn quit" id="quit" title="Spiel beenden">✕</button>
   </div>
+  ${(state.einfarbig || state.grossmagier) ? `<div class="mode-strip">${[
+      state.einfarbig ? '⚠ Einfarben-Fluch aktiv – nur der Zahlenwert zählt' : null,
+      state.grossmagier ? 'Großmagier-Modus aktiv' : null].filter(Boolean).join(' · ')}</div>` : ''}
   <div class="table players-${n}">`;
   if (state.pot) html += `<div class="pot">🌫 Nebel-Pott: ${state.pot}</div>`;
   if (state.paused) html += `<div class="pause-overlay"><div class="pause-box">
@@ -668,12 +673,12 @@ function renderGame() {
       const winner = state.phase==='trickEnd' && state.lastTrick && state.lastTrick.winner===p.seat;
       const justPlayed = state.trick.length && state.trick[state.trick.length-1].seat===p.seat && ['playing','trickPause'].includes(state.phase);
       const tag = tableLabel(play.cardId, play);
-      cardHtml = `<div class="seat-card ${winner?'winner':''} ${justPlayed?'just-played':''}"><img src="${cardImg(play.cardId)}" alt="">
-        ${tag?`<div class="choice-tag">${esc(tag)}</div>`:''}${winner?'<div class="crown">👑</div>':''}</div>`;
+      cardHtml = `<button type="button" class="seat-card zoomable ${winner?'winner':''} ${justPlayed?'just-played':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(p.name)} hat gespielt" aria-label="${esc(cardLabel(play.cardId))} von ${esc(p.name)} groß ansehen"><img src="${cardImg(play.cardId)}" alt="">
+        ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}${winner?'<span class="crown">👑</span>':''}</button>`;
     } else if (forehead && p.seat !== state.mySeat && p.hand.length) {
       const tag = tableLabel(p.hand[0]);
-      cardHtml = `<div class="seat-card"><img src="${cardImg(p.hand[0])}" alt="">
-        ${tag?`<div class="choice-tag">${esc(tag)}</div>`:''}</div>`;
+      cardHtml = `<button type="button" class="seat-card zoomable" data-zoom-card="${p.hand[0]}" data-zoom-owner="Stirn-Karte von ${esc(p.name)}" aria-label="Stirn-Karte von ${esc(p.name)} groß ansehen"><img src="${cardImg(p.hand[0])}" alt="">
+        ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}</button>`;
     }
     html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}${cardHtml}</div>`;
   }
@@ -745,9 +750,10 @@ function bindGame() {
     const lt = state.lastTrick;
     if (!lt) return modal('<p>Noch kein Stich gespielt.</p><button class="btn" onclick="closeModal()">Schließen</button>');
     modal(`<h3>Letzter Stich</h3><div class="trick">${lt.plays.map(play=>`
-      <div class="slot ${lt.winner===play.seat?'winner':''}"><img src="${cardImg(play.cardId)}" alt="">
-      <div class="who">${esc(state.players[play.seat].name)}<br>${esc(cardLabel(play.cardId))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</div></div>`).join('')}</div>
+      <button type="button" class="slot zoomable ${lt.winner===play.seat?'winner':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(state.players[play.seat].name)} hat gespielt" aria-label="${esc(cardLabel(play.cardId))} groß ansehen"><img src="${cardImg(play.cardId)}" alt="">
+      <span class="who">${esc(state.players[play.seat].name)}<br>${esc(cardLabel(play.cardId))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</span></button>`).join('')}</div>
       <button class="btn" onclick="closeModal()">Schließen</button>`);
+    bindZoomCards();
   };
   document.querySelectorAll('[data-trump]').forEach(b=>b.onclick=()=>act({type:'chooseTrump',suit:b.dataset.trump}));
   document.querySelectorAll('[data-bid]').forEach(b=>b.onclick=()=>act({type:'bid',n:+b.dataset.bid}));
@@ -763,6 +769,7 @@ function bindGame() {
   const nx=$('#next'); if (nx) nx.onclick=()=>act({type:'nextRound'});
   const ag=$('#again'); if (ag) ag.onclick=()=>leaveGame(false);
   document.querySelectorAll('[data-card]').forEach(b=>b.onclick=()=>handTap(b.dataset.card));
+  bindZoomCards();
   const pb=$('#pause'); if (pb) pb.onclick=()=>act({type:'pause',paused:!state.paused});
   const rb=$('#resume'); if (rb) rb.onclick=()=>act({type:'pause',paused:false});
 }
@@ -810,11 +817,31 @@ function choiceModal(id, title) {
     closeModal(); act({type:'play',cardId:id,choice:b.dataset.playChoice});
   });
 }
-function cardZoom(id, why) {
-  modal(`<img class="big" src="${cardImg(id)}" alt=""><h3>${esc(cardLabel(id))}</h3>
-    <p class="card-info">${esc(cardInfo(id))}</p>
+// Großansicht für Hand-, Tisch-, Stirn- und Trumpfkarten. Das Modal liegt
+// über dem Spiel; Polling/Ansagen laufen dahinter weiter, Schließen per
+// ✕, Schließen-Button oder Antippen daneben.
+function cardZoom(id, why, owner) {
+  const c = CARDS[id];
+  const special = c && c.kind !== 'suit'; // Magier, Gaukler, alle Sonderkarten
+  modal(`<button type="button" class="modal-x" onclick="closeModal()" aria-label="Schließen">✕</button>
+    <img class="big" src="${cardImg(id)}" alt=""><h3>${esc(cardLabel(id))}</h3>
+    ${owner?`<p class="card-owner">${esc(owner)}</p>`:''}
     ${why?`<p class="card-why">${esc(why)}</p>`:''}
-    <button class="btn secondary" onclick="closeModal()">Schließen</button>`);
+    ${special
+      ? `<button type="button" class="btn secondary" id="special-rule-btn">Spezialregel</button>
+         <p class="card-info hidden" id="special-rule">${esc(cardInfo(id))}</p>`
+      : `<p class="card-info">${esc(cardInfo(id))}</p>`}
+    <button class="btn secondary" onclick="closeModal()">Schließen</button>`, 'card-zoom');
+  const btn = $('#special-rule-btn');
+  if (btn) btn.onclick = () => {
+    const rule = $('#special-rule');
+    const show = rule.classList.toggle('hidden') === false;
+    btn.textContent = show ? 'Spezialregel ausblenden' : 'Spezialregel';
+  };
+}
+function bindZoomCards() {
+  document.querySelectorAll('[data-zoom-card]').forEach(b => b.onclick = () =>
+    cardZoom(b.dataset.zoomCard, '', b.dataset.zoomOwner || ''));
 }
 
 // ---------- Intro (nur Startseite, nicht bei Einladungslink) ----------
