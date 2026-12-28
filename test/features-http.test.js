@@ -19,7 +19,7 @@ const server=require('../server');
  const em=await post(`/api/tables/${daily.tableId}/action`,{token:daily.token,type:'emote',emoteId:'gg'});
  assert.strictEqual(em.emotes.length,1);
  const ach=await get('/api/achievements?profileId=p-http-1');
- assert.strictEqual(ach.achievements.length,12);
+ assert.strictEqual(ach.achievements.length,28);
  const day=await get('/api/daily'); assert.ok(day.date);
  // Turnier + Revanche: Tisch künstlich beenden
  const h=await post('/api/tables',{name:'Dennis',profile:prof,playerCount:4,rounds:5,mode:'basis',seriesGames:2});

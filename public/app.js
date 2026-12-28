@@ -351,14 +351,16 @@ const AVATARS = [
   ['rot-13','Phönix'],['blau-13','Leviathan'],['gruen-13','Baumriese'],['gelb-13','Riesenadler'],
 ];
 const PROFILE_TITLES = ['Schattenwanderer','Bannkreis-Novize','Stichjäger','Nebelkind',
-  'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke',
-  'Erster Sieger','Präzisionsmagier','Bombenleger','Drachentöter','Bannbrecher','Tagesheld','Turniermeister'];
+  'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke'];
+const UNLOCK_TITLES = ['Erster Sieger','Präzisionsmagier','Bombenleger','Drachentöter','Bannbrecher','Tagesheld','Turniermeister',
+  'Feuerlauf','Unaufhaltsamer','Schattensturm','Pechvogel','Grabwanderer','Untoter','Schattenkönig','Herr der Schatten',
+  'Menschenjäger','Duellmeister','Meisterbrecher','Großmagier-Schreck','Ansage-Orakel','Schicksalsleser','Stammgast','Burgherr'];
 const CARD_BACKS = [
-  ['standard','Shadowtrick','/cards/rueckseite-shadowtrick.webp'],['drache','Drache','/cards/sonder-drache.webp'],
-  ['fee','Fee','/cards/sonder-fee.webp'],['werwolf','Werwolf','/cards/sonder-werwolf.webp'],
-  ['bannkreis','Bannkreis','/cards/sonder-bannkreis.webp'],['phoenix','Phönix','/cards/rot-13.webp'],
-  ['leviathan','Leviathan','/cards/blau-13.webp'],['baumriese','Baumriese','/cards/gruen-13.webp'],
-  ['riesenadler','Riesenadler','/cards/gelb-13.webp']];
+  ['standard','Shadowtrick','/cards/rueckseite-shadowtrick.webp'],['drache','Drachen-Schwarz','/cards/rueck-drachen-schwarz.webp'],
+  ['fee','Fee-Silber','/cards/rueck-fee-silber.webp'],['werwolf','Werwolf-Mond','/cards/rueck-werwolf-mond.webp'],
+  ['bannkreis','Bannkreis-Gold','/cards/rueck-bannkreis-gold.webp'],['phoenix','Glut','/cards/rueck-glut.webp'],
+  ['leviathan','Tiefsee','/cards/rueck-tiefsee.webp'],['baumriese','Wald','/cards/rueck-wald.webp'],
+  ['riesenadler','Wüste','/cards/rueck-wueste.webp']];
 const cardBackImg = id => (CARD_BACKS.find(x=>x[0]===id)||CARD_BACKS[0])[2];
 const EMOTES = [['gl','🍀','Viel Glück!'],['stark','💪','Stark!'],['aua','😖','Aua!'],['haha','😂','Haha!'],
   ['denk','🤔','Hmm …'],['wow','😲','Wow!'],['drache','🐉','Drache!'],['nebel','🌫️','Nebel!'],
@@ -380,7 +382,7 @@ function getProfile() {
     name: (localStorage.getItem('wiz-name') || '').trim(),
     avatar: AVATARS.some(a => a[0] === avatar) ? avatar : 'rot-zauberer',
     avatarImg: validAvatarImg(avatarImg) ? avatarImg : '',
-    title: PROFILE_TITLES.includes(title) ? title : PROFILE_TITLES[0],
+    title: (PROFILE_TITLES.includes(title) || UNLOCK_TITLES.includes(title)) ? title : PROFILE_TITLES[0],
     color: PROFILE_COLORS.includes(color) ? color : PROFILE_COLORS[0],
     cardBack: CARD_BACKS.some(x=>x[0]===cardBack) ? cardBack : 'standard',
   };
@@ -1108,11 +1110,10 @@ function mainMenu() {
       <div class="menu-grid">
         <button class="btn main-btn" id="menu-profile">👤 Profil</button>
         <button class="btn main-btn" id="menu-ranking">🏆 Rangliste</button>
-        <button class="btn main-btn" id="menu-scan">📷 QR-Code scannen</button>
+        <button class="btn main-btn" id="menu-friends">👥 Freunde <span id="friends-online" class="online-count"></span></button>
         <button class="btn main-btn" id="menu-tutorial">🎓 Tutorial spielen</button>
         <button class="btn main-btn" id="menu-daily">📅 Tages-Challenge</button>
         <button class="btn main-btn" id="menu-achievements">✨ Erfolge</button>
-        <button class="btn main-btn" id="menu-friends">👥 Freunde</button>
         <button class="btn main-btn" id="menu-rules">📖 Regeln</button>
         <button class="btn main-btn" id="menu-options">⚙ Optionen</button>
       </div>
@@ -1122,7 +1123,6 @@ function mainMenu() {
   $('#menu-play').onclick = setupMenu;
   $('#menu-profile').onclick = profileMenu;
   $('#menu-ranking').onclick = () => rankingMenu('online');
-  $('#menu-scan').onclick = openQrScanner;
   $('#menu-tutorial').onclick = startTutorial;
   $('#menu-daily').onclick = dailyMenu;
   $('#menu-achievements').onclick = achievementsMenu;
@@ -1135,6 +1135,11 @@ function mainMenu() {
   updateInstallButton();
   enterScreen('main');
   startPresence();
+  api('/api/friends?profileId='+encodeURIComponent(getProfile().id)).then(d=>{
+    const el=$('#friends-online'); if(!el) return;
+    const on=(d.friends||[]).filter(f=>f.online).length;
+    el.textContent = on ? '· '+on+' online' : '';
+  }).catch(()=>{});
   checkSavedTable();
 }
 
@@ -1220,8 +1225,9 @@ function profileEditMenu(isNew) {
       <div class="avatar-grid">${AVATARS.map(([id,label])=>`
         <button type="button" class="avatar-btn" data-avatar="${id}" title="${esc(label)}" aria-label="Avatar ${esc(label)}">${avatarHtml(id, draft.color)}</button>`).join('')}
       </div>
-      <label>Titel</label>
+      <label>Titel (besondere Titel durch Erfolge freischalten)</label>
       <select id="prof-title">${PROFILE_TITLES.map(t=>`<option ${t===draft.title?'selected':''}>${t}</option>`).join('')}</select>
+      <div class="hint" id="prof-title-hint">Freigeschaltete Titel erscheinen hier zur Auswahl, gesperrte mit Bedingung.</div>
       <label>Kartenrücken (durch Erfolge freischalten)</label>
       <div class="cardback-grid" id="cardback-grid"></div>
       <label>Farbe</label>
@@ -1244,6 +1250,12 @@ function profileEditMenu(isNew) {
   renderBacks();
   api('/api/achievements?profileId='+encodeURIComponent(draft.id)).then(d=>{
     unlockedBacks = d.unlockedCardBacks || unlockedBacks; renderBacks();
+    const sel = $('#prof-title'); if (!sel) return;
+    const titles = d.titles || [];
+    sel.innerHTML = PROFILE_TITLES.map(t=>`<option ${t===draft.title?'selected':''}>${t}</option>`).join('')
+      + titles.map(x=>`<option value="${esc(x.title)}" ${x.title===draft.title?'selected':''} ${x.unlocked?'':'disabled'}>${x.unlocked?'✨':'🔒'} ${esc(x.title)}${x.unlocked?'':' – '+esc(x.desc)}</option>`).join('');
+    const hint = $('#prof-title-hint');
+    if (hint) hint.textContent = titles.filter(x=>x.unlocked).length + ' von ' + titles.length + ' besonderen Titeln freigeschaltet.';
   }).catch(()=>{});
   const refresh = () => {
     $('#profile-head').innerHTML = `${avatarHtml(draft.avatar, draft.color, 'big', draft.avatarImg)}
@@ -1266,7 +1278,7 @@ function profileEditMenu(isNew) {
   document.querySelectorAll('[data-color]').forEach(b => b.onclick = () => { draft.color = b.dataset.color; refresh(); });
   $('#prof-selfie').onclick = () => openSelfieCamera(img => {
     draft.avatarImg = img;
-    $('#prof-selfie-hint').textContent = '✓ Selfie-Avatar übernommen.';
+    $('#prof-selfie-hint').textContent = '✓ Selfie-Avatar übernommen – automatisch im Shadowtrick-Look.';
     refresh();
   });
   $('#prof-gallery').onclick = () => { const i = $('#prof-file'); i.value = ''; i.click(); };
@@ -1276,7 +1288,7 @@ function profileEditMenu(isNew) {
     if (!f) return;
     try {
       draft.avatarImg = await imageFileToAvatar(f);
-      $('#prof-selfie-hint').textContent = '✓ Bild als Avatar übernommen.';
+      $('#prof-selfie-hint').textContent = '✓ Bild als Avatar übernommen – automatisch im Shadowtrick-Look.';
       $('#prof-err').textContent = '';
       refresh();
     } catch { $('#prof-err').textContent = 'Bild konnte nicht gelesen werden. Versuch ein anderes Bild oder ein Selfie.'; }
@@ -1294,10 +1306,53 @@ let selfieStream = null;
 function stopSelfieCamera() {
   if (selfieStream) { selfieStream.getTracks().forEach(t => t.stop()); selfieStream = null; }
 }
-function cropToAvatar(source, w, h) {
+// Automatischer SHADOWTRICK-Filter: dunkler, mehr Kontrast, warm-golden,
+// fester düsterer Hintergrund, Gesicht per weicher Ellipsen-Maske freigestellt.
+let avatarBgPromise = null;
+function loadAvatarBg() {
+  if (!avatarBgPromise) avatarBgPromise = new Promise(res => {
+    const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null);
+    i.src = '/menu-bg.webp';
+  });
+  return avatarBgPromise;
+}
+async function cropToAvatar(source, w, h) {
   const size = Math.min(w, h), c = document.createElement('canvas');
   c.width = 256; c.height = 256;
-  c.getContext('2d').drawImage(source, (w - size) / 2, (h - size) / 2, size, size, 0, 0, 256, 256);
+  const x = c.getContext('2d');
+  // Fester düsterer Hintergrund (Menü-Artwork), stark abgedunkelt.
+  x.fillStyle = '#0a0806'; x.fillRect(0, 0, 256, 256);
+  const bg = await loadAvatarBg();
+  if (bg) {
+    x.save(); x.filter = 'brightness(0.55) saturate(0.8) contrast(1.1)';
+    const bs = Math.min(bg.naturalWidth, bg.naturalHeight);
+    x.drawImage(bg, (bg.naturalWidth - bs) / 2, (bg.naturalHeight - bs) / 2, bs, bs, 0, 0, 256, 256);
+    x.restore();
+  }
+  // Foto gefiltert auf eigene Ebene, Ränder weich in den Hintergrund auslaufen.
+  const p = document.createElement('canvas'); p.width = 256; p.height = 256;
+  const px = p.getContext('2d');
+  px.filter = 'brightness(0.92) contrast(1.22) saturate(0.78) sepia(0.28)';
+  px.drawImage(source, (w - size) / 2, (h - size) / 2, size, size, 0, 0, 256, 256);
+  px.filter = 'none';
+  // Weiche Ellipsen-Maske ums Gesicht (Näherung an Hintergrund-Entfernung).
+  px.globalCompositeOperation = 'destination-in';
+  const mask = px.createRadialGradient(128, 118, 40, 128, 128, 138);
+  mask.addColorStop(0, 'rgba(0,0,0,1)');
+  mask.addColorStop(0.72, 'rgba(0,0,0,1)');
+  mask.addColorStop(1, 'rgba(0,0,0,0)');
+  px.fillStyle = mask;
+  px.save(); px.translate(128, 128); px.scale(0.88, 1.05); px.translate(-128, -128);
+  px.fillRect(-40, -40, 336, 336); px.restore();
+  x.drawImage(p, 0, 0);
+  // Vignette + goldener Ring.
+  const vig = x.createRadialGradient(128, 128, 90, 128, 128, 182);
+  vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(0,0,0,0.55)');
+  x.fillStyle = vig; x.fillRect(0, 0, 256, 256);
+  x.strokeStyle = 'rgba(201,162,75,0.95)'; x.lineWidth = 7;
+  x.beginPath(); x.arc(128, 128, 123, 0, Math.PI * 2); x.stroke();
+  x.strokeStyle = 'rgba(80,60,25,0.9)'; x.lineWidth = 2;
+  x.beginPath(); x.arc(128, 128, 117, 0, Math.PI * 2); x.stroke();
   let q = 0.82, url = c.toDataURL('image/jpeg', q);
   while (url.length > 80000 && q > 0.3) { q -= 0.15; url = c.toDataURL('image/jpeg', q); }
   return url;
@@ -1305,14 +1360,14 @@ function cropToAvatar(source, w, h) {
 async function imageFileToAvatar(file) {
   try {
     const bmp = await createImageBitmap(file);
-    return cropToAvatar(bmp, bmp.width, bmp.height);
+    return await cropToAvatar(bmp, bmp.width, bmp.height);
   } catch {
     const url = URL.createObjectURL(file);
     try {
       const img = await new Promise((res, rej) => {
         const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url;
       });
-      return cropToAvatar(img, img.naturalWidth, img.naturalHeight);
+      return await cropToAvatar(img, img.naturalWidth, img.naturalHeight);
     } finally { URL.revokeObjectURL(url); }
   }
 }
@@ -1372,9 +1427,9 @@ async function openSelfieCamera(onDone) {
   status('Bereit – lächeln!');
   const shot = $('#selfie-shot');
   shot.disabled = false;
-  shot.onclick = () => {
+  shot.onclick = async () => {
     if (!video.videoWidth) return;
-    const img = cropToAvatar(video, video.videoWidth, video.videoHeight);
+    const img = await cropToAvatar(video, video.videoWidth, video.videoHeight);
     stopSelfieCamera(); closeModal();
     onDone(img);
   };
@@ -2342,7 +2397,7 @@ function showIntro() {
   el.innerHTML = `<div class="intro-bg"></div><div class="intro-shade"></div>
     <div class="intro-fog fog-a"></div><div class="intro-fog fog-b"></div>${sparks}
     <div class="intro-center">
-      <div class="intro-ring"><img class="intro-logo" src="/cards/rueckseite-shadowtrick.webp" alt=""></div>
+      <div class="intro-ring"><img class="intro-logo" src="${cardBackImg(getProfile().cardBack)}" alt=""></div>
       <div class="intro-title">SHADOWTRICK</div>
       <div class="intro-sub">Das dunkle Stichspiel</div>
     </div>

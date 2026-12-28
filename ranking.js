@@ -12,17 +12,33 @@ const DIFFICULTY_BONUS = { lehrling: 0, schatten: 50, bannkreis: 100 };
 
 const ACHIEVEMENTS = [
   { id:'first-win', icon:'🏆', name:'Erster Sieg', desc:'Gewinne dein erstes Spiel.', reward:'Titel „Erster Sieger“', title:'Erster Sieger' },
-  { id:'exact-10', icon:'🎯', name:'Präzisionsmagier', desc:'Sage 10 Stiche an und triff genau.', reward:'Titel „Präzisionsmagier“ + Kartenrücken Phönix', title:'Präzisionsmagier', cardBack:'phoenix' },
+  { id:'exact-10', icon:'🎯', name:'Präzisionsmagier', desc:'Sage 10 Stiche an und triff genau.', reward:'Titel „Präzisionsmagier“ + Kartenrücken Glut', title:'Präzisionsmagier', cardBack:'phoenix' },
   { id:'bombe-last', icon:'💣', name:'Bombenleger', desc:'Sprenge mit der Bombe den letzten Stich einer Runde.', reward:'Titel „Bombenleger“', title:'Bombenleger' },
-  { id:'bann-drache', icon:'⛔', name:'Bannbrecher', desc:'Zerstöre einen Drachen mit dem Bannkreis.', reward:'Titel „Bannbrecher“ + Kartenrücken Bannkreis', title:'Bannbrecher', cardBack:'bannkreis' },
-  { id:'fee-drache', icon:'🧚', name:'Drachentöter', desc:'Schlage den Drachen mit der Fee.', reward:'Titel „Drachentöter“ + Kartenrücken Drache', title:'Drachentöter', cardBack:'drache' },
-  { id:'umkehr-win', icon:'👑', name:'Gauklerkönig', desc:'Gewinne einen Stich als Gaukler durch Umkehr.', reward:'Kartenrücken Fee', cardBack:'fee' },
-  { id:'nebel-pot', icon:'🌫️', name:'Nebelräuber', desc:'Gewinne einen Nebel-Pott.', reward:'Kartenrücken Werwolf', cardBack:'werwolf' },
-  { id:'exact-zero', icon:'🕳️', name:'Nullnummer', desc:'Sage 0 Stiche an und triff genau.', reward:'Kartenrücken Leviathan', cardBack:'leviathan' },
-  { id:'exact-5', icon:'✨', name:'Sichere Hand', desc:'Triff in einem Spiel 5 Ansagen genau.', reward:'Kartenrücken Baumriese', cardBack:'baumriese' },
-  { id:'wins-10', icon:'⚔️', name:'Schattenlegende', desc:'Gewinne 10 Spiele.', reward:'Kartenrücken Riesenadler', cardBack:'riesenadler' },
+  { id:'bann-drache', icon:'⛔', name:'Bannbrecher', desc:'Zerstöre einen Drachen mit dem Bannkreis.', reward:'Titel „Bannbrecher“ + Kartenrücken Bannkreis-Gold', title:'Bannbrecher', cardBack:'bannkreis' },
+  { id:'fee-drache', icon:'🧚', name:'Drachentöter', desc:'Schlage den Drachen mit der Fee.', reward:'Titel „Drachentöter“ + Kartenrücken Drachen-Schwarz', title:'Drachentöter', cardBack:'drache' },
+  { id:'umkehr-win', icon:'👑', name:'Gauklerkönig', desc:'Gewinne einen Stich als Gaukler durch Umkehr.', reward:'Kartenrücken Fee-Silber', cardBack:'fee' },
+  { id:'nebel-pot', icon:'🌫️', name:'Nebelräuber', desc:'Gewinne einen Nebel-Pott.', reward:'Kartenrücken Werwolf-Mond', cardBack:'werwolf' },
+  { id:'exact-zero', icon:'🕳️', name:'Nullnummer', desc:'Sage 0 Stiche an und triff genau.', reward:'Kartenrücken Tiefsee', cardBack:'leviathan' },
+  { id:'exact-5', icon:'✨', name:'Sichere Hand', desc:'Triff in einem Spiel 5 Ansagen genau.', reward:'Kartenrücken Wald', cardBack:'baumriese' },
+  { id:'wins-10', icon:'⚔️', name:'Schattenlegende', desc:'Gewinne 10 Spiele.', reward:'Kartenrücken Wüste', cardBack:'riesenadler' },
   { id:'daily-win', icon:'📅', name:'Tagesheld', desc:'Gewinne die tägliche Herausforderung.', reward:'Titel „Tagesheld“', title:'Tagesheld' },
   { id:'series-win', icon:'🏟️', name:'Turniermeister', desc:'Gewinne eine Turnierserie.', reward:'Titel „Turniermeister“', title:'Turniermeister' },
+  { id:'streak-3', icon:'🔥', name:'Siegesserie', desc:'Gewinne 3 Spiele in Folge.', reward:'Titel „Feuerlauf“', title:'Feuerlauf' },
+  { id:'streak-5', icon:'🌋', name:'Unaufhaltsam', desc:'Gewinne 5 Spiele in Folge.', reward:'Titel „Unaufhaltsamer“', title:'Unaufhaltsamer' },
+  { id:'streak-10', icon:'☄️', name:'Schattensturm', desc:'Gewinne 10 Spiele in Folge.', reward:'Titel „Schattensturm“', title:'Schattensturm' },
+  { id:'loss-3', icon:'🕯️', name:'Pechsträhne', desc:'Verliere 3 Spiele in Folge.', reward:'Titel „Pechvogel“', title:'Pechvogel' },
+  { id:'loss-5', icon:'⚰️', name:'Grabesruhe', desc:'Verliere 5 Spiele in Folge.', reward:'Titel „Grabwanderer“', title:'Grabwanderer' },
+  { id:'loss-10', icon:'💀', name:'Untot', desc:'Verliere 10 Spiele in Folge und spiel trotzdem weiter.', reward:'Titel „Untoter“', title:'Untoter' },
+  { id:'wins-25', icon:'👑', name:'Schattenkönig', desc:'Gewinne 25 Spiele.', reward:'Titel „Schattenkönig“', title:'Schattenkönig' },
+  { id:'wins-50', icon:'🌑', name:'Herr der Schatten', desc:'Gewinne 50 Spiele.', reward:'Titel „Herr der Schatten“', title:'Herr der Schatten' },
+  { id:'online-5', icon:'🌐', name:'Menschenjäger', desc:'Gewinne 5 Online-Spiele gegen Menschen.', reward:'Titel „Menschenjäger“', title:'Menschenjäger' },
+  { id:'online-15', icon:'🗡️', name:'Duellmeister', desc:'Gewinne 15 Online-Spiele gegen Menschen.', reward:'Titel „Duellmeister“', title:'Duellmeister' },
+  { id:'bannkreis-3', icon:'⛔', name:'Meisterbrecher', desc:'Gewinne 3 Spiele gegen Bannkreis-Meister-Bots.', reward:'Titel „Meisterbrecher“', title:'Meisterbrecher' },
+  { id:'bannkreis-10', icon:'🔮', name:'Großmagier-Schreck', desc:'Gewinne 10 Spiele gegen Bannkreis-Meister-Bots.', reward:'Titel „Großmagier-Schreck“', title:'Großmagier-Schreck' },
+  { id:'exact-25', icon:'🎯', name:'Ansage-Orakel', desc:'Triff insgesamt 25 Ansagen genau.', reward:'Titel „Ansage-Orakel“', title:'Ansage-Orakel' },
+  { id:'exact-100', icon:'🧿', name:'Schicksalsleser', desc:'Triff insgesamt 100 Ansagen genau.', reward:'Titel „Schicksalsleser“', title:'Schicksalsleser' },
+  { id:'games-25', icon:'🃏', name:'Stammgast', desc:'Spiele 25 Spiele.', reward:'Titel „Stammgast“', title:'Stammgast' },
+  { id:'games-100', icon:'🏰', name:'Burgherr', desc:'Spiele 100 Spiele.', reward:'Titel „Burgherr“', title:'Burgherr' },
 ];
 function emptyStore() { return { players: {}, countedGames: {}, daily: {}, friends: {}, invites: [], presence: {} }; }
 function ensureStore(store) {
@@ -96,6 +112,27 @@ function evaluateAchievements(store, t, opts = {}) {
     if (tot.wins >= 10) unlock(prof,'wins-10',fresh);
     if (t.daily && won) unlock(prof,'daily-win',fresh);
     if (opts.seriesWinnerId && opts.seriesWinnerId === p.profileId) unlock(prof,'series-win',fresh);
+    prof.counters = prof.counters || {};
+    if (!t.daily) prof.counters.exactRounds = (prof.counters.exactRounds||0) + (st.exactRounds||0);
+    const cats = prof.categories || {};
+    const bestStreak = Math.max(0, ...Object.values(cats).map(c=>c.bestStreak||0));
+    const bestLoss = Math.max(0, ...Object.values(cats).map(c=>c.bestLossStreak||0));
+    if (bestStreak >= 3) unlock(prof,'streak-3',fresh);
+    if (bestStreak >= 5) unlock(prof,'streak-5',fresh);
+    if (bestStreak >= 10) unlock(prof,'streak-10',fresh);
+    if (bestLoss >= 3) unlock(prof,'loss-3',fresh);
+    if (bestLoss >= 5) unlock(prof,'loss-5',fresh);
+    if (bestLoss >= 10) unlock(prof,'loss-10',fresh);
+    if (tot.wins >= 25) unlock(prof,'wins-25',fresh);
+    if (tot.wins >= 50) unlock(prof,'wins-50',fresh);
+    if (((cats.online||{}).wins||0) >= 5) unlock(prof,'online-5',fresh);
+    if (((cats.online||{}).wins||0) >= 15) unlock(prof,'online-15',fresh);
+    if (((cats['bots-bannkreis']||{}).wins||0) >= 3) unlock(prof,'bannkreis-3',fresh);
+    if (((cats['bots-bannkreis']||{}).wins||0) >= 10) unlock(prof,'bannkreis-10',fresh);
+    if ((prof.counters.exactRounds||0) >= 25) unlock(prof,'exact-25',fresh);
+    if ((prof.counters.exactRounds||0) >= 100) unlock(prof,'exact-100',fresh);
+    if (tot.games >= 25) unlock(prof,'games-25',fresh);
+    if (tot.games >= 100) unlock(prof,'games-100',fresh);
     if (fresh.length) result.push({ seat:p.seat, profileId:p.profileId, unlocked:fresh });
   }
   return result;
@@ -130,6 +167,7 @@ function achievementsFor(store, profileId) {
   const unlocked = p.achievements || {};
   return { achievements: ACHIEVEMENTS.map(a=>({ ...a, unlocked:!!unlocked[a.id], unlockedAt:unlocked[a.id]||null })),
     unlockedTitles: ACHIEVEMENTS.filter(a=>a.title&&unlocked[a.id]).map(a=>a.title),
+    titles: ACHIEVEMENTS.filter(a=>a.title).map(a=>({ title:a.title, desc:a.desc, unlocked:!!unlocked[a.id] })),
     unlockedCardBacks: ['standard', ...ACHIEVEMENTS.filter(a=>a.cardBack&&unlocked[a.id]).map(a=>a.cardBack)] };
 }
 function publicProfile(store, id) {
@@ -188,8 +226,9 @@ function recordGame(store, t) {
     st.games += 1;
     const won = (p.score || 0) === top;
     if (won) { st.wins += 1; st.points += points; st.streak = (st.streak || 0) + 1;
-      st.bestStreak = Math.max(st.bestStreak || 0, st.streak); }
-    else st.streak = 0;
+      st.bestStreak = Math.max(st.bestStreak || 0, st.streak); st.lossStreak = 0; }
+    else { st.streak = 0; st.lossStreak = (st.lossStreak || 0) + 1;
+      st.bestLossStreak = Math.max(st.bestLossStreak || 0, st.lossStreak); }
     awards.push({ seat: p.seat, profileId: p.profileId, won, points: won ? points : 0 });
   }
   store.countedGames[t.id] = Date.now();

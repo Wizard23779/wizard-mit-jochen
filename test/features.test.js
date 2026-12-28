@@ -79,3 +79,20 @@ assert.strictEqual(dailyHands('x').rounds, 8);
   assert.ok(!app.includes('Ansagen. Stiche. Sonderkarten.'), 'Banner-Satz muss raus sein');
 }
 console.log('features.test.js OK');
+
+// Titel-Freischaltung: Serien, Niederlagen, Abstufungen.
+{
+  const R = require('../ranking');
+  const store = R.emptyStore();
+  const mk = (id, won) => ({ id, phase:'gameEnd', difficulty:'bannkreis', playerCount:4, totalRounds:8,
+    players:[{seat:0,claimed:true,isBot:false,profileId:'p1',name:'Dennis',score:won?100:0,stats:{exactRounds:5}},
+      {seat:1,claimed:true,isBot:true,score:won?0:100}] });
+  for (let i=0;i<3;i++) R.recordGame(store, mk('g'+i, true));
+  let a = R.achievementsFor(store,'p1');
+  if (!a.unlockedTitles.includes('Feuerlauf')) throw new Error('Feuerlauf nicht freigeschaltet');
+  if (!a.titles.some(t=>t.title==='Untoter' && !t.unlocked && t.desc.includes('10'))) throw new Error('Titel-Bedingung fehlt');
+  for (let i=0;i<3;i++) R.recordGame(store, mk('l'+i, false));
+  a = R.achievementsFor(store,'p1');
+  if (!a.unlockedTitles.includes('Pechvogel')) throw new Error('Pechvogel nicht freigeschaltet');
+  console.log('features.test.js Titel-Freischaltung OK');
+}

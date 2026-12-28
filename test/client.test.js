@@ -129,7 +129,7 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v43'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v44'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
@@ -173,7 +173,7 @@ assert.ok(css.includes('.iconbtn.quit'), 'Beenden-Button-Stil fehlt');
 console.log('OK Client: Handy-Zurück abgefangen (Stapel/Dialog/Ebene, kein Hauptmenü-Dialog)');
 
 // QR-Scanner im Hauptmenü + Install-Button nur im Browser
-for (const marker of ['📷 QR-Code scannen', 'id="menu-scan"', 'function openQrScanner',
+for (const marker of ['function openQrScanner', 'id="menu-friends"', 'friends-online',
   'function stopQrScanner', 'function qrTableIdFromText', 'BarcodeDetector',
   'getUserMedia', 'facingMode', '/jsqr.js', 'window.jsQR',
   'Kamera-Berechtigung abgelehnt', 'kein Shadowtrick-Einladungscode',
@@ -213,3 +213,22 @@ for (const marker of ['selfie-retry', 'selfie-settings', 'Einstellungen öffnen'
   'Berechtigungen → Kamera → Zulassen'])
   assert.ok(appJs.includes(marker), `Selfie-Rechte-Marker fehlt: ${marker}`);
 console.log('OK Client: Selfie-Rechte mit Einstellungen-Button und Retry');
+
+// Automatischer Selfie-Filter: düsterer Hintergrund, Kontrast, Goldring.
+for (const marker of ['loadAvatarBg', 'menu-bg.webp', 'contrast(1.22)', 'destination-in',
+  'automatisch im Shadowtrick-Look'])
+  assert.ok(appJs.includes(marker), `Selfie-Filter-Marker fehlt: ${marker}`);
+console.log('OK Client: Automatischer Selfie-Filter');
+
+// Neue eigene Kartenrücken-Designs statt echter Kartenmotive.
+for (const marker of ['rueck-drachen-schwarz.webp','rueck-bannkreis-gold.webp','rueck-glut.webp',
+  'rueck-tiefsee.webp','Drachen-Schwarz','Bannkreis-Gold'])
+  assert.ok(appJs.includes(marker), `Kartenrücken-Marker fehlt: ${marker}`);
+for (const f of ['rueck-drachen-schwarz.webp','rueck-fee-silber.webp','rueck-werwolf-mond.webp',
+  'rueck-bannkreis-gold.webp','rueck-glut.webp','rueck-tiefsee.webp','rueck-wald.webp','rueck-wueste.webp']) {
+  const st = fs.statSync(path.join(__dirname, '..', 'public', 'cards', f));
+  assert.ok(st.size > 5000, `${f} zu klein: ${st.size}`);
+}
+console.log('OK Client: Neue Kartenrücken-Designs');
+assert.ok(!appJs.includes('id="menu-scan"'), 'QR-Scanner-Button noch im Hauptmenü');
+console.log('OK Client: Freunde statt QR-Scanner im Hauptmenü');
