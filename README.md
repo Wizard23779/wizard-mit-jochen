@@ -55,8 +55,9 @@ GitHub-Repository mit diesem Ordner.
 
 ## Was noch fehlt / offene Punkte
 - Hosting-Konto (Render o. ä.) + GitHub-Repository – Schritte oben.
-- Spielstände nur im RAM (keine Datenbank): für Spieleabende reicht das,
-  nach Server-Neustart sind Tische weg.
+- Spielstände (Tische) nur im RAM + Datei-Sicherung: für Spieleabende
+  reicht das. Der Ranking-/Fortschritts-Store kann dagegen per
+  `DATABASE_URL` Deploy-fest in Neon Postgres liegen (siehe unten).
 - Kein Login: Wer den Einladungslink hat, kann Platz nehmen. Link nur an
   Mitspieler schicken.
 - Name, Kartenbilder, Texte und Zusatz-Sonderkarten sind eigene
@@ -86,7 +87,23 @@ Profil) hängen an der stabilen Profil-ID im Browser (localStorage,
 
 Grenze: Auf einem ganz neuen Gerät ohne lokale Sicherung und ohne
 Server-Datei gibt es nichts zum Wiederherstellen – dafür ist die
-Mail-Kopplung vorbereitet:
+Mail-Kopplung vorbereitet (und es gibt Stufe 4, die Datenbank):
+
+4. **Externe Datenbank (Neon Postgres, Deploy-fest):** Ist die
+   Umgebungsvariable `DATABASE_URL` gesetzt, liegt der komplette
+   Ranking-Store (Fortschritt, Profile, Freunde, Einladungen,
+   Lobby-Chat, private Nachrichten, Tages-Challenge) als JSON-Dokument
+   in Postgres (Tabelle `shadowtrick_store`, siehe `db.js`) und
+   überlebt damit Deploys und neue Instanzen. Beim Start legt der
+   Server das Schema an, lädt den Stand aus der DB (sie ist dann
+   führend) und migriert vorhandene Datei-Daten einmalig, wenn die DB
+   noch leer ist. Ohne `DATABASE_URL` läuft alles wie bisher über die
+   Datei; ist die DB nicht erreichbar, fällt der Server automatisch
+   auf die Datei zurück. Einrichtung: kostenloses Projekt auf
+   neon.tech anlegen → dort die Verbindungs-URL kopieren → im
+   Render-Dashboard als Umgebungsvariable `DATABASE_URL` eintragen →
+   Deploy abwarten, fertig. Die Spieltische selbst bleiben wie bisher
+   im RAM/mit Datei-Sicherung (nur der Ranking-Store wandert in die DB).
 
 **Mail-Kopplung (vorbereitet, noch keine Registrierung):** Ein Profil
 kann optional eine E-Mail tragen (`email`, `linkedAt` am Profil,
@@ -99,10 +116,12 @@ die Profil-ID bleibt der Anker – jetzige Tester verlieren nichts.
 
 ## Technik
 - `engine.js` – komplette Spiel-Logik (Regeln, Bots), ohne Abhängigkeiten.
-- `server.js` – Node-Server nur mit Standardbibliothek (+ optional `qrcode`
-  für QR-Codes). Mehrere Tische gleichzeitig, Tisch-ID im Link (`?t=…`),
-  Platz-Token im Browser (localStorage) für Wiedereinstieg, Polling alle
-  0,9 s, Bots im ruhigen 2,6-s-Takt auf dem Server.
+- `server.js` – Node-Server fast nur mit Standardbibliothek (+ optional
+  `qrcode` für QR-Codes). Mehrere Tische gleichzeitig, Tisch-ID im Link
+  (`?t=…`), Platz-Token im Browser (localStorage) für Wiedereinstieg,
+  Polling alle 0,9 s, Bots im ruhigen 2,6-s-Takt auf dem Server.
+- `db.js` – optionale Neon-Postgres-Anbindung für den Ranking-Store
+  (nur mit `DATABASE_URL` aktiv, Treiber `@neondatabase/serverless`).
 - `public/` – Frontend (Vanilla JS), PWA-Manifest + Service Worker,
   Kartenbilder als WebP (512 px, zusammen ca. 2 MB).
 - Hände anderer Spieler werden nie an fremde Geräte geschickt

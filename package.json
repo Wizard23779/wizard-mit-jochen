@@ -2,16 +2,17 @@
   "name": "shadowtrick",
   "version": "1.0.0",
   "private": true,
-  "description": "Shadowtrick \u2013 Das dunkle Stichspiel. Mehrspieler per Einladungslink",
+  "description": "Shadowtrick – Das dunkle Stichspiel. Mehrspieler per Einladungslink",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/engine.test.js && node test/client.test.js && node test/features.test.js && node test/http.test.js && node test/features-http.test.js"
+    "test": "node test/engine.test.js && node test/client.test.js && node test/features.test.js && node test/http.test.js && node test/features-http.test.js && node test/db.test.js"
   },
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
     "qrcode": "^1.5.4"
   }
 }

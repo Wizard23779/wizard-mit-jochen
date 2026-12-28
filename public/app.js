@@ -98,7 +98,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const CARD_IMG_RENAMED = { 'sonder-drache':'sonder-drache-v2', 'sonder-fee':'sonder-fee-v2',
   'sonder-bombe':'sonder-bombe-v2', 'sonder-werwolf':'sonder-werwolf-v2',
   'sonder-jongleur':'sonder-jongleur-v2', 'sonder-wolke':'sonder-wolke-v2',
-  'sonder-gestaltenwandler':'sonder-gestaltenwandler-v3' };
+  'sonder-gestaltenwandler':'sonder-gestaltenwandler-v3',
+  'sonder-bluttrinker':'sonder-bluttrinker-v2', 'sonder-fluchweberin':'sonder-fluchweberin-v2' };
 const cardImg = id => `/cards/${CARD_IMG_RENAMED[id] || id.replace(/-narr$/,'-gaukler').replace(/-zauberer$/,'-magier')}.webp`;
 // Einfarben-Fluch: Nur der Zahlenwert zählt – Zahlenkarten werden deshalb
 // grau gezeigt (Graustufen-Filter), damit keine Farbe mehr zu sehen ist.

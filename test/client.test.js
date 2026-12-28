@@ -180,8 +180,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v76'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=76') && swJs.includes('/style.css?v=76'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v78'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=78') && swJs.includes('/style.css?v=78'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -796,11 +796,17 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   // werden über neue Dateinamen ausgeliefert (Cache-Busting).
   assert.ok(appJs.includes('CARD_IMG_RENAMED'), 'Client: Bild-Mapping für umbenannte Karten fehlt');
   for (const f of ['sonder-drache-v2', 'sonder-fee-v2', 'sonder-bombe-v2', 'sonder-werwolf-v2',
-    'sonder-jongleur-v2', 'sonder-wolke-v2', 'sonder-gestaltenwandler-v3']) {
+    'sonder-jongleur-v2', 'sonder-wolke-v2', 'sonder-gestaltenwandler-v3',
+    'sonder-bluttrinker-v2', 'sonder-fluchweberin-v2']) {
     assert.ok(appJs.includes(`'${f}'`), `Client: neues Kartenbild nicht verdrahtet: ${f}`);
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', 'cards', f + '.webp')),
       `Client: neues Kartenbild fehlt: ${f}.webp`);
   }
+  // Bluttrinker/Fluchweberin hatten falsch beschriftete Werwolf-/Fee-Bilder;
+  // die alten Dateien sind ersetzt und dürfen nicht mehr ausgeliefert werden.
+  for (const f of ['sonder-bluttrinker.webp', 'sonder-fluchweberin.webp'])
+    assert.ok(!fs.existsSync(path.join(__dirname, '..', 'public', 'cards', f)),
+      `Client: altes falsch beschriftetes Kartenbild noch da: ${f}`);
   console.log('OK Client: eigene Karten-/Set-Namen, Rechts-Sweep ohne Marken/Altlasten');
 }
 

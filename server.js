@@ -1,11 +1,13 @@
 'use strict';
-// Eigenständiger Shadowtrick-Server: nur Node-Standardbibliothek (+ optional qrcode).
+// Eigenständiger Shadowtrick-Server: fast nur Node-Standardbibliothek
+// (+ optional qrcode, + Neon-Treiber für die optionale Datenbank).
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const E = require('./engine');
 const R = require('./ranking');
+const DB = require('./db');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -79,13 +81,15 @@ function loadState() {
 // --- Rangliste (serverseitig, atomar in Datei) ---
 // Ehrlich: Render Free hat eine flüchtige Platte – bei Deploy/neuer Instanz
 // kann die Rangliste verloren gehen, wie die Spiel-Sicherung auch.
-// Gegenmaßnahmen in drei Stufen: 1) Rotierende Backup-Dateien (.bak1-3)
-// neben der Hauptdatei, falls die Hauptdatei leer/korrupt wird oder ein
-// leerer Stand sie überschreibt. 2) Beim Laden Fallback-Kette Hauptdatei
-// → Backups (der erste Stand mit Profilen gewinnt). 3) Der eigentliche
-// Schutz gegen Deploy-Verlust ist der Client-Snapshot: Jeder Client
-// sichert seinen Fortschritt lokal und stellt ihn per
-// /api/profile/restore wieder her (siehe ranking.js mergeProgressSnapshot).
+// Gegenmaßnahmen: 1) Rotierende Backup-Dateien (.bak1-3) neben der
+// Hauptdatei, falls die Hauptdatei leer/korrupt wird oder ein leerer
+// Stand sie überschreibt. 2) Beim Laden Fallback-Kette Hauptdatei
+// → Backups (der erste Stand mit Profilen gewinnt). 3) Der Client-
+// Snapshot: Jeder Client sichert seinen Fortschritt lokal und stellt
+// ihn per /api/profile/restore wieder her (siehe ranking.js
+// mergeProgressSnapshot). 4) Mit DATABASE_URL liegt der Store
+// zusätzlich Deploy-fest in Postgres (Neon) und ist dann führend –
+// siehe DB-Block unter saveRanking().
 const RANKING_FILE = process.env.SHADOWTRICK_RANKING_FILE
   || (require.main === module ? path.join(__dirname, 'ranking-state.json') : null);
 let ranking = R.emptyStore();
@@ -124,15 +128,98 @@ function rotateRankingBackups() {
     fs.copyFileSync(RANKING_FILE, RANKING_FILE + '.bak1');
   } catch (e) { console.error('Ranglisten-Backup fehlgeschlagen:', e.message); }
 }
+function serializeRanking() { return { ...ranking, presence:{} }; }
 function saveRanking() {
-  if (!RANKING_FILE) return;
+  rankingSaveSeq++;
+  if (RANKING_FILE) {
+    try {
+      rotateRankingBackups();
+      const tmp = RANKING_FILE + '.tmp';
+      // Presence nicht persistieren, sonst stehen nach Neustart Geister online.
+      fs.writeFileSync(tmp, JSON.stringify(serializeRanking()));
+      fs.renameSync(tmp, RANKING_FILE);
+    } catch (e) { console.error('Rangliste sichern fehlgeschlagen:', e.message); }
+  }
+  scheduleDbSave();
+}
+// --- Optionale Datenbank (Neon Postgres, Deploy-fest) ---
+// Mit DATABASE_URL ist die Datenbank der führende Speicher: Beim Start
+// wird der Store aus der DB geladen (vorhandene Datei-Daten werden
+// einmalig migriert, wenn die DB noch leer ist), danach schreibt jede
+// Änderung zusätzlich zeitverzögert in die DB. Die Datei bleibt als
+// lokale Sicherung/Entwicklungs-Fallback bestehen; ohne DATABASE_URL
+// läuft alles exakt wie bisher nur über die Datei. Der Client-Snapshot
+// (lokale Fortschritts-Sicherung) bleibt als dritte Stufe bestehen.
+// Ist die DB nicht erreichbar, fällt der Server auf die Datei zurück.
+const rankingDb = DB.fromEnv(process.env, console);
+let dbActive = false;
+let dbReadyPromise = null;
+let rankingSaveSeq = 0; // zählt saveRanking()-Aufrufe (Dirty-Erkennung beim DB-Start)
+const DB_SAVE_MS = Math.max(0, +process.env.SHADOWTRICK_DB_SAVE_MS || 300);
+let dbSaveTimer = null, dbSaveRunning = false, dbSaveAgain = false, lastDbErrorAt = 0;
+function scheduleDbSave() {
+  if (!rankingDb || !dbActive || dbSaveTimer) return;
+  dbSaveTimer = setTimeout(() => { dbSaveTimer = null; flushDbSave(); }, DB_SAVE_MS);
+  if (dbSaveTimer.unref) dbSaveTimer.unref();
+}
+async function flushDbSave() {
+  if (!rankingDb || !dbActive) return;
+  if (dbSaveRunning) { dbSaveAgain = true; return; }
+  dbSaveRunning = true;
+  try { await rankingDb.saveRankingDoc(serializeRanking()); }
+  catch (e) {
+    // Nicht bei jedem Heartbeat-Speichern das Log fluten.
+    if (Date.now() - lastDbErrorAt > 60e3) {
+      lastDbErrorAt = Date.now();
+      console.error('Rangliste in Datenbank sichern fehlgeschlagen:', e.message);
+    }
+  } finally {
+    dbSaveRunning = false;
+    if (dbSaveAgain) { dbSaveAgain = false; scheduleDbSave(); }
+  }
+}
+// Sofort-Flush (SIGTERM/Test): anstehenden Timer verwerfen und den
+// aktuellen Stand direkt in die DB schreiben.
+async function flushDbSaveNow() {
+  if (dbSaveTimer) { clearTimeout(dbSaveTimer); dbSaveTimer = null; }
+  if (!rankingDb || !dbActive) return;
+  await rankingDb.saveRankingDoc(serializeRanking());
+}
+async function initDb() {
+  if (!rankingDb) return false;
+  const savesAtStart = rankingSaveSeq;
   try {
-    rotateRankingBackups();
-    const tmp = RANKING_FILE + '.tmp';
-    // Presence nicht persistieren, sonst stehen nach Neustart Geister online.
-    fs.writeFileSync(tmp, JSON.stringify({ ...ranking, presence:{} }));
-    fs.renameSync(tmp, RANKING_FILE);
-  } catch (e) { console.error('Rangliste sichern fehlgeschlagen:', e.message); }
+    await rankingDb.init();
+    const doc = await rankingDb.loadRankingDoc();
+    if (rankingSaveSeq !== savesAtStart) {
+      // Während des DB-Starts wurde schon gespeichert (z. B. Heartbeat):
+      // Der Speicherstand ist neuer als alles Geladene und gewinnt –
+      // nichts überschreiben, nur in die DB übernehmen.
+      dbActive = true;
+      await rankingDb.saveRankingDoc(serializeRanking());
+      console.log('Shadowtrick: Datenbank aktiv, laufender Stand übernommen');
+      return true;
+    }
+    if (doc) {
+      // DB ist führend: Ihr Stand ersetzt den Datei-Stand im Speicher.
+      ranking = R.ensureStore(doc);
+      ranking.presence = {}; // Anwesenheit ist flüchtig, keine Geister
+      dbActive = true;
+      console.log('Shadowtrick: Rangliste aus Datenbank geladen');
+      return true;
+    }
+    // DB noch leer: vorhandene Datei-Daten einmalig in die DB
+    // migrieren. Danach steht ein Dokument in der DB und diese
+    // Migration läuft nie wieder.
+    dbActive = true;
+    await rankingDb.saveRankingDoc(serializeRanking());
+    console.log('Shadowtrick: Rangliste einmalig in die Datenbank migriert');
+    return true;
+  } catch (e) {
+    dbActive = false;
+    console.error('Datenbank nicht erreichbar – Datei-Fallback aktiv:', e.message);
+    return false;
+  }
 }
 // Online-Zählung: Anwesenheit wird pro Tab/Session gemeldet, gezählt
 // werden aber eindeutige Menschen. Gleiches Profil in App + Browser,
@@ -742,13 +829,28 @@ setInterval(() => { const now = Date.now();
 
 loadState();
 loadRanking();
+// Mit DATABASE_URL danach den Stand aus der Datenbank holen (DB ist
+// führend) bzw. Datei-Daten einmalig migrieren. Läuft asynchron
+// nebenher; bis dahin gilt der Datei-Stand, bei DB-Fehler bleibt er es.
+dbReadyPromise = initDb();
 for (const t of tables.values()) schedule(t);
 if (require.main === module) {
-  // Render schickt vor Neustart/Einschlafen SIGTERM: noch schnell sichern.
-  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { saveStateNow(); saveRanking(); process.exit(0); });
+  // Render schickt vor Neustart/Einschlafen SIGTERM: noch schnell
+  // sichern – Datei synchron, DB mit kurzer Wartezeit hinterher.
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => {
+    saveStateNow(); saveRanking();
+    try {
+      await Promise.race([flushDbSaveNow(),
+        new Promise(r => setTimeout(r, 2500))]);
+    } catch (e) { console.error('DB-Flush beim Beenden fehlgeschlagen:', e.message); }
+    process.exit(0);
+  });
   server.listen(PORT, () => console.log(`Shadowtrick-App läuft auf Port ${PORT}`));
 }
 server._ranking = () => ranking;
+server._dbReady = () => dbReadyPromise;
+server._dbActive = () => dbActive;
+server._flushDb = flushDbSaveNow;
 server._maybeRecordRanking = maybeRecordRanking;
 server._tables = tables;
 server._presenceSessions = presenceSessions;
