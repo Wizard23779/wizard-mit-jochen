@@ -167,8 +167,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v72'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=72') && swJs.includes('/style.css?v=72'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v73'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=73') && swJs.includes('/style.css?v=73'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -762,4 +762,76 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
       `Client: neues Kartenbild fehlt: ${f}.webp`);
   }
   console.log('OK Client: eigene Karten-/Set-Namen, Rechts-Sweep ohne Marken/Altlasten');
+}
+
+// Statusleiste: Freunde-Knopf oben neben Chat/Spieler (öffnet direkt das
+// Freunde-Menü); dafür keine Freunde-/Tutorial-Buttons mehr im Hauptmenü.
+// Tutorial liegt jetzt im Spiel-einrichten-Bereich.
+{
+  const menuAt = appJs.indexOf('function mainMenu()');
+  const menuEnd = appJs.indexOf('function profileMenu()', menuAt);
+  const menuSrc = appJs.slice(menuAt, menuEnd);
+  const stripAt = menuSrc.indexOf('lobby-box lobby-strip');
+  const friendsAt = menuSrc.indexOf('id="menu-friends"');
+  const bannerAt = menuSrc.indexOf('${bannerHtml(false)}');
+  assert.ok(stripAt >= 0 && friendsAt > stripAt && friendsAt < bannerAt,
+    'Freunde-Knopf muss in der Statusleiste oben stehen (vor dem Banner)');
+  assert.ok(menuSrc.includes('id="menu-friends">👥 Freunde'),
+    'Freunde-Knopf in der Statusleiste fehlt');
+  assert.ok(menuSrc.includes("$('#menu-friends').onclick = () => friendsMenu()"),
+    'Freunde-Knopf in der Leiste ist nicht verdrahtet');
+  assert.ok(!menuSrc.includes('id="menu-tutorial"'),
+    'Tutorial-Button steht noch im Hauptmenü');
+  assert.ok(!menuSrc.includes("$('#menu-tutorial').onclick"),
+    'Alter Tutorial-Handler im Hauptmenü noch verdrahtet');
+  // Hauptmenü-Raster ohne Freunde/Tutorial: genau ein menu-friends im
+  // ganzen Hauptmenü (der in der Leiste), kein main-btn-Freunde mehr.
+  assert.strictEqual((menuSrc.match(/id="menu-friends"/g) || []).length, 1,
+    'Freunde-Button kommt im Hauptmenü mehrfach vor');
+  assert.ok(!menuSrc.includes('main-btn" id="menu-friends"'),
+    'Freunde steht noch als großer Button im Hauptmenü-Raster');
+  console.log('OK Client: Freunde-Knopf in der Statusleiste, Hauptmenü ohne Freunde/Tutorial');
+}
+
+// Tutorial-Einstieg im Spiel-einrichten (Setup), klar beschriftet und
+// auf startTutorial verdrahtet.
+{
+  const setupAt = appJs.indexOf('function setupMenu()');
+  const setupEnd = appJs.indexOf('async function checkSavedTable()', setupAt);
+  const setupSrc = appJs.slice(setupAt, setupEnd);
+  assert.ok(setupSrc.includes('id="setup-tutorial">🎓 Tutorial spielen</button>'),
+    'Tutorial-Einstieg im Spiel-einrichten fehlt');
+  assert.ok(setupSrc.includes("$('#setup-tutorial').onclick = startTutorial"),
+    'Tutorial-Einstieg im Setup ist nicht verdrahtet');
+  console.log('OK Client: Tutorial-Einstieg unter „Spiel starten“ (Setup)');
+}
+
+// Erststart-Abfrage: Nur beim allerersten Start (frischer lokaler Stand)
+// wird nach dem Intro einmalig „Tutorial spielen?“ gefragt. Das Flag
+// wiz-tutorial-asked wird sofort gesetzt – die Frage kommt nie wieder.
+{
+  for (const marker of ['function maybeAskTutorialFirstStart', 'wiz-tutorial-asked',
+    "localStorage.getItem('wiz-tutorial-asked')", "localStorage.setItem('wiz-tutorial-asked', '1')",
+    'id="first-tutorial-yes"', 'id="first-tutorial-no"', '🎓 Ja, Tutorial spielen',
+    'Nein, direkt ins Hauptmenü', 'maybeAskTutorialFirstStart();'])
+    assert.ok(appJs.includes(marker), `Erststart-Marker fehlt: ${marker}`);
+  const fn = appJs.match(/function maybeAskTutorialFirstStart\(\) \{[\s\S]*?\n\}/);
+  assert.ok(fn, 'maybeAskTutorialFirstStart gefunden');
+  // Flag wird gesetzt, bevor der Dialog überhaupt aufgeht (nie wieder).
+  assert.ok(fn[0].indexOf("localStorage.setItem('wiz-tutorial-asked', '1')")
+      < fn[0].indexOf('modal('),
+    'Erststart-Flag muss vor dem Dialog gesetzt werden');
+  assert.ok(fn[0].indexOf("localStorage.getItem('wiz-tutorial-asked')")
+      < fn[0].indexOf("localStorage.setItem('wiz-tutorial-asked', '1')"),
+    'Erststart-Flag muss vor dem Setzen geprüft werden');
+  // Ja startet das Tutorial, Nein schließt nur den Dialog.
+  assert.ok(fn[0].includes("$('#first-tutorial-yes').onclick = () => { closeModal(); startTutorial(); }"),
+    'Erststart-Ja startet das Tutorial nicht');
+  assert.ok(fn[0].includes("$('#first-tutorial-no').onclick = () => closeModal()"),
+    'Erststart-Nein schließt den Dialog nicht');
+  // Aufruf hängt am Intro-Wegtippen (Einstieg ins Hauptmenü), nicht am Beenden.
+  const introAt = appJs.indexOf('function showIntro()');
+  assert.ok(appJs.slice(introAt).includes('maybeAskTutorialFirstStart();'),
+    'Erststart-Abfrage hängt nicht am Intro');
+  console.log('OK Client: Erststart fragt einmalig nach dem Tutorial (Flag, Ja startet Tutorial)');
 }

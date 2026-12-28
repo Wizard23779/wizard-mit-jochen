@@ -1157,6 +1157,23 @@ function bannerHtml(small, sub) {
     ${sub ? `<div class="sub">${sub}</div>` : ''}</div>
   </div>`;
 }
+// Allerster Start nach dem Installieren (frischer lokaler Stand):
+// Einmalig fragen, ob das Tutorial gespielt werden soll. Die Abfrage
+// wird sofort im localStorage vermerkt (wiz-tutorial-asked) – sie
+// kommt nie wieder, egal ob Ja oder Nein gewählt (oder weggetippt) wird.
+function maybeAskTutorialFirstStart() {
+  if (localStorage.getItem('wiz-tutorial-asked')) return;
+  localStorage.setItem('wiz-tutorial-asked', '1');
+  setTimeout(() => {
+    if (tableId || modalOpen) return; // inzwischen im Spiel/Dialog: nicht stören
+    modal(`<h3>🎓 Neu bei Shadowtrick?</h3>
+      <p>Willst du zuerst das Tutorial spielen? In 3 kurzen Runden lernst du Ansagen, Trumpf und Punkte – die Bots lassen sich Zeit und kleine Einblendungen erklären, was passiert. Später findest du das Tutorial jederzeit unter „Spiel starten“.</p>
+      <button class="btn" id="first-tutorial-yes">🎓 Ja, Tutorial spielen</button>
+      <button class="btn secondary" id="first-tutorial-no">Nein, direkt ins Hauptmenü</button>`, 'first-start-modal');
+    $('#first-tutorial-yes').onclick = () => { closeModal(); startTutorial(); };
+    $('#first-tutorial-no').onclick = () => closeModal();
+  }, 650);
+}
 async function startTutorial() {
   try {
     const opts = getOptions();
@@ -1751,6 +1768,7 @@ function mainMenu() {
         <div class="lobby-actions">
           <button type="button" class="btn slim" id="menu-chat">💬 Chat</button>
           <button type="button" class="btn slim secondary" id="menu-players">👥 Spieler</button>
+          <button type="button" class="btn slim secondary" id="menu-friends">👥 Freunde <span id="friends-online" class="online-count"></span></button>
           <button type="button" class="btn slim secondary menu-close" id="menu-close" title="Spiel schließen" aria-label="Spiel schließen">✕</button>
         </div>
       </div>
@@ -1763,8 +1781,6 @@ function mainMenu() {
       <div class="menu-grid">
         <button class="btn main-btn" id="menu-profile">👤 Profil</button>
         <button class="btn main-btn" id="menu-ranking">🏆 Rangliste & Liga</button>
-        <button class="btn main-btn" id="menu-friends">👥 Freunde <span id="friends-online" class="online-count"></span></button>
-        <button class="btn main-btn" id="menu-tutorial">🎓 Tutorial spielen</button>
         <button class="btn main-btn" id="menu-daily">📅 Tages-Challenge</button>
         <button class="btn main-btn" id="menu-achievements">✨ Erfolge</button>
         <button class="btn main-btn" id="menu-rules">📖 Regeln</button>
@@ -1777,12 +1793,11 @@ function mainMenu() {
   $('#menu-play').onclick = e => portalToSetup(e.currentTarget);
   $('#menu-chat').onclick = () => openLobby('chat');
   $('#menu-players').onclick = () => openLobby('online');
+  $('#menu-friends').onclick = () => friendsMenu();
   $('#menu-profile').onclick = profileMenu;
   $('#menu-ranking').onclick = () => rankingMenu('ladder');
-  $('#menu-tutorial').onclick = startTutorial;
   $('#menu-daily').onclick = dailyMenu;
   $('#menu-achievements').onclick = achievementsMenu;
-  $('#menu-friends').onclick = () => friendsMenu();
   $('#menu-rules').onclick = showRules;
   $('#menu-options').onclick = optionsMenu;
   const installBtn = $('#install-app');
@@ -2396,6 +2411,8 @@ function setupMenu() {
     ${bannerHtml(true)}
     <div class="panel menu-panel">
       <h2 class="menu-heading">Spiel einrichten</h2>
+      <button class="btn secondary" id="setup-tutorial">🎓 Tutorial spielen</button>
+      <div class="hint">Neu hier? Das Tutorial erklärt das Spiel in 3 kurzen Runden mit Einblendungen.</div>
       ${identityFieldHtml()}
       <div class="row2">
         <div><label>Spielerzahl</label>
@@ -2506,6 +2523,7 @@ function setupMenu() {
     } catch (e) { showErr(e); }
   };
   bindIdentityField();
+  $('#setup-tutorial').onclick = startTutorial;
   $('#back-main').onclick = mainMenu;
   enterScreen('setup');
 }
@@ -3302,6 +3320,7 @@ function showIntro() {
     gone = true;
     introVisible = false;
     heartbeat(); updateLobbyBox();
+    maybeAskTutorialFirstStart(); // nur beim allerersten Start (Flag)
     if (introState === 'playing') crossfadeToMenuMusic(); // sanft in Menü-Musik
     el.classList.add('intro-out');
     // Hauptmenü steht schon darunter und bleibt ruhig stehen –
