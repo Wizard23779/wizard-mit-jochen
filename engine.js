@@ -123,7 +123,7 @@ function startGame(t, rng = Math.random) {
   if (t.phase !== 'lobby') throw new Error('Spiel läuft schon.');
   let bi = 0;
   for (const p of t.players) if (!p.claimed) { p.isBot = true; p.claimed = true; p.name = BOT_NAMES[bi++] || `Bot ${p.seat}`; }
-  t.round = 0; t.dealer = -1;
+  t.round = 0; t.dealer = -1; t.lastTrick = null; // nur ganz am Spielanfang gibt es noch keinen Stich
   nextRound(t, rng);
 }
 function cardsThisRound(t) {
@@ -132,7 +132,9 @@ function cardsThisRound(t) {
 function nextRound(t, rng = Math.random) {
   t.round++; t.dealer = (t.dealer + 1) % t.playerCount;
   t.leader = (t.dealer + 1) % t.playerCount; t.current = t.leader;
-  t.trick = []; t.pot = 0; t.werwolfDone = false; t.lastTrick = null; t.pending = null; t.trumpViaFarbwechsel = false;
+  // lastTrick NICHT zurücksetzen: Der letzte Stich der Vorrunde bleibt in
+  // der Letzter-Stich-Ansicht sichtbar, bis in dieser Runde einer gespielt ist.
+  t.trick = []; t.pot = 0; t.werwolfDone = false; t.pending = null; t.trumpViaFarbwechsel = false;
   t.playedCards = []; // öffentliche Info dieser Runde (für Bot-Kartenzählen)
   const deck = shuffle(buildDeck(t.specials).map(c=>c.id), rng);
   for (const p of t.players) { p.hand = []; p.bid = null; p.tricks = 0; p.newCardId = null; }
@@ -389,7 +391,7 @@ function advanceAfterPlay(t, rng = Math.random) {
     // lang komplett auf dem Tisch (Phase trickPause), dann ruft der Server
     // finishTrick() auf – erst dann Gewinner-Ansage und Einsammeln.
     t.phase = 'trickPause'; t.pending = { type:'trickPause' };
-    t.lastTrick = { plays:[...t.trick], winner:null, reason:null, cardId:null, pot:t.pot };
+    t.lastTrick = { plays:[...t.trick], winner:null, reason:null, cardId:null, pot:t.pot, round:t.round };
   }
   else t.current = (t.trick[t.trick.length-1].seat + 1) % t.playerCount;
   t.version++;
@@ -412,7 +414,7 @@ function finishTrick(t) {
   if (t.phase !== 'trickPause') throw new Error('Stich ist noch nicht fertig gespielt.');
   const res = trickResult(t);
   t.phase = 'trickEnd'; t.pending = { type:'trickEnd', result:res };
-  t.lastTrick = { plays:[...t.trick], winner:res.winner, reason:res.reason, cardId:res.cardId||null, leader:res.leader ?? res.winner, pot:t.pot };
+  t.lastTrick = { plays:[...t.trick], winner:res.winner, reason:res.reason, cardId:res.cardId||null, leader:res.leader ?? res.winner, pot:t.pot, round:t.round };
   if (res.winner !== null) {
     const w = t.players[res.winner];
     const extra = t.pot ? ` und bekommt den Nebel-Pott dazu (${t.pot+1} Stiche)` : '';

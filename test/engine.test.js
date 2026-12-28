@@ -747,4 +747,31 @@ function scenario(hands, plays, trump='rot') {
   console.log('OK Stichwertung: aufgespielte Farbe/Trumpf/Gaukler-/Magier-Anspiel');
 }
 
+
+// Letzter Stich bleibt über den Rundenwechsel sichtbar (Dennis: zu Beginn
+// der nächsten Runde nicht „Noch kein Stich gespielt“, sondern Vorrunden-Stich).
+{
+  const t = E.createTable({ playerCount: 3, rounds: 5, hostToken: 'h' });
+  E.startGame(t, rng(5));
+  assert.strictEqual(t.lastTrick, null, 'ganz am Spielanfang noch kein Stich');
+  // Runde 1 gezielt zu Ende spielen: Grün 4 gewinnt (aufgespielte Farbe).
+  t.phase = 'playing'; t.trump = 'blau'; t.leader = 0; t.current = 0;
+  t.players.forEach((p, i) => { p.bid = 0; p.hand = [['gruen-04'], ['gelb-08'], ['gelb-03']][i]; });
+  E.playCard(t, 0, 'gruen-04'); E.playCard(t, 1, 'gelb-08'); E.playCard(t, 2, 'gelb-03');
+  E.finishTrick(t);
+  assert.strictEqual(t.lastTrick.round, 1);
+  assert.strictEqual(t.lastTrick.winner, 0);
+  E.collectTrick(t, rng(5));
+  assert.strictEqual(t.phase, 'roundEnd');
+  E.nextRound(t, rng(6));
+  assert.strictEqual(t.round, 2);
+  assert.ok(['bidding','trumpChoice'].includes(t.phase), 'neue Runde läuft: ' + t.phase);
+  assert.ok(t.lastTrick, 'letzter Stich der Vorrunde bleibt gespeichert');
+  assert.strictEqual(t.lastTrick.round, 1, 'Kennzeichnung Runde 1 für die Ansicht');
+  assert.strictEqual(t.lastTrick.winner, 0, 'Gewinner-Krone bleibt');
+  assert.deepStrictEqual(t.lastTrick.plays.map(x => x.cardId), ['gruen-04','gelb-08','gelb-03']);
+  assert.strictEqual(E.viewFor(t, 0).lastTrick.round, 1, 'Ansicht für Spieler enthält Vorrunden-Stich');
+  console.log('OK Letzter Stich rundenübergreifend (Runde 1 -> Ansage Runde 2)');
+}
+
 console.log('Alle Engine-Tests bestanden.');

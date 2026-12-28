@@ -749,7 +749,8 @@ function bindGame() {
   $('#lasttrick').onclick = () => {
     const lt = state.lastTrick;
     if (!lt) return modal('<p>Noch kein Stich gespielt.</p><button class="btn" onclick="closeModal()">Schließen</button>');
-    modal(`<h3>Letzter Stich</h3><div class="trick">${lt.plays.map(play=>`
+    const ltTitle = lt.round && lt.round !== state.round ? `Letzter Stich (Runde ${lt.round})` : 'Letzter Stich';
+    modal(`<h3>${ltTitle}</h3><div class="trick">${lt.plays.map(play=>`
       <button type="button" class="slot zoomable ${lt.winner===play.seat?'winner':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(state.players[play.seat].name)} hat gespielt" aria-label="${esc(cardLabel(play.cardId))} groß ansehen"><img src="${cardImg(play.cardId)}" alt="">
       <span class="who">${esc(state.players[play.seat].name)}<br>${esc(cardLabel(play.cardId))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</span></button>`).join('')}</div>
       <button class="btn" onclick="closeModal()">Schließen</button>`);
