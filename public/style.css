@@ -278,3 +278,7 @@ body.menu-bg label{font-size:15px;letter-spacing:.4px}
   background:linear-gradient(180deg,#f2d98c,#c9a44e 55%,#9a7527);
   box-shadow:0 6px 22px rgba(0,0,0,.6),0 0 18px rgba(230,200,119,.45)}
 #rejoin-hint{color:#f0b9a6;font-size:14px;margin:0 0 10px;text-shadow:0 2px 8px #000}
+
+.plusminus-row{margin-top:10px;font-size:14px;white-space:normal}
+.plusminus-row input{flex:0 0 auto}
+#bidmode-hint{text-align:left}

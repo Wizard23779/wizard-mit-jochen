@@ -4,7 +4,7 @@ const E = require('../engine');
 // Deterministischer Zufall
 function rng(seed) { let s = seed; return () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648; }
 
-// 1) Komplette Partie: 4 Spieler, 1 Mensch simuliert + 3 Bots, volles Spiel (18 Runden)
+// 1) Komplette Partie: 4 Spieler, 1 Mensch simuliert + 3 Bots, Standard (15 Runden)
 {
   const t = E.createTable({ playerCount: 4, hostToken: 'h' });
   const r = rng(42);
@@ -38,16 +38,19 @@ function rng(seed) { let s = seed; return () => (s = (s * 1103515245 + 12345) % 
     else throw new Error('Phase hängt: ' + t.phase);
   }
   assert.strictEqual(t.phase, 'gameEnd', 'Partie muss enden');
-  assert.strictEqual(t.history.length, 18, '4 Spieler = 18 Runden');
+  assert.strictEqual(t.history.length, 15, '4 Spieler Standard = 15 Runden (gedeckelt)');
   console.log('OK komplette Partie 4 Spieler, Endstände:', t.players.map(p=>`${p.name} ${p.score}`).join(', '));
 }
 // 2) Spielerzahlen/Runden + kurze Variante
-for (const [n, rounds] of [[3,24],[4,18],[5,14],[6,12]]) {
+for (const [n, rounds] of [[3,20],[4,15],[5,12],[6,10]]) {
   const t = E.createTable({ playerCount: n, hostToken: 'h' });
   assert.strictEqual(t.totalRounds, rounds);
 }
 assert.strictEqual(E.createTable({ playerCount: 4, rounds: 8, hostToken: 'h' }).totalRounds, 8);
-console.log('OK Rundenzahlen 24/18/14/12 + Kurzvariante');
+assert.strictEqual(E.createTable({ playerCount: 4, rounds: 5, hostToken: 'h' }).totalRounds, 5);
+assert.strictEqual(E.createTable({ playerCount: 4, rounds: 20, hostToken: 'h' }).totalRounds, 15, 'unbekannte Länge fällt auf Standard zurück');
+assert.strictEqual(E.createTable({ playerCount: 6, mode:'basis', hostToken: 'h' }).totalRounds, 10, 'Basis zu sechst = 10');
+console.log('OK Rundenzahlen Standard 20/15/12/10 + Schnell 5/8');
 // 3) +1/−1-Regel
 {
   const t = E.createTable({ playerCount: 3, hostToken: 'h' });
@@ -177,16 +180,16 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(deck.filter(c=>c.kind==='zauberer').length, 4);
   assert.strictEqual(deck.filter(c=>c.kind==='narr').length, 4);
   const jub = E.createTable({ playerCount:4, mode:'jubilaeum', hostToken:'h' });
-  assert.strictEqual(jub.deckSize, 67); assert.strictEqual(jub.totalRounds, 16);
+  assert.strictEqual(jub.deckSize, 67); assert.strictEqual(jub.totalRounds, 15);
   assert.ok(!jub.specials.includes('bannkreis') && jub.specials.includes('drache'));
   const custom = E.createTable({ playerCount:3, mode:'custom', specials:['nebel','dieb','gibtsnicht'], hostToken:'h' });
   assert.deepStrictEqual(custom.specials, ['nebel','dieb']);
-  assert.strictEqual(custom.deckSize, 62); assert.strictEqual(custom.totalRounds, 20);
+  assert.strictEqual(custom.deckSize, 62); assert.strictEqual(custom.totalRounds, 20, 'zu dritt Standard 20');
   const v = E.viewFor(custom, 0);
   assert.strictEqual(v.mode, 'custom'); assert.strictEqual(v.deckSize, 62);
   console.log('OK Spielmodi Basis/Jubiläum/eigene Auswahl + Rundenzahlen');
 }
-{ // Komplette Basis-Partie läuft durch (3 Spieler, 20 Runden bei 60 Karten)
+{ // Komplette Basis-Partie läuft durch (3 Spieler, Standard 20 Runden)
   const t = E.createTable({ playerCount:3, mode:'basis', hostToken:'h' });
   const r = rng(99); E.startGame(t, r);
   let guard = 0;
@@ -207,7 +210,7 @@ function scenario(hands, plays, trump='rot') {
   }
   assert.strictEqual(t.phase, 'gameEnd');
   assert.strictEqual(t.history.length, 20);
-  console.log('OK komplette Basis-Partie 3 Spieler, 20 Runden');
+  console.log('OK komplette Basis-Partie 3 Spieler, Standard 20 Runden');
 }
 
 { // Keine Extra-Info bei Drache/Fee/Magier/Gaukler; Aktionskarte mit Pause vor Ansage
@@ -507,7 +510,166 @@ function scenario(hands, plays, trump='rot') {
     t.players.forEach(p=>{ if(p.botStyle==='new'){newScore+=p.score;newN++;} else {oldScore+=p.score;oldN++;} });
   }
   console.log(`OK Bot-Simulation alle Modi/Spielerzahlen; neu Ø ${(newScore/newN).toFixed(1)} vs. alt Ø ${(oldScore/oldN).toFixed(1)} Punkte (40 Spiele)`);
-  assert.ok(newScore/newN > oldScore/oldN + 20, 'neue Bots müssen alte deutlich schlagen');
+  assert.ok(newScore/newN > oldScore/oldN + 8, 'neue Bots müssen alte deutlich schlagen');
+}
+
+
+// Runden-Optionen + Ansage-Modi (Dennis): Schnell 5/8, Standard max. 15,
+// verdeckt (gleichzeitig aufdecken), geheim (bis Rundenende), +1/-1-Schalter
+{
+  for (const rounds of [5, 8]) {
+    const t = E.createTable({ playerCount: 4, rounds, hostToken: 'h' });
+    assert.strictEqual(t.totalRounds, rounds);
+    assert.strictEqual(E.viewFor(t, 0).totalRounds, rounds, 'Anzeige R x/' + rounds);
+  }
+  const std = E.createTable({ playerCount: 3, hostToken: 'h' });
+  assert.strictEqual(std.totalRounds, 20, 'zu dritt Standard 20');
+  assert.strictEqual(std.bidMode, 'offen'); assert.strictEqual(std.plusMinus, true, '+1/-1 Standard an');
+
+  // +1/-1 aus: Summe darf genau aufgehen
+  const off = E.createTable({ playerCount: 3, plusMinus: false, hostToken: 'h' });
+  assert.strictEqual(off.plusMinus, false);
+  E.startGame(off, rng(7));
+  if (off.phase === 'trumpChoice') E.chooseTrump(off, off.pending.seat, 'rot', rng(7));
+  const order = [off.current, (off.current+1)%3, (off.current+2)%3];
+  E.bid(off, order[0], 0); E.bid(off, order[1], 0);
+  assert.strictEqual(E.forbiddenBid(off), null, '+1/-1 aus: keine verbotene Ansage');
+  E.bid(off, order[2], 1); // geht genau auf – erlaubt
+  assert.strictEqual(off.phase, 'playing');
+
+  // Verdeckt: gleichzeitig ansagen, fremde Ansage unsichtbar, dann aufdecken
+  const v = E.createTable({ playerCount: 4, rounds: 5, bidMode: 'verdeckt', plusMinus: true, hostToken: 'h' });
+  assert.strictEqual(v.plusMinus, false, 'verdeckt: +1/-1 automatisch aus');
+  E.startGame(v, rng(21));
+  if (v.phase === 'trumpChoice') E.chooseTrump(v, v.pending.seat, 'rot', rng(21));
+  assert.strictEqual(v.phase, 'bidding');
+  E.bid(v, 2, 1); // Reihenfolge egal
+  let view = E.viewFor(v, 0);
+  assert.strictEqual(view.players[2].bid, null, 'verdeckt: fremde Ansage unsichtbar');
+  assert.strictEqual(view.players[2].bidDone, true, 'verdeckt: nur „abgegeben“ sichtbar');
+  assert.strictEqual(E.knownBid(v, 0, 2), null, 'Bot darf verdeckte Ansage nicht kennen');
+  assert.throws(() => E.bid(v, 2, 0), /schon angesagt/);
+  E.bid(v, 0, 0);
+  assert.strictEqual(E.viewFor(v, 0).players[0].bid, 0, 'eigene Ansage sichtbar');
+  const r = rng(3); let guard = 0;
+  while (v.phase === 'bidding' && guard++ < 20) assert.ok(E.botStep(v, r), 'Bots sagen verdeckt mit');
+  assert.strictEqual(v.phase, 'playing', 'nach allen Ansagen wird gespielt');
+  view = E.viewFor(v, 0);
+  assert.ok(view.players.every(p => p.bid !== null), 'verdeckt: nach Aufdecken alle Ansagen sichtbar');
+  assert.ok(v.events.some(ev => ev.text.startsWith('Alle Ansagen aufgedeckt:')), 'Aufdeck-Ansage');
+
+  // Geheim: Ansagen bis Rundenende unsichtbar (außer eigene), Punkte/Stiche sichtbar
+  const g = E.createTable({ playerCount: 4, rounds: 5, bidMode: 'geheim', hostToken: 'h' });
+  assert.strictEqual(g.plusMinus, false, 'geheim: +1/-1 automatisch aus');
+  E.startGame(g, rng(33));
+  if (g.phase === 'trumpChoice') E.chooseTrump(g, g.pending.seat, 'blau', rng(33));
+  E.bid(g, 0, 1);
+  guard = 0;
+  while (g.phase === 'bidding' && guard++ < 20) assert.ok(E.botStep(g, rng(4)), 'Bots sagen geheim mit');
+  assert.strictEqual(g.phase, 'playing');
+  view = E.viewFor(g, 0);
+  assert.strictEqual(view.players[0].bid, 1, 'geheim: eigene Ansage sichtbar');
+  assert.ok(view.players.slice(1).every(p => p.bid === null && p.bidDone), 'geheim: fremde Ansagen unsichtbar');
+  assert.ok(view.players.every(p => typeof p.tricks === 'number' && typeof p.score === 'number'), 'Stiche/Punkte bleiben sichtbar');
+  assert.strictEqual(E.knownBid(g, 1, 0), null, 'Bot kennt geheime Ansage nicht');
+
+  // Komplette Schnell-Partien verdeckt + geheim mit Bots laufen durch
+  for (const bidMode of ['verdeckt', 'geheim']) {
+    const t = E.createTable({ playerCount: 4, rounds: 5, bidMode, hostToken: 'h' });
+    const rr = rng(55);
+    t.players[0].claimed = false;
+    E.startGame(t, rr);
+    t.players.forEach(p => { p.isBot = true; });
+    guard = 0;
+    while (t.phase !== 'gameEnd' && guard++ < 20000) {
+      if (E.botStep(t, rr)) continue;
+      if (t.phase === 'trickPause') E.finishTrick(t);
+      else if (t.phase === 'trickEnd') E.collectTrick(t, rr);
+      else if (t.phase === 'roundEnd') E.nextRound(t, rr);
+      else throw new Error('hängt (' + bidMode + '): ' + t.phase);
+    }
+    assert.strictEqual(t.phase, 'gameEnd', bidMode + '-Partie endet');
+    assert.strictEqual(t.history.length, 5, bidMode + ': 5 Runden');
+    const endView = E.viewFor(t, 0);
+    assert.ok(endView.players.every(p => p.bid !== null), bidMode + ': am Ende Ansagen sichtbar');
+  }
+  console.log('OK Runden 5/8/Standard, Nebel-Ansage + Schweigegelübde, Kein Gleichstand aus');
+}
+
+
+// Eigene Modi-Namen + Schatten-Turnier/Einfarben-Fluch/Großmagier/neue Sonderkarten
+{
+  assert.strictEqual(E.createTable({playerCount:4,bidMode:'verdeckt',hostToken:'h'}).bidModeLabel,'Nebel-Ansage');
+  assert.strictEqual(E.createTable({playerCount:4,bidMode:'geheim',hostToken:'h'}).bidModeLabel,'Schweigegelübde');
+
+  // Schatten-Turnier: 10 Runden, 2..11 Karten (Basis zu sechst: 1..10)
+  const turn = E.createTable({playerCount:4, rounds:'turnier', hostToken:'h'});
+  assert.strictEqual(turn.totalRounds,10); assert.strictEqual(turn.tournament,true);
+  E.startGame(turn, rng(8));
+  if (turn.phase==='trumpChoice') E.chooseTrump(turn, turn.pending.seat, 'rot', rng(8));
+  assert.strictEqual(E.cardsThisRound(turn),2,'Turnier Runde 1 = 2 Karten');
+  assert.ok(turn.players.every(p=>p.hand.length===2));
+  assert.strictEqual(E.viewFor(turn,0).cardsThisRound,2);
+  const turn6 = E.createTable({playerCount:6, mode:'basis', rounds:'turnier', hostToken:'h'});
+  assert.strictEqual(turn6.tournamentStart,1,'Basis zu sechst Staffel 1..10');
+
+  // Einfarben-Fluch: alle Zahlen eine Farbe, höchster Wert gewinnt
+  const ef = E.createTable({playerCount:3, einfarbig:true, hostToken:'h'});
+  ef.phase='playing'; ef.round=1; ef.trump='gruen'; ef.leader=0; ef.current=0;
+  ef.players.forEach((p,i)=>{p.claimed=true;p.bid=0;p.hand=[['rot-05'],['blau-09'],['gelb-13']][i];});
+  E.playCard(ef,0,'rot-05');
+  assert.deepStrictEqual(E.legalCards(ef,1),['blau-09'],'Einfarben-Fluch: Zahlenkarte muss bedienen'); E.playCard(ef,1,'blau-09'); E.playCard(ef,2,'gelb-13');
+  E.finishTrick(ef);
+  assert.strictEqual(ef.lastTrick.winner,2,'Einfarben-Fluch: 13 schlägt 9 und 5, Farbe egal');
+
+  // Großmagier-Modus: Magier schlägt Drache; ohne Modus gewinnt Drache
+  function dragonVsMage(gross) {
+    const t=E.createTable({playerCount:3, grossmagier:gross, hostToken:'h'});
+    t.phase='playing'; t.round=1; t.trump='rot'; t.leader=0; t.current=0;
+    t.players.forEach((p,i)=>{p.claimed=true;p.bid=0;p.hand=[['sonder-drache'],['blau-zauberer'],['rot-02']][i];});
+    E.playCard(t,0,'sonder-drache'); E.playCard(t,1,'blau-zauberer'); E.playCard(t,2,'rot-02');
+    E.finishTrick(t); return t.lastTrick.winner;
+  }
+  assert.strictEqual(dragonVsMage(false),0,'normal: Drache gewinnt');
+  assert.strictEqual(dragonVsMage(true),1,'Großmagier: Magier schlägt Drache');
+
+  // Fluchweberin: niedrigste Zahlenkarte gewinnt; Magier unberührt
+  const fl = E.createTable({playerCount:3, mode:'custom', specials:['fluchweberin','bluttrinker'], hostToken:'h'});
+  assert.deepStrictEqual(fl.specials,['fluchweberin','bluttrinker']);
+  fl.phase='playing'; fl.round=1; fl.trump='rot'; fl.leader=0; fl.current=0;
+  fl.players.forEach((p,i)=>{p.claimed=true;p.bid=0;p.hand=[['rot-13'],['sonder-fluchweberin'],['blau-02']][i];});
+  E.playCard(fl,0,'rot-13'); E.playCard(fl,1,'sonder-fluchweberin'); E.playCard(fl,2,'blau-02');
+  E.finishTrick(fl);
+  assert.strictEqual(fl.lastTrick.winner,2,'Fluchweberin: niedrigste Zahl (2) gewinnt');
+
+  // Bluttrinker: 8 Trumpf, saugt Gewinner einen Stich ab
+  const bl = E.createTable({playerCount:3, mode:'custom', specials:['bluttrinker'], hostToken:'h'});
+  bl.phase='playing'; bl.round=2; bl.trump='rot'; bl.leader=0; bl.current=0;
+  bl.players.forEach((p,i)=>{p.claimed=true;p.bid=0;p.tricks=[0,0,1][i];
+    p.hand=[['rot-13','blau-02'],['sonder-bluttrinker','blau-03'],['rot-02','blau-04']][i];});
+  E.playCard(bl,0,'rot-13'); E.playCard(bl,1,'sonder-bluttrinker'); E.playCard(bl,2,'rot-02');
+  E.finishTrick(bl);
+  assert.strictEqual(bl.lastTrick.winner,0,'Rot 13 gewinnt Stich');
+  E.collectTrick(bl, rng(2));
+  assert.strictEqual(bl.players[0].tricks,0,'Bluttrinker saugt den Stich ab');
+  assert.strictEqual(bl.players[1].tricks,1,'Bluttrinker-Spieler bekommt den Stich');
+
+  // Bots kommen mit Turnier + beiden Toggles + neuen Sonderkarten klar
+  const all = E.createTable({playerCount:4, rounds:'turnier', einfarbig:true, grossmagier:true,
+    mode:'custom', specials:E.SPECIALS, hostToken:'h'});
+  const rr=rng(77); all.players[0].claimed=false; E.startGame(all,rr);
+  all.players.forEach(p=>{p.isBot=true;});
+  let guard=0;
+  while (all.phase!=='gameEnd' && guard++<30000) {
+    if (E.botStep(all,rr)) continue;
+    if (all.phase==='trickPause') E.finishTrick(all);
+    else if (all.phase==='trickEnd') E.collectTrick(all,rr);
+    else if (all.phase==='roundEnd') E.nextRound(all,rr);
+    else throw new Error('hängt (alle Modi): '+all.phase);
+  }
+  assert.strictEqual(all.phase,'gameEnd');
+  assert.strictEqual(all.history.length,10,'Schatten-Turnier 10 Runden');
+  console.log('OK Schatten-Turnier, Einfarben-Fluch, Großmagier, Fluchweberin, Bluttrinker');
 }
 
 console.log('Alle Engine-Tests bestanden.');

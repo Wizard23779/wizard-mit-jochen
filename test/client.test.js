@@ -25,3 +25,11 @@ assert.strictEqual(ctx.decide(t0, t0 + 30000), 'wait', 'nach 30 s immer noch ver
 assert.strictEqual(ctx.decide(t0, t0 + ctx.grace), 'gone', 'erst nach Gnadenfrist aufgeben');
 assert.ok(appJs.includes("Verbindung zum Spiel weg"), 'Hinweis während der Gnadenfrist');
 console.log('OK Client: Wortwahl ohne Tisch-Begriffe, 404-Gnadenfrist hält im Spiel');
+
+// Eigene Modus-Namen, keine fremden Marken in der Oberfläche
+for (const name of ['Schnell: 5 Runden','Schnell: 8 Runden','Schatten-Turnier','Nebel-Ansage',
+  'Schweigegelübde','Kein Gleichstand','Einfarben-Fluch','Großmagier-Modus','Fluchweberin','Bluttrinker'])
+  assert.ok(appJs.includes(name), `Modus-Name fehlt im Menü: ${name}`);
+for (const brand of ['Amigo','Board Game Arena','Wizard Maximus'])
+  assert.ok(!appJs.includes(brand) && !serverJs.includes(brand), `fremde Marke in Oberfläche: ${brand}`);
+console.log('OK Client: eigene Modus-Namen, keine fremden Marken');

@@ -3,12 +3,12 @@ const $ = s => document.querySelector(s);
 const app = $('#app');
 let CARDS = {};
 const SUIT_LABEL = { rot:'Rot', blau:'Blau', gruen:'Grün', gelb:'Gelb' };
-const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb'];
-const SPECIAL_LABEL = { drache:'Drache', fee:'Fee', bombe:'Bombe', werwolf:'Werwolf', jongleur:'Jongleur', wolke:'Wolke', gestaltenwandler:'Gestaltenwandler', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb' };
+const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'];
+const SPECIAL_LABEL = { drache:'Drache', fee:'Fee', bombe:'Bombe', werwolf:'Werwolf', jongleur:'Jongleur', wolke:'Wolke', gestaltenwandler:'Gestaltenwandler', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
 const MODES = {
   basis: { label:'Basis', desc:'60 Karten · nur Magier & Gaukler', specials:[] },
   jubilaeum: { label:'Jubiläum', desc:'67 Karten · 7 Sonderkarten', specials:SPECIALS.slice(0,7) },
-  dennis: { label:'Großes Deck', desc:'72 Karten · alle 12 Sonderkarten', specials:SPECIALS },
+  dennis: { label:'Großes Deck', desc:'72 Karten · 12 Sonderkarten', specials:SPECIALS.slice(0,12) },
   custom: { label:'Eigene Auswahl', desc:'Sonderkarten selbst an-/abwählen', specials:null },
 };
 let tableId = new URLSearchParams(location.search).get('t');
@@ -75,6 +75,8 @@ const CARD_INFO = {
   farbwechsel:'Farbwechsel: neue Trumpffarbe bestimmen, gilt sofort und rückwirkend.',
   nebel:'Nebel: der Stich bleibt liegen, wer den nächsten gewinnt, bekommt beide.',
   dieb:'Dieb: zählt als 7 in Trumpf, dazu eine Handkarte mit einem Mitspieler tauschen.',
+  fluchweberin:'Fluchweberin: verflucht den Stich – die niedrigste Zahlenkarte gewinnt (Magier/Drache bleiben unberührt).',
+  bluttrinker:'Bluttrinker: zählt als 8 in Trumpf. Gewinnt ein anderer den Stich, saugt er ihm einen Stich ab.',
 };
 function cardInfo(id) {
   const c = CARDS[id]; if (!c) return '';
@@ -111,7 +113,11 @@ function showErr(e) { const el = $('#err'); if (el) el.textContent = e.message; 
 function modeText(s) {
   if (!s || !s.mode) return '';
   const list = (s.specials || []).map(x => SPECIAL_LABEL[x]).join(', ');
-  return `${s.modeLabel} · ${s.deckSize} Karten${list ? ' · ' + list : ' · keine Sonderkarten'}`;
+  const bid = s.bidModeLabel ? ` · ${s.bidModeLabel}` : '';
+  const pm = s.bidMode === 'offen' ? (s.plusMinus ? ' · Kein Gleichstand an' : ' · Kein Gleichstand aus') : '';
+  const extra = [s.tournament?'Schatten-Turnier':null, s.einfarbig?'Einfarben-Fluch':null,
+    s.grossmagier?'Großmagier-Modus':null].filter(Boolean).join(' · ');
+  return `${s.modeLabel} · ${s.deckSize} Karten${list ? ' · ' + list : ' · keine Sonderkarten'}${bid}${pm}${extra?' · '+extra:''}`;
 }
 
 // ---------- App installieren (PWA) ----------
@@ -187,6 +193,9 @@ function home() {
   if (!MODES[mode]) mode = 'dennis';
   let custom = [];
   try { custom = JSON.parse(localStorage.getItem('wiz-custom') || 'null') || [...SPECIALS]; } catch { custom = [...SPECIALS]; }
+  let bidMode = localStorage.getItem('wiz-bidmode') || 'offen';
+  if (!['offen','verdeckt','geheim'].includes(bidMode)) bidMode = 'offen';
+  let plusMinus = localStorage.getItem('wiz-plusminus') !== '0';
   app.innerHTML = `
     <div class="game-title"><h1>SHADOWTRICK</h1><div class="game-subtitle">Das dunkle Stichspiel</div>
     <div class="sub">Ansagen. Stiche. Sonderkarten.</div></div>
@@ -198,8 +207,21 @@ function home() {
       <div class="row2">
         <div><label>Spielerzahl</label>
           <select id="pcount">${[3,4,5,6].map(n=>`<option ${n===4?'selected':''}>${n}</option>`).join('')}</select></div>
-        <div><label>Spieldauer</label><select id="rounds"></select></div>
+        <div><label>Runden</label><select id="rounds"></select></div>
       </div>
+      <label>Ansage-Modus</label>
+      <select id="bidmode">
+        <option value="offen" ${bidMode==='offen'?'selected':''}>Offen – nacheinander, alle hören mit</option>
+        <option value="verdeckt" ${bidMode==='verdeckt'?'selected':''}>Nebel-Ansage – gleichzeitig verdeckt, dann aufdecken</option>
+        <option value="geheim" ${bidMode==='geheim'?'selected':''}>Schweigegelübde – Ansagen erst am Rundenende</option>
+      </select>
+      <label class="chk plusminus-row"><input type="checkbox" id="plusminus" ${plusMinus?'checked':''}>
+        Kein Gleichstand (Ansagen dürfen nicht genau aufgehen)</label>
+      <div class="hint" id="bidmode-hint"></div>
+      <label class="chk plusminus-row"><input type="checkbox" id="einfarbig" ${localStorage.getItem('wiz-einfarbig')==='1'?'checked':''}>
+        Einfarben-Fluch (alle Zahlenkarten eine Farbe, nur Wert zählt)</label>
+      <label class="chk plusminus-row"><input type="checkbox" id="grossmagier" ${localStorage.getItem('wiz-grossmagier')==='1'?'checked':''}>
+        Großmagier-Modus (Magier schlägt sogar den Drachen)</label>
       <label>Kartenset / Spielmodus</label>
       <div class="mode-grid">${Object.entries(MODES).map(([k,m])=>`
         <button type="button" class="mode-btn ${k===mode?'sel':''}" data-mode="${k}">
@@ -221,13 +243,28 @@ function home() {
     : 60 + MODES[mode].specials.length;
   const refreshRounds = () => {
     const pc = +$('#pcount').value, full = Math.floor(deckSize() / pc);
-    const cur = $('#rounds').value;
+    const standard = Math.min({3:20,4:15,5:12,6:10}[pc], full);
+    const tStart = Math.max(1, Math.min(2, full - 9));
+    const cur = localStorage.getItem('wiz-rounds') || '0';
     $('#rounds').innerHTML =
-      `<option value="0">Voll: ${full} Runden</option>` +
-      [8,12].filter(n => n < full).map(n=>`<option value="${n}">${n===8?'Kurz':'Mittel'}: ${n} Runden</option>`).join('');
-    if ([...$('#rounds').options].some(o => o.value === cur)) $('#rounds').value = cur;
+      `<option value="5">Schnell: 5 Runden</option>` +
+      `<option value="8">Schnell: 8 Runden</option>` +
+      `<option value="0">Standard: ${standard} Runden</option>` +
+      `<option value="turnier">Schatten-Turnier: 10 Runden, ${tStart}–${tStart+9} Karten</option>`;
+    $('#rounds').value = ['5','8','0','turnier'].includes(cur) ? cur : '0';
     const ci = $('#custom-info');
-    if (ci) ci.textContent = `${deckSize()} Karten im Deck · volles Spiel: ${full} Runden bei ${pc} Spielern`;
+    if (ci) ci.textContent = `${deckSize()} Karten im Deck · Standard: ${standard} Runden bei ${pc} Spielern`;
+  };
+  const refreshBidMode = () => {
+    bidMode = $('#bidmode').value;
+    localStorage.setItem('wiz-bidmode', bidMode);
+    const pm = $('#plusminus');
+    pm.disabled = bidMode !== 'offen';
+    if (bidMode !== 'offen') pm.checked = false;
+    else pm.checked = plusMinus;
+    $('#bidmode-hint').textContent = bidMode === 'offen'
+      ? 'Runde 1 ist Hellsehen: eigene Karte an der Stirn, du siehst nur die anderen.'
+      : 'Kein Gleichstand geht nur bei offener Ansage und ist hier aus. Runde 1 ist Hellsehen: eigene Karte an der Stirn.';
   };
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
     mode = b.dataset.mode; localStorage.setItem('wiz-mode', mode);
@@ -241,14 +278,24 @@ function home() {
     refreshRounds();
   });
   $('#pcount').onchange = refreshRounds;
+  $('#rounds').onchange = () => localStorage.setItem('wiz-rounds', $('#rounds').value);
+  $('#bidmode').onchange = refreshBidMode;
+  $('#plusminus').onchange = () => {
+    plusMinus = $('#plusminus').checked;
+    localStorage.setItem('wiz-plusminus', plusMinus ? '1' : '0');
+  };
+  $('#einfarbig').onchange = e => localStorage.setItem('wiz-einfarbig', e.target.checked ? '1' : '0');
+  $('#grossmagier').onchange = e => localStorage.setItem('wiz-grossmagier', e.target.checked ? '1' : '0');
   refreshRounds();
+  refreshBidMode();
   $('#create').onclick = async () => {
     try {
       const name = $('#name').value.trim() || 'Spieler 1';
       localStorage.setItem('wiz-name', name);
       const specials = mode === 'custom'
         ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
-      const d = await post('/api/tables', { name, playerCount:+$('#pcount').value, rounds:+$('#rounds').value, mode, specials });
+      const d = await post('/api/tables', { name, playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
+        einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked });
       tableId = d.tableId; token = d.token;
       saveSeat(tableId, token);
       history.pushState(null, '', '/?t=' + tableId);
@@ -441,7 +488,12 @@ function bindShare() {
   };
 }
 function dots(p) {
-  if (p.bid === null) return '';
+  if (p.bid === null) {
+    // Geheime Ansage: nur neutrale Stich-Punkte, kein Ansage-Ziel
+    if (state.bidMode === 'geheim' && p.tricks > 0)
+      return `<span class="dots">${'<span class="dot made"></span>'.repeat(p.tricks)}</span>`;
+    return '';
+  }
   let h = '';
   for (let i = 0; i < p.bid; i++) h += `<span class="dot ${i < p.tricks ? 'made' : ''}"></span>`;
   for (let i = p.bid; i < p.tricks; i++) h += `<span class="dot over"></span>`;
@@ -456,7 +508,9 @@ function badge(p) {
   ].join('');
   return `<div class="badge ${turn?'turn':''}">
     <div class="bname">${esc(p.name)} <span class="bscore">${p.score}</span></div>
-    <div class="bbid">${p.bid===null?'Ansage –':'Ansage '+p.bid} ${dots(p)}</div>
+    <div class="bbid">${p.bid!==null ? 'Ansage '+p.bid
+      : p.bidDone ? (state.bidMode==='geheim' ? 'Ansage geheim' : 'Ansage ✓')
+      : 'Ansage –'} ${dots(p)}</div>
     ${chips ? `<div class="bchips">${chips}</div>` : ''}
   </div>`;
 }
@@ -537,7 +591,17 @@ function statusText() {
   const me = state.mySeat, cur = state.players[state.current];
   switch (state.phase) {
     case 'trumpChoice': return trumpChoiceText();
-    case 'bidding': return state.current===me ? 'Wie viele Stiche machst du?' : `${cur.name} sagt an …`;
+    case 'bidding': {
+      if (state.bidMode && state.bidMode !== 'offen') {
+        const mine = state.players[me];
+        if (!mine.bidDone) return state.bidMode === 'geheim'
+          ? 'Wie viele Stiche machst du? (geheim – keiner sieht es)'
+          : 'Wie viele Stiche machst du? (verdeckt – alle gleichzeitig)';
+        const waiting = state.players.filter(p=>!p.bidDone).map(p=>p.name).join(', ');
+        return waiting ? `Angesagt ✓ – warte auf ${waiting} …` : 'Alle haben angesagt …';
+      }
+      return state.current===me ? 'Wie viele Stiche machst du?' : `${cur.name} sagt an …`;
+    }
     case 'playing': return state.current===me ? 'Du bist dran – Karte antippen spielt sie direkt!' : `${cur.name} legt …`;
     case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${state.players[state.pending.seat].name} tauscht eine Karte …`;
     case 'wolkeChoice': return state.pending.seat===me ? 'Wolke! Du musst deine Vorhersage um 1 ändern.' : `${state.players[state.pending.seat].name} muss seine Vorhersage um 1 ändern …`;
@@ -563,7 +627,13 @@ function renderGame() {
   const me = state.players[state.mySeat];
   const n = state.playerCount;
   const bidsSum = state.players.reduce((s,p)=>s+(p.bid||0),0);
-  const forehead = state.round===1 && ['bidding','trumpChoice'].includes(state.phase);
+  const bidsDone = state.players.filter(p=>p.bidDone).length;
+  const ansagenText = state.bidMode === 'geheim'
+    ? 'Ansagen geheim'
+    : state.bidMode === 'verdeckt' && state.phase === 'bidding'
+      ? `Ansagen ${bidsDone}/${state.playerCount} abgegeben`
+      : `Ansagen ${bidsSum}/${state.cardsThisRound || state.round}`;
+  const forehead = (state.cardsThisRound || state.round)===1 && ['bidding','trumpChoice'].includes(state.phase);
   const playOf = seat => state.trick.find(x => x.seat === seat);
   // Bei der Trumpfwahl die auslösende Karte größer + mit Namen zeigen,
   // statt nur „Kein Trumpf“ neben einem Mini-Bild.
@@ -574,7 +644,7 @@ function renderGame() {
     ? (trumpDisplayCard.kind === 'zauberer' ? 'Magier' : trumpDisplayCard.name)
     : (state.trump ? SUIT_LABEL[state.trump] : 'Kein Trumpf');
   let html = `<div class="topbar">
-    <div class="roundbox">R${state.round}/${state.totalRounds} · <span class="ansagen ${bidsSum>state.round?'over':''}">Ansagen ${bidsSum}/${state.round}</span></div>
+    <div class="roundbox">R${state.round}/${state.totalRounds} · <span class="ansagen ${state.bidMode==='offen' && bidsSum>(state.cardsThisRound || state.round)?'over':''}">${ansagenText}</span></div>
     <div class="trumpbox ${choosing?'choice':''}">${trumpDisplayId?`<img src="${cardImg(trumpDisplayId)}" alt="${esc(trumpLabel)}">`:''}
       <span>${esc(trumpLabel)}</span></div>
     <button class="iconbtn" id="scores" title="Punkte">🏆</button>
@@ -616,12 +686,13 @@ function renderGame() {
   if (state.phase==='trumpChoice' && state.pending.seat===state.mySeat) {
     html += `<div class="choice-row">${Object.keys(SUIT_LABEL).map(s=>`<button class="suit-${s}" data-trump="${s}">Trumpf ${SUIT_LABEL[s]}</button>`).join('')}${
       state.pending.reason==='werwolf' ? '<button class="suit-none" data-trump="none">Kein Trumpf</button>' : ''}</div>`;
-  } else if (state.phase==='bidding' && state.current===state.mySeat) {
-    html += `<div class="bidrow">${Array.from({length:state.round+1},(_,v)=>
+  } else if (state.phase==='bidding' && !state.players[state.mySeat].bidDone
+      && (state.bidMode !== 'offen' || state.current===state.mySeat)) {
+    html += `<div class="bidrow">${Array.from({length:(state.cardsThisRound || state.round)+1},(_,v)=>
       `<button class="bidbtn" data-bid="${v}" ${v===state.forbiddenBid?'disabled title="Geht genau auf – verboten"':''}>${v}</button>`).join('')}</div>`;
   } else if (state.phase==='wolkeChoice' && state.pending.seat===state.mySeat) {
     const myBid = state.players[state.mySeat].bid;
-    html += `<div class="choice-row"><button class="suit-gruen" id="wolke-plus" ${myBid>=state.round?'disabled':''}>Vorhersage +1</button>
+    html += `<div class="choice-row"><button class="suit-gruen" id="wolke-plus" ${myBid>=(state.cardsThisRound || state.round)?'disabled':''}>Vorhersage +1</button>
       <button class="suit-rot" id="wolke-minus" ${myBid<=0?'disabled':''}>Vorhersage −1</button></div>`;
   } else if (state.phase==='diebChoice' && state.pending.seat===state.mySeat) {
     html += `<div class="dieb-row"><span>Mit wem tauschen? Dann Karte antippen:</span><div class="choice-row">${

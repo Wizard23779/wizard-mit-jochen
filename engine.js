@@ -8,16 +8,30 @@ const NAMES = {
   gruen: ['Pilz','Waldkauz','Wurzelschlange','Waldspinne','Keiler','Baumgolem','Moorwyrm','Riesenelch','Nachtgreif','Sumpfkröte','Moosbär','Walddrache','Baumriese'],
   gelb: ['Sonnenstein','Wüstenfuchs','Sandschlange','Skorpion','Schakal','Sandgolem','Sandwyrm','Wüstenlinx','Sonnengreif','Dornenwaran','Sphinx','Golddrache','Riesenadler'],
 };
-const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb'];
-const SPECIAL_LABEL = { drache:'Drache', fee:'Fee', bombe:'Bombe', werwolf:'Werwolf', jongleur:'Jongleur', wolke:'Wolke', gestaltenwandler:'Gestaltenwandler', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb' };
+const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'];
+const GROSSES_DECK = SPECIALS.slice(0, 12);
+const SPECIAL_LABEL = { drache:'Drache', fee:'Fee', bombe:'Bombe', werwolf:'Werwolf', jongleur:'Jongleur', wolke:'Wolke', gestaltenwandler:'Gestaltenwandler', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
 const BOT_NAMES = ['Jochen','Kalle','Uwe','Horst','Manni'];
 const JUBILAEUM = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler'];
 const MODES = {
   basis: { label:'Basis', specials: [] },
   jubilaeum: { label:'Jubiläum', specials: JUBILAEUM },
-  dennis: { label:'Großes Deck', specials: SPECIALS },
+  dennis: { label:'Großes Deck', specials: GROSSES_DECK },
   custom: { label:'Eigene Auswahl', specials: null },
 };
+const BID_MODES = {
+  offen: { label:'Offene Ansage' },
+  verdeckt: { label:'Nebel-Ansage' },
+  geheim: { label:'Schweigegelübde' },
+};
+function normalizeBidMode(opts = {}) {
+  const aliases = { open:'offen', hidden:'verdeckt', secret:'geheim' };
+  const bidMode = BID_MODES[opts.bidMode] ? opts.bidMode : (aliases[opts.bidMode] || 'offen');
+  // +1/-1 geht nur bei offener Ansage (nacheinander). Verdeckt/geheim:
+  // automatisch aus, egal was der Client schickt.
+  const plusMinus = bidMode === 'offen' && opts.plusMinus !== false;
+  return { bidMode, bidModeLabel: BID_MODES[bidMode].label, plusMinus };
+}
 function normalizeMode(opts = {}) {
   const mode = MODES[opts.mode] ? opts.mode : 'dennis';
   let specials;
@@ -36,7 +50,7 @@ function buildDeck(specials = SPECIALS) {
     deck.push({ id:`${suit}-zauberer`, kind:'zauberer', suit, value:99, name:'Magier' });
   }
   for (const s of specials) deck.push({ id:`sonder-${s}`, kind:'special', special:s, suit:null,
-    value: s==='jongleur'?7.5 : s==='wolke'?9.5 : s==='bannkreis'?3 : s==='dieb'?7 : 0, name:SPECIAL_LABEL[s] });
+    value: s==='jongleur'?7.5 : s==='wolke'?9.5 : s==='bannkreis'?3 : s==='dieb'?7 : s==='bluttrinker'?8 : 0, name:SPECIAL_LABEL[s] });
   return deck;
 }
 const CARDS = Object.fromEntries(buildDeck().map(c => [c.id, c]));
@@ -52,11 +66,23 @@ let tableSeq = 0;
 function createTable(opts = {}) {
   const playerCount = Math.min(6, Math.max(3, opts.playerCount || 4));
   const { mode, modeLabel, specials, deckSize } = normalizeMode(opts);
+  const { bidMode, bidModeLabel, plusMinus } = normalizeBidMode(opts);
+  // Runden (Dennis): Standard nach Spielerzahl (3:20, 4:15, 5:12, 6:10),
+  // schnell 5/8, Schatten-Turnier 10 Runden mit höherer Kartenzahl.
+  // Nie mehr, als das Deck hergibt.
   const fullRounds = Math.floor(deckSize / playerCount);
-  const totalRounds = opts.rounds && opts.rounds < fullRounds ? opts.rounds : fullRounds;
+  const standardRounds = Math.min({3:20,4:15,5:12,6:10}[playerCount], fullRounds);
+  const tournament = opts.rounds === 'turnier' || opts.tournament === true;
+  const wanted = tournament ? 10 : ([5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
+  const totalRounds = Math.min(wanted, fullRounds);
+  // Schatten-Turnier: 2,3,…,11 Karten; wenn das Deck zu sechst nicht reicht
+  // (Basis 60), Staffel 1,…,10.
+  const tournamentStart = tournament ? Math.max(1, Math.min(2, fullRounds - 9)) : 1;
+  const einfarbig = opts.einfarbig === true;       // Einfarben-Fluch
+  const grossmagier = opts.grossmagier === true;   // Großmagier-Modus
   const t = {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
-    playerCount, totalRounds, mode, modeLabel, specials, deckSize, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
+    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], pending:null, version:0, paused:false, pausedBy:null, potWolke:false,
     players: Array.from({length:playerCount}, (_,i)=>({
@@ -99,6 +125,9 @@ function startGame(t, rng = Math.random) {
   t.round = 0; t.dealer = -1;
   nextRound(t, rng);
 }
+function cardsThisRound(t) {
+  return t.tournament ? (t.tournamentStart || 1) + t.round - 1 : t.round;
+}
 function nextRound(t, rng = Math.random) {
   t.round++; t.dealer = (t.dealer + 1) % t.playerCount;
   t.leader = (t.dealer + 1) % t.playerCount; t.current = t.leader;
@@ -106,9 +135,9 @@ function nextRound(t, rng = Math.random) {
   t.playedCards = []; // öffentliche Info dieser Runde (für Bot-Kartenzählen)
   const deck = shuffle(buildDeck(t.specials).map(c=>c.id), rng);
   for (const p of t.players) { p.hand = []; p.bid = null; p.tricks = 0; p.newCardId = null; }
-  for (let i=0;i<t.round;i++) for (const p of t.players) p.hand.push(deck.pop());
+  for (let i=0;i<cardsThisRound(t);i++) for (const p of t.players) p.hand.push(deck.pop());
   t.deck = deck;
-  t.trumpCard = t.round === 1 ? null : (deck.pop() || null);
+  t.trumpCard = cardsThisRound(t) === 1 ? null : (deck.pop() || null);
   t.trump = null;
   // Hausregel Trumpf (Dennis): Geber-Wahl NUR bei aufgedeckter Wolke/
   // Jongleur. Werwolf auf der Hand tauscht und wählt selbst (auch kein
@@ -126,7 +155,7 @@ function nextRound(t, rng = Math.random) {
     // Wie bei Jongleur/Dieb: genommene Karte in der Hand als NEU markieren.
     holder.newCardId = taken;
     t.trumpCard = 'sonder-werwolf'; t.trump = null;
-    if (t.round === 1) {
+    if (cardsThisRound(t) === 1) {
       // Stirn-Karte: eigene Karte bleibt verdeckt, also auch keine Namens-Info
       // an den Besitzer. Die NEU-Markierung erscheint, sobald die Hand offen ist.
       emit(t, `Werwolf! ${holder.name} hat den Werwolf, tauscht mit dem Stapel und bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
@@ -169,35 +198,58 @@ function chooseTrump(t, seat, suit, rng = Math.random) {
   emit(t, `${t.players[seat].name} bestimmt Trumpf: ${SUIT_LABEL[suit]}.`, t.trumpCard);
   beginBidding(t, rng);
 }
+function bidModeOf(t) { return BID_MODES[t.bidMode] ? t.bidMode : 'offen'; }
+function plusMinusOf(t) { return bidModeOf(t) === 'offen' && t.plusMinus !== false; }
 function forbiddenBid(t) {
+  if (!plusMinusOf(t)) return null; // aus oder verdeckt/geheim: keine verbotene Ansage
   const bids = t.players.filter(p=>p.bid!==null);
   if (bids.length !== t.playerCount - 1) return null;
   const sum = bids.reduce((s,p)=>s+p.bid,0);
-  const f = t.round - sum;
-  return (f >= 0 && f <= t.round) ? f : null;
+  const cards = cardsThisRound(t);
+  const f = cards - sum;
+  return (f >= 0 && f <= cards) ? f : null;
 }
 function bid(t, seat, n) {
-  if (t.phase !== 'bidding' || t.current !== seat) throw new Error('Du bist nicht mit Ansagen dran.');
-  if (!Number.isInteger(n) || n < 0 || n > t.round) throw new Error('Ungültige Ansage.');
-  if (n === forbiddenBid(t)) throw new Error('Diese Ansage geht genau auf – verboten (+1/−1-Regel).');
+  if (t.phase !== 'bidding') throw new Error('Du bist nicht mit Ansagen dran.');
+  if (!Number.isInteger(n) || n < 0 || n > cardsThisRound(t)) throw new Error('Ungültige Ansage.');
+  if (bidModeOf(t) === 'offen') {
+    if (t.current !== seat) throw new Error('Du bist nicht mit Ansagen dran.');
+    if (n === forbiddenBid(t)) throw new Error('Diese Ansage geht genau auf – verboten (+1/−1-Regel).');
+  } else if (t.players[seat].bid !== null) {
+    throw new Error('Du hast schon angesagt.');
+  }
+  // Verdeckt/geheim: alle sagen gleichzeitig an, Reihenfolge egal.
   t.players[seat].bid = n;
-  t.current = (seat + 1) % t.playerCount;
-  if (t.players.every(p=>p.bid!==null)) { t.phase='playing'; t.current=t.leader; }
+  if (t.players.every(p=>p.bid!==null)) {
+    t.phase='playing'; t.current=t.leader;
+    if (bidModeOf(t) === 'verdeckt')
+      emit(t, 'Alle Ansagen aufgedeckt: ' + t.players.map(p=>`${p.name} ${p.bid}`).join(' · ') + '.', null, true, 6000);
+    else if (bidModeOf(t) === 'geheim')
+      emit(t, 'Alle haben angesagt – die Ansagen bleiben bis zum Rundenende geheim.', null, false, 4500);
+  } else if (bidModeOf(t) === 'offen') {
+    t.current = (seat + 1) % t.playerCount;
+  } else {
+    const next = t.players.find(p=>p.bid===null);
+    t.current = next ? next.seat : t.leader;
+  }
   t.version++;
 }
 // --- Stichlogik ---
 function effectiveSuit(t, play) {
   const c = CARDS[play.cardId];
   if (play.choice && SUITS.includes(play.choice)) return play.choice; // Jongleur/Wolke
-  if (c.special === 'bannkreis' || c.special === 'dieb') return t.trump;
+  if (c.special === 'bannkreis' || c.special === 'dieb' || c.special === 'bluttrinker') return t.trump;
+  // Einfarben-Fluch: alle Zahlenkarten gelten als eine Farbe (Trumpf,
+  // oder ohne Trumpf als gemeinsame Farbe) – nur der Wert zählt.
+  if (t.einfarbig && c.kind === 'suit') return t.trump || 'einfarbig';
   return c.suit;
 }
 function ledSuit(t) {
   for (const play of t.trick) {
     const c = CARDS[play.cardId];
-    if (c.kind === 'suit') return c.suit;
+    if (c.kind === 'suit') return t.einfarbig ? (t.trump || 'einfarbig') : c.suit;
     if (c.special === 'jongleur' || c.special === 'wolke') return play.choice;
-    if (c.special === 'bannkreis' || c.special === 'dieb') return t.trump;
+    if (c.special === 'bannkreis' || c.special === 'dieb' || c.special === 'bluttrinker') return t.trump;
   }
   return null;
 }
@@ -206,7 +258,8 @@ function legalCards(t, seat) {
   if (t.phase !== 'playing' || t.current !== seat) return [];
   const led = ledSuit(t);
   if (!led) return [...p.hand];
-  const follow = p.hand.filter(id => { const c=CARDS[id]; return c.kind==='suit' && c.suit===led; });
+  const follow = p.hand.filter(id => { const c=CARDS[id];
+    return c.kind==='suit' && (t.einfarbig ? true : c.suit===led); });
   if (!follow.length) return [...p.hand];
   const always = p.hand.filter(id => CARDS[id].kind !== 'suit');
   return [...new Set([...follow, ...always])];
@@ -217,11 +270,11 @@ function playStrength(t, play, idx) {
   const destroyed = bann && c.special !== 'bannkreis' && c.special !== 'farbwechsel' &&
     (c.kind === 'special' || c.kind === 'zauberer' || (c.special==='gestaltenwandler'));
   if (destroyed) return -50 - idx;
+  if (c.kind === 'zauberer' || (c.special==='gestaltenwandler' && play.choice==='zauberer')) return (t.grossmagier ? 1100 : 900) - idx; // Großmagier schlägt Drache
   if (c.special === 'drache') return 1000;
-  if (c.kind === 'zauberer' || (c.special==='gestaltenwandler' && play.choice==='zauberer')) return 900 - idx;
   const suit = effectiveSuit(t, play);
   const val = c.value;
-  if ((c.kind==='suit' || c.special==='jongleur' || c.special==='wolke' || c.special==='bannkreis' || c.special==='dieb')) {
+  if ((c.kind==='suit' || c.special==='jongleur' || c.special==='wolke' || c.special==='bannkreis' || c.special==='dieb' || c.special==='bluttrinker')) {
     if (suit && suit === t.trump) return 500 + val;
     if (suit && suit === ledSuit(t)) return 300 + val;
     if (suit) return 100 + val;
@@ -241,8 +294,23 @@ function winningPlay(t, plays) {
     const narr = plays.find(p => { const c=CARDS[p.cardId]; return c.kind==='narr' || (c.special==='gestaltenwandler' && p.choice==='narr'); });
     if (narr) return { play:narr, reason:'umkehr' };
   }
-  if (!bann && has('drache') && has('fee')) {
+  if (!bann && has('drache') && has('fee') && !t.grossmagier) {
     return { play: plays.find(p => CARDS[p.cardId].special === 'fee'), reason:'fee' };
+  }
+  if (!bann && has('fluchweberin')) {
+    // Fluchweberin: Magier/Drache bleiben unberührt, sonst gewinnt die
+    // niedrigste Zahlenkarte (Jongleur/Wolke/Bannkreis/Dieb/Bluttrinker zählen mit).
+    const strong = plays.some(p => { const c=CARDS[p.cardId];
+      return c.kind==='zauberer' || c.special==='drache' || (c.special==='gestaltenwandler' && p.choice==='zauberer'); });
+    if (!strong) {
+      const numbered = plays.filter(p => { const c=CARDS[p.cardId];
+        return c.kind==='suit' || ['jongleur','wolke','bannkreis','dieb','bluttrinker'].includes(c.special); });
+      if (numbered.length) {
+        const lowest = numbered.slice().sort((a,b)=>CARDS[a.cardId].value-CARDS[b.cardId].value)[0];
+        return { play: lowest, reason:'fluch' };
+      }
+      return { play: plays.find(p => CARDS[p.cardId].special === 'fluchweberin'), reason:'fluch' };
+    }
   }
   let best = null, bestVal = -Infinity;
   plays.forEach((play) => {
@@ -302,6 +370,8 @@ function playCard(t, seat, cardId, choice, rng = Math.random) {
   else if (c.special === 'gestaltenwandler') emit(t, `Gestaltenwandler! ${p.name} spielt ihn als ${choice==='zauberer'?'Magier':'Gaukler'}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'jongleur') emit(t, `Jongleur! ${p.name} spielt 7½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'wolke') emit(t, `Wolke! ${p.name} spielt 9½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'fluchweberin') emit(t, `Fluchweberin! ${p.name} verflucht den Stich – die niedrigste Zahlenkarte gewinnt.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'bluttrinker') emit(t, `Bluttrinker! ${p.name} spielt die 8 in Trumpf und saugt am Stich.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'dieb') {
     const canSwap = p.hand.length > 0 && t.players.some(x => x.seat !== seat && x.hand.length > 0);
     if (!canSwap) emit(t, `Dieb! ${p.name} spielt die 7 in Trumpf – zum Tauschen ist nix mehr da.`, cardId, false, 5400, ACTION_DELAY);
@@ -362,6 +432,13 @@ function collectTrick(t, rng = Math.random) {
   let wolkeDue = false;
   if (res.winner !== null) {
     t.players[res.winner].tricks += 1 + t.pot; t.pot = 0; t.leader = res.winner;
+    const blut = t.trick.find(p=>CARDS[p.cardId].special==='bluttrinker');
+    if (blut && !bann && blut.seat !== res.winner && t.players[res.winner].tricks > 0) {
+      // Bluttrinker saugt einen Stich vom Gewinner ab.
+      t.players[res.winner].tricks -= 1;
+      t.players[blut.seat].tricks += 1;
+      emit(t, `Bluttrinker! ${t.players[blut.seat].name} saugt ${t.players[res.winner].name} einen Stich ab.`, 'sonder-bluttrinker', false, 5400, ACTION_DELAY);
+    }
     wolkeDue = (wolke && !bann) || t.potWolke; t.potWolke = false;
   }
   else if (res.reason === 'nebel') { t.pot += 1; if (wolke && !bann) t.potWolke = true; t.leader = res.leader ?? t.leader; } // höchster Spieler ohne Nebel spielt aus
@@ -380,9 +457,16 @@ function wolkeAdjust(t, seat, delta, rng = Math.random) {
   if (t.phase !== 'wolkeChoice' || t.pending.seat !== seat) throw new Error('Keine Wolke offen.');
   if (![1,-1].includes(delta)) throw new Error('Nur +1 oder −1.');
   const p = t.players[seat];
-  if (p.bid + delta < 0 || p.bid + delta > t.round) throw new Error('Vorhersage kann nicht weiter in diese Richtung.');
+  if (p.bid + delta < 0 || p.bid + delta > cardsThisRound(t)) throw new Error('Vorhersage kann nicht weiter in diese Richtung.');
   p.bid += delta;
-  emit(t, `${p.name} ändert seine Vorhersage um ${delta>0?'+1':'−1'} auf ${p.bid}.`, 'sonder-wolke');
+  if (bidModeOf(t) === 'geheim') {
+    // Geheime Ansage nicht über die Wolke verraten: öffentlich nur neutral,
+    // Richtung/neue Zahl nur privat für den Spieler selbst.
+    emit(t, `${p.name} ändert seine Vorhersage um 1.`, 'sonder-wolke');
+    emit(t, `Du änderst deine Vorhersage um ${delta>0?'+1':'−1'} auf ${p.bid}.`, 'sonder-wolke', false, 5400, 0, false, seat);
+  } else {
+    emit(t, `${p.name} ändert seine Vorhersage um ${delta>0?'+1':'−1'} auf ${p.bid}.`, 'sonder-wolke');
+  }
   const { jongleur, cardsLeft } = t.afterWolke || {};
   t.pending = null;
   afterTrickEffects(t, jongleur, cardsLeft, rng);
@@ -448,8 +532,9 @@ function botBidOld(t, seat, rng) {
     else if (c.special==='bannkreis'||c.special==='dieb') est += 0.55;
     else if (c.special==='jongleur'||c.special==='wolke') est += 0.4;
   }
-  let n = Math.max(0, Math.min(t.round, Math.round(est + (rng()-0.5)*0.6)));
-  if (n === forbiddenBid(t)) n = n < t.round ? n+1 : n-1;
+  const cards = cardsThisRound(t);
+  let n = Math.max(0, Math.min(cards, Math.round(est + (rng()-0.5)*0.6)));
+  if (n === forbiddenBid(t)) n = n < cards ? n+1 : n-1;
   return n;
 }
 function botPlayOld(t, seat, rng) {
@@ -509,11 +594,13 @@ function estimateHand(t, hand, trump, seen) {
   let est = 0;
   for (const id of hand) {
     const c = CARDS[id];
-    if (c.special==='drache') est += unseenSpecial('fee') ? 0.93 : 0.98;
-    else if (c.kind==='zauberer') est += 0.92 - 0.04*Math.min(3, unseenKind('zauberer'));
+    if (c.special==='drache') est += t.grossmagier ? 0.8 : (unseenSpecial('fee') ? 0.93 : 0.98);
+    else if (c.kind==='zauberer') est += (t.grossmagier ? 0.97 : 0.92) - 0.04*Math.min(3, unseenKind('zauberer'));
     else if (c.special==='gestaltenwandler') est += 0.85;
     else if (c.special==='bannkreis') est += trump ? 0.5 : 0.3;
     else if (c.special==='dieb') est += trump ? 0.58 : 0.35;
+    else if (c.special==='bluttrinker') est += trump ? 0.68 : 0.45;
+    else if (c.special==='fluchweberin') est += 0.3;
     else if (c.special==='wolke') est += 0.55;
     else if (c.special==='jongleur') est += 0.42;
     else if (c.special==='farbwechsel') {
@@ -534,6 +621,7 @@ function estimateHand(t, hand, trump, seen) {
       // Trumpf-Gefahr: je mehr Spieler/Karten, desto eher sticht wer
       pWin *= Math.max(0.35, 1 - 0.09*(n-1) - 0.012*trumpUnseen);
       if ((suitCount[c.suit]||0) >= 3 && c.value >= 10) pWin += 0.08; // Farbe lang = Trumpf draußen
+      if (t.einfarbig) pWin = Math.max(0.02, 0.95 - 0.13*higherUnseen(c.suit, c.value) - 0.06*unseen.filter(u=>u.kind==='suit'&&u.value>c.value).length/4);
       est += pWin;
     }
     // narr, fee, bombe, nebel, werwolf: kein eigener Stich (Verteidigung)
@@ -603,9 +691,24 @@ function round1WinProb(t, seat) {
   }
   return total ? wins / total : 0;
 }
+// Was ein Bot über eine fremde Ansage wissen darf: bei geheimer Ansage
+// nichts (bis Rundenende), bei verdeckter erst nach dem Aufdecken.
+// Unbekannt wird als fairer Anteil geschätzt, nicht aus dem echten Wert.
+function knownBid(t, viewerSeat, targetSeat) {
+  if (viewerSeat === targetSeat) return t.players[targetSeat].bid;
+  if (bidModeOf(t) === 'geheim' && !['roundEnd','gameEnd'].includes(t.phase)) return null;
+  if (bidModeOf(t) === 'verdeckt' && t.phase === 'bidding') return null;
+  return t.players[targetSeat].bid;
+}
+function estimatedNeed(t, viewerSeat, targetSeat) {
+  const b = knownBid(t, viewerSeat, targetSeat);
+  const p = t.players[targetSeat];
+  if (b !== null && b !== undefined) return b - p.tricks;
+  return cardsThisRound(t) / t.playerCount - p.tricks; // fairer Anteil als Schätzung
+}
 function botBid(t, seat, rng) {
   const p = t.players[seat];
-  if (t.round === 1) {
+  if (cardsThisRound(t) === 1) {
     // Hauskonvention (Dennis): In Runde 1 sagt man standardmäßig 1 an –
     // die eigene Stirn-Karte ist unbekannt und der Ausspieler gewinnt
     // den Stich überdurchschnittlich oft. Ausnahme: An anderen Stirnen
@@ -629,19 +732,21 @@ function botBid(t, seat, rng) {
     est = estimateHand(t, p.hand, t.trump, seenCards(t, seat));
     // Konkurrenzdruck: Haben die bisherigen Ansager schon viel angesagt,
     // wird es enger; haben sie wenig angesagt, bleibt mehr übrig.
-    const done = t.players.filter(x => x.bid !== null);
+    // Konkurrenzdruck nur bei offener Ansage: verdeckt/geheim kennt der
+    // Bot die fremden Ansagen nicht und darf sie nicht einrechnen.
+    const done = bidModeOf(t) === 'offen' ? t.players.filter(x => x.bid !== null) : [];
     if (done.length) {
       const avg = done.reduce((s,x)=>s+x.bid,0) / done.length;
-      const fair = t.round / t.playerCount;
+      const fair = cardsThisRound(t) / t.playerCount;
       est *= Math.max(0.8, Math.min(1.18, 1 - 0.1*(avg-fair)));
     }
     // Position: Letzter Ansager kennt alle Ansagen (+1/-1 beachten unten)
     est += (rng()-0.5)*0.15;
   }
   let best = 0, bestU = -Infinity;
-  for (let n = 0; n <= t.round; n++) {
+  for (let n = 0; n <= cardsThisRound(t); n++) {
     if (n === forbiddenBid(t)) continue;
-    const u = bidUtility(est, n, t.round) + rng()*0.4;
+    const u = bidUtility(est, n, cardsThisRound(t)) + rng()*0.4;
     if (u > bestU) { bestU = u; best = n; }
   }
   return best;
@@ -706,7 +811,7 @@ function botPlay(t, seat, rng) {
         const frac = beaters / unseen.length;
         for (let i = 1; i <= remainingAfter; i++) {
           const opp = t.players[(seat+i)%t.playerCount];
-          const oppNeed = opp.bid - opp.tricks;
+          const oppNeed = estimatedNeed(t, seat, opp.seat);
           // Wer keine Stiche mehr braucht, sticht seltener zu (außer Bombe etc.)
           const willing = oppNeed > 0 ? 0.9 : 0.25;
           const has = 1 - Math.pow(1-frac, Math.max(1, opp.hand.length));
@@ -715,14 +820,14 @@ function botPlay(t, seat, rng) {
       }
     }
     // Zukunft: erwartete Stiche aus der Resthand (Runde 1: keine Hand-Info)
-    const future = t.round===1 ? 0 : estimateHand(t, restHand, trumpAfter, new Set([...seen, move.cardId]));
+    const future = cardsThisRound(t)===1 ? 0 : estimateHand(t, restHand, trumpAfter, new Set([...seen, move.cardId]));
     const projected = p.tricks + pWin*potValue + Math.min(future, Math.max(0,tricksLeft-1));
     let u = bidUtility(projected, p.bid, Math.max(1,tricksLeft)) * 1.6;
     // Stich-Gewinner-Identität: Gegner zum Überstechen zwingen ist gut,
     // Gegner seinen benötigten Stich schenken ist schlecht.
     if (!iWinNow && !nobodyWins && res.winner !== null) {
       const w = t.players[res.winner];
-      const wNeed = w.bid - w.tricks;
+      const wNeed = estimatedNeed(t, seat, w.seat);
       u += wNeed <= 0 ? 2.2 : -1.6;
       if (t.pot) u += wNeed <= 0 ? 1.5 : -2.5; // Pott an den Falschen = doppelt schlecht
     }
@@ -746,7 +851,7 @@ function botPlay(t, seat, rng) {
     }
     if (c.special==='umkehr') {
       const firstNarr = t.trick.find(x => CARDS[x.cardId].kind==='narr');
-      if (firstNarr && firstNarr.seat !== seat) u += (t.players[firstNarr.seat].bid - t.players[firstNarr.seat].tricks) <= 0 ? 2 : -2;
+      if (firstNarr && firstNarr.seat !== seat) u += estimatedNeed(t, seat, firstNarr.seat) <= 0 ? 2 : -2;
       else u -= 0.5; // ohne Gaukler im Stich fast wertlos – nur Abwurf
     }
     if (c.special==='farbwechsel') {
@@ -793,7 +898,7 @@ function botWolkeDelta(t, seat) {
   const rest = p.hand.length;
   const future = estimateHand(t, p.hand, t.trump, seenCards(t, seat));
   const projected = p.tricks + Math.min(future, rest);
-  const up = p.bid+1<=t.round ? bidUtility(projected, p.bid+1, Math.max(1,rest)) : -Infinity;
+  const up = p.bid+1<=cardsThisRound(t) ? bidUtility(projected, p.bid+1, Math.max(1,rest)) : -Infinity;
   const down = p.bid-1>=0 ? bidUtility(projected, p.bid-1, Math.max(1,rest)) : -Infinity;
   return up >= down ? 1 : -1;
 }
@@ -829,8 +934,15 @@ function botStep(t, rng = Math.random) {
     } else chooseTrump(t, seat, botTrumpChoice(t, seat, rng), rng);
     return true;
   }
-  if (t.phase==='bidding' && t.players[t.current].isBot) {
-    bid(t, t.current, styleOf(t.current)==='old' ? botBidOld(t,t.current,rng) : botBid(t,t.current,rng)); return true;
+  if (t.phase==='bidding') {
+    // Offen: nur wer dran ist. Verdeckt/geheim: irgendein Bot ohne Ansage.
+    const bot = bidModeOf(t) === 'offen'
+      ? (t.players[t.current].isBot ? t.players[t.current] : null)
+      : t.players.find(p => p.isBot && p.bid === null);
+    if (bot) {
+      bid(t, bot.seat, styleOf(bot.seat)==='old' ? botBidOld(t,bot.seat,rng) : botBid(t,bot.seat,rng));
+      return true;
+    }
   }
   if (t.phase==='playing' && t.players[t.current].isBot) {
     const m = styleOf(t.current)==='old' ? botPlayOld(t,t.current,rng) : botPlay(t,t.current,rng);
@@ -846,7 +958,7 @@ function botStep(t, rng = Math.random) {
     } else {
       // Ziel: wer viel angesagt hat / stark wirkt, hat eher gute Karten
       target = targets.slice().sort((a,b)=>
-        ((b.bid-b.tricks)+b.hand.length*0.15) - ((a.bid-a.tricks)+a.hand.length*0.15))[0];
+        (estimatedNeed(t,seat,b.seat)+b.hand.length*0.15) - (estimatedNeed(t,seat,a.seat)+a.hand.length*0.15))[0];
       give = botGiveCard(t, seat);
     }
     diebSwap(t,seat,target.seat,give,rng); return true;
@@ -854,7 +966,7 @@ function botStep(t, rng = Math.random) {
   if (t.phase==='wolkeChoice' && t.players[t.pending.seat].isBot) {
     const seat=t.pending.seat, p=t.players[seat];
     const delta = styleOf(seat)==='old'
-      ? (p.bid>=t.round?-1 : p.bid<=0?1 : p.tricks>=p.bid?1:-1)
+      ? (p.bid>=cardsThisRound(t)?-1 : p.bid<=0?1 : p.tricks>=p.bid?1:-1)
       : botWolkeDelta(t, seat);
     wolkeAdjust(t,seat,delta,rng); return true;
   }
@@ -871,10 +983,12 @@ function botStep(t, rng = Math.random) {
 }
 // --- Ansicht für einen Spieler (Hände anderer bleiben geheim) ---
 function viewFor(t, seat) {
-  const forehead = t.round===1 && (t.phase==='bidding'||t.phase==='trumpChoice');
+  const forehead = cardsThisRound(t)===1 && (t.phase==='bidding'||t.phase==='trumpChoice');
   return {
     id:t.id, phase:t.phase, round:t.round, totalRounds:t.totalRounds, playerCount:t.playerCount,
     mode:t.mode, modeLabel:t.modeLabel, specials:t.specials, deckSize:t.deckSize,
+    bidMode:bidModeOf(t), bidModeLabel:BID_MODES[bidModeOf(t)].label, plusMinus:plusMinusOf(t),
+    tournament:!!t.tournament, einfarbig:!!t.einfarbig, grossmagier:!!t.grossmagier, cardsThisRound:cardsThisRound(t),
     dealer:t.dealer, leader:t.leader, current:t.current, trump:t.trump, trumpCard:t.trumpCard,
     pot:t.pot, version:t.version, mySeat:seat, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,
@@ -882,7 +996,10 @@ function viewFor(t, seat) {
     trick: t.trick, lastTrick:t.lastTrick, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
     legal: seat!==null ? legalCards(t,seat) : [],
     players: t.players.map(p=>({
-      seat:p.seat, name:p.name, isBot:p.isBot, claimed:p.claimed, bid:p.bid, tricks:p.tricks,
+      seat:p.seat, name:p.name, isBot:p.isBot, claimed:p.claimed,
+      // Verdeckt: fremde Ansagen erst nach dem Aufdecken. Geheim: erst am
+      // Rundenende. Eigene Ansage sieht man immer.
+      bid: knownBid(t, seat, p.seat), bidDone: p.bid !== null, tricks:p.tricks,
       score:p.score, handCount:p.hand.length,
       hand: p.seat===seat ? (forehead?[]:p.hand) : (forehead?p.hand:[]),
       foreheadHidden: p.seat===seat && forehead,
@@ -891,6 +1008,6 @@ function viewFor(t, seat) {
     })),
   };
 }
-module.exports = { SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
+module.exports = { cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
   jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY };
