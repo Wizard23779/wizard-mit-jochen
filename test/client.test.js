@@ -129,7 +129,7 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v41'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v42'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
@@ -196,3 +196,10 @@ for (const marker of ['function profileEditMenu', 'function loadProfileStats', '
   'wiz-profile-created', 'wiz-installed-app', 'Niederlagen', 'Beste Siegesserie', 'facingMode'])
   assert.ok(appJs.includes(marker), `Profil/Selfie-Marker fehlt: ${marker}`);
 assert.ok(appJs.includes('wv'), 'Android-WebView-Erkennung für alte APK fehlt');
+
+// Selfie/Bildauswahl: Rechte erst auf Anfrage, Einstellungen-Button, Retry
+for (const marker of ['selfie-retry', 'selfie-settings', 'Einstellungen öffnen',
+  'Nochmal versuchen', 'function openNativeAppSettings', 'ShadowtrickNative',
+  'Berechtigungen → Kamera → Zulassen'])
+  assert.ok(appJs.includes(marker), `Selfie-Rechte-Marker fehlt: ${marker}`);
+console.log('OK Client: Selfie-Rechte mit Einstellungen-Button und Retry');

@@ -248,7 +248,7 @@ async function openQrScanner() {
       video: { facingMode: { ideal: 'environment' } }, audio: false });
   } catch (e) {
     status(e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')
-      ? 'Kamera-Berechtigung abgelehnt. Erlaube den Kamera-Zugriff in den Browser-/App-Einstellungen und versuch es nochmal – oder öffne den Einladungslink direkt.'
+      ? 'Kamera-Berechtigung abgelehnt. Erlaube die Kamera in den Einstellungen (Apps → Shadowtrick → Berechtigungen → Kamera → Zulassen) und versuch es nochmal – oder öffne den Einladungslink direkt.'
       : e && e.name === 'NotFoundError'
         ? 'Keine Kamera gefunden. Öffne den Einladungslink direkt.'
         : 'Kamera konnte nicht gestartet werden. Öffne den Einladungslink direkt.');
@@ -1269,15 +1269,17 @@ function profileEditMenu(isNew) {
     $('#prof-selfie-hint').textContent = '✓ Selfie-Avatar übernommen.';
     refresh();
   });
-  $('#prof-gallery').onclick = () => $('#prof-file').click();
+  $('#prof-gallery').onclick = () => { const i = $('#prof-file'); i.value = ''; i.click(); };
   $('#prof-file').onchange = async e => {
     const f = e.target.files && e.target.files[0];
+    e.target.value = '';
     if (!f) return;
     try {
       draft.avatarImg = await imageFileToAvatar(f);
       $('#prof-selfie-hint').textContent = '✓ Bild als Avatar übernommen.';
+      $('#prof-err').textContent = '';
       refresh();
-    } catch { $('#prof-err').textContent = 'Bild konnte nicht gelesen werden. Versuch ein anderes.'; }
+    } catch { $('#prof-err').textContent = 'Bild konnte nicht gelesen werden. Versuch ein anderes Bild oder ein Selfie.'; }
   };
   $('#prof-save').onclick = () => {
     if (!draft.name) { $('#prof-err').textContent = 'Bitte einen Namen eingeben.'; $('#prof-name').focus(); return; }
@@ -1301,8 +1303,26 @@ function cropToAvatar(source, w, h) {
   return url;
 }
 async function imageFileToAvatar(file) {
-  const bmp = await createImageBitmap(file);
-  return cropToAvatar(bmp, bmp.width, bmp.height);
+  try {
+    const bmp = await createImageBitmap(file);
+    return cropToAvatar(bmp, bmp.width, bmp.height);
+  } catch {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((res, rej) => {
+        const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url;
+      });
+      return cropToAvatar(img, img.naturalWidth, img.naturalHeight);
+    } finally { URL.revokeObjectURL(url); }
+  }
+}
+function openNativeAppSettings() {
+  try {
+    if (window.ShadowtrickNative && window.ShadowtrickNative.openAppSettings) {
+      window.ShadowtrickNative.openAppSettings(); return true;
+    }
+  } catch { /* Browser kann Systemeinstellungen nicht öffnen */ }
+  return false;
 }
 async function openSelfieCamera(onDone) {
   modal(`<h3>📸 Selfie für deinen Avatar</h3>
@@ -1311,11 +1331,24 @@ async function openSelfieCamera(onDone) {
     <div class="selfie-frame"></div></div>
     <div class="hint" id="selfie-status">Kamera wird gestartet …</div>
     <button class="btn primary" id="selfie-shot" disabled>📸 Foto aufnehmen</button>
+    <button class="btn secondary hidden" id="selfie-retry">🔄 Nochmal versuchen</button>
+    <button class="btn secondary hidden" id="selfie-settings">⚙️ Einstellungen öffnen</button>
     <button class="btn secondary" id="selfie-close">Abbrechen</button>`, 'qr-modal');
   const status = msg => { const el = $('#selfie-status'); if (el) el.textContent = msg; };
   $('#selfie-close').onclick = () => closeModal();
+  $('#selfie-retry').onclick = () => openSelfieCamera(onDone);
+  $('#selfie-settings').onclick = () => {
+    if (!openNativeAppSettings())
+      status('Im Browser geht das nicht direkt: Tippe auf das Schloss-Symbol in der Adresszeile → Berechtigungen → Kamera → Zulassen. In der App: Einstellungen → Apps → Shadowtrick → Berechtigungen → Kamera → Zulassen. Danach hier „Nochmal versuchen“ tippen.');
+  };
+  const showRetry = () => {
+    const r = $('#selfie-retry'), st = $('#selfie-settings');
+    if (r) r.classList.remove('hidden');
+    if (st) st.classList.remove('hidden');
+  };
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     status('Keine Kamera verfügbar oder Seite nicht sicher (HTTPS nötig). Wähle stattdessen ein Bild aus der Galerie.');
+    showRetry();
     return;
   }
   let stream;
@@ -1324,10 +1357,11 @@ async function openSelfieCamera(onDone) {
       video: { facingMode: { ideal: 'user' } }, audio: false });
   } catch (e) {
     status(e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')
-      ? 'Kamera-Berechtigung abgelehnt. Erlaube den Kamera-Zugriff in den Browser-/App-Einstellungen und versuch es nochmal – oder wähle ein Bild aus der Galerie.'
+      ? 'Kamera-Berechtigung abgelehnt. Tippe auf „Einstellungen öffnen“, erlaube dort die Kamera (Berechtigungen → Kamera → Zulassen), komm zurück und tippe „Nochmal versuchen“. Oder wähle ein Bild aus der Galerie.'
       : e && e.name === 'NotFoundError'
         ? 'Keine Kamera gefunden. Wähle ein Bild aus der Galerie.'
-        : 'Kamera konnte nicht gestartet werden. Wähle ein Bild aus der Galerie.');
+        : 'Kamera konnte nicht gestartet werden. Tippe „Nochmal versuchen“ oder wähle ein Bild aus der Galerie.');
+    showRetry();
     return;
   }
   if (!modalOpen || !$('#selfie-video')) { stream.getTracks().forEach(t => t.stop()); return; }
