@@ -131,7 +131,7 @@ console.log('features.test.js OK');
   R.upsertProfile(store, { id:'p3', name:'Alter Spieler', avatar:'rot-narr', title:'Pechvogel' });
   R.heartbeat(store, { id:'p1', name:'Dennis' }, now);
   R.heartbeat(store, { id:'p2', name:'Sophia' }, now - 1000);
-  store.presence.p3 = now - 61000;
+  store.presence.p3 = now - 36000;
   R.setFriend(store, 'p1', 'p2', true);
   let lobby = R.lobbyData(store, 'p1', now);
   assert.strictEqual(lobby.onlinePlayers, 2, 'Online-Zähler falsch');
@@ -161,5 +161,17 @@ console.log('features.test.js OK');
   assert.strictEqual(store.chat.length, R.CHAT_MAX_MESSAGES, 'Chat wird nicht begrenzt gespeichert');
   assert.strictEqual(store.chat[store.chat.length - 1].text, 'Nachricht 204');
   assert.strictEqual(R.lobbyData(store, 'p1', now + 700000).chat.length, 80, 'Anzeige nicht auf letzte 80 begrenzt');
+  // Gleiches Profil mehrfach (App + Browser + Reconnect) = 1 Spieler.
+  const dedupeStore = R.emptyStore();
+  R.heartbeat(dedupeStore, { id:'p-dennis', name:'Dennis' }, now);
+  R.heartbeat(dedupeStore, { id:'p-dennis', name:'Dennis' }, now + 1000);
+  R.heartbeat(dedupeStore, { id:'p-dennis', name:'Dennis' }, now + 2000);
+  assert.strictEqual(R.lobbyData(dedupeStore, 'p-dennis', now + 2000).onlinePlayers, 1,
+    'Gleiches Profil wurde mehrfach als online gezählt');
+  assert.strictEqual(R.lobbyData(dedupeStore, 'p-dennis', now + 2000 + R.PRESENCE_TTL_MS).onlinePlayers, 0,
+    'Geister-Session verfällt nicht nach TTL');
+  dedupeStore.presence['p-dennis'] = now + 999999;
+  assert.strictEqual(R.lobbyData(dedupeStore, 'p-dennis', now).onlinePlayers, 0,
+    'Presence aus der Zukunft zählt als Geist');
   console.log('features.test.js Hauptmenü-Lobby OK');
 }

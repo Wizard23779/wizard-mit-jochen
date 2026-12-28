@@ -1011,24 +1011,40 @@ async function startTutorial() {
     startPolling();
   } catch (e) { showErr(e); }
 }
-function musicToggleHtml(compact) {
-  const on = getOptions().music;
-  return `<button class="btn music-toggle ${compact ? 'compact ' : ''}${on ? '' : 'off'}" id="music-toggle"
-    title="Musik an/aus" aria-label="Musik an/aus" aria-pressed="${on}">${compact ? (on ? '🔊' : '🔇') : (on ? '🔊 Musik an' : '🔇 Musik aus')}</button>`;
+function closeGameFromMenu() {
+  modal(`<h3>Spiel schließen?</h3>
+    <p>Shadowtrick wird geschlossen.</p>
+    <button class="btn" id="menu-close-confirm">✕ Spiel schließen</button>
+    <button class="btn secondary" onclick="closeModal()">Abbrechen</button>`, 'close-game-modal');
+  $('#menu-close-confirm').onclick = doCloseGame;
 }
-function bindMusicToggle() {
-  const btn = $('#music-toggle');
-  if (!btn) return;
-  btn.onclick = () => {
-    const on = !getOptions().music;
-    localStorage.setItem('wiz-music', on ? '1' : '0');
-    unlockAudio(); applyAudioOptions();
-    btn.outerHTML = musicToggleHtml(btn.classList.contains('compact'));
-    bindMusicToggle();
-  };
+function doCloseGame() {
+  closeModal();
+  leavePresence();
+  clearInterval(presenceTimer); presenceTimer = null;
+  clearInterval(lobbyTimer); lobbyTimer = null;
+  for (const el of [musicEl, introEl]) {
+    if (el) { try { el.pause(); } catch {} }
+  }
+  // Installierte APK: echte Android-Brücke schließt die App/Task.
+  if (window.ShadowtrickNative && window.ShadowtrickNative.closeApp) {
+    window.ShadowtrickNative.closeApp();
+    return;
+  }
+  // Browser/PWA dürfen fremd geöffnete Tabs oft nicht per Skript schließen.
+  try { window.close(); } catch {}
+  setTimeout(() => {
+    if (document.visibilityState === 'hidden') return;
+    modal(`<h3>Fast geschlossen</h3>
+      <p>Dein Browser darf diesen Tab nicht selbst schließen. Schließe bitte den Tab oder die App über das X deines Browsers beziehungsweise die App-Übersicht.</p>
+      <button class="btn" id="close-keep-playing">Weiter spielen</button>`, 'close-game-modal');
+    $('#close-keep-playing').onclick = () => { closeModal(); startPresence(); startLobbyPolling(); };
+  }, 350);
 }
-let presenceTimer = null, pendingInvites = [];
+let presenceTimer = null, pendingInvites = [], presenceListenersBound = false;
+let fallbackPresenceSessionId = '';
 function guestPresenceId() {
+  // Geräte-ID (localStorage): mehrere Tabs desselben Geräts sind ein Gast.
   let id = null;
   try {
     id = localStorage.getItem('wiz-guest-presence-id');
@@ -1039,17 +1055,49 @@ function guestPresenceId() {
   } catch { id = 'g-session'; }
   return id;
 }
+function presenceSessionId() {
+  // Session-ID pro Tab (sessionStorage): App + Browser + mehrere Tabs
+  // melden sich getrennt, der Server zählt daraus eindeutige Menschen.
+  try {
+    let id = sessionStorage.getItem('wiz-presence-session-id');
+    if (!id) {
+      id = 's-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+      sessionStorage.setItem('wiz-presence-session-id', id);
+    }
+    return id;
+  } catch {
+    if (!fallbackPresenceSessionId)
+      fallbackPresenceSessionId = 's-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+    return fallbackPresenceSessionId;
+  }
+}
+function presencePayload(extra = {}) {
+  const deviceId = guestPresenceId();
+  const payload = { sessionId:presenceSessionId(), deviceId, guestId:deviceId, ...extra };
+  if (hasProfile()) payload.profile = getProfile();
+  return payload;
+}
+function leavePresence() {
+  // Beim Schließen/Verlassen sofort abmelden, damit kein Geister-Spieler
+  // bis zum Heartbeat-Verfall stehen bleibt.
+  try {
+    const body = JSON.stringify(presencePayload({ leave:true }));
+    if (navigator.sendBeacon
+      && navigator.sendBeacon('/api/presence', new Blob([body], { type:'application/json' })))
+      return;
+    fetch('/api/presence', { method:'POST', headers:{'Content-Type':'application/json'},
+      body, keepalive:true }).catch(() => {});
+  } catch {}
+}
 async function heartbeat() {
   try {
-    const guestId = guestPresenceId();
     if (!hasProfile()) {
       // Gäste zählen als online mit, bekommen aber kein Profil.
-      await post('/api/presence', { guestId });
+      await post('/api/presence', presencePayload());
       if (currentScreen === 'main') updateLobbyBox();
       return;
     }
-    const prof = getProfile();
-    const out = await post('/api/presence', { profile:prof, guestId });
+    const out = await post('/api/presence', presencePayload());
     pendingInvites = out.invites || [];
     const box = $('#invite-box');
     if (box) {
@@ -1061,8 +1109,18 @@ async function heartbeat() {
     if (currentScreen === 'main') updateLobbyBox();
   } catch {}
 }
-function startPresence() { heartbeat(); clearInterval(presenceTimer); presenceTimer = setInterval(heartbeat, 15000); }
-
+function startPresence() {
+  heartbeat();
+  clearInterval(presenceTimer);
+  presenceTimer = setInterval(heartbeat, 10000);
+  if (!presenceListenersBound) {
+    presenceListenersBound = true;
+    window.addEventListener('pagehide', leavePresence);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') heartbeat();
+    });
+  }
+}
 // ---------- Hauptmenü-Lobby: Online-Zähler, Chat, alle Profile ----------
 let lobbyTimer = null, lobbyChatTimer = null, lobbyTab = 'chat', lobbyCache = null;
 function lobbyProfileQuery() {
@@ -1220,7 +1278,7 @@ function openLobby(tab = 'chat') {
     </div>
     <div id="lobby-profiles-pane" class="hidden">
       <div class="lobby-profile-list" id="lobby-profile-list"><div class="hint">Lade Profile …</div></div>
-      <div class="hint">Alle angelegten Profile im Spiel. Grün heißt: in den letzten 60 Sekunden online gewesen.</div>
+      <div class="hint">Alle angelegten Profile im Spiel. Grün heißt: gerade online.</div>
     </div>
     <div class="err" id="lobby-error"></div>
     <button type="button" class="btn secondary" onclick="closeModal()">Schließen</button>
@@ -1324,7 +1382,7 @@ async function friendsMenu(query='') {
     <button class="btn slim" id="friend-search-btn">Suchen</button></div>
     <h3 class="menu-subheading">Meine Freunde</h3><div id="friend-list"><div class="hint">Lade …</div></div>
     <h3 class="menu-subheading">Spieler</h3><div id="friend-candidates"></div>
-    <div class="hint">Einladen erstellt ein Spiel und schickt deinem Freund die Einladung in die App. Online = in den letzten 60 Sekunden in der App gewesen.</div>
+    <div class="hint">Einladen erstellt ein Spiel und schickt deinem Freund die Einladung in die App. Online = gerade in der App.</div>
     <div class="err" id="err"></div>`);
   enterScreen('friends'); heartbeat();
   const row = p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
@@ -1363,14 +1421,18 @@ function portalToSetup(btn) {
   if (portalTransitionBusy) return;
   if (motionReduced() || !btn) { setupMenu(); return; }
   portalTransitionBusy = true;
-  btn.disabled = true;
+  // Nicht disabled setzen: .btn:disabled macht den ganzen Button inkl.
+  // Flammen auf 45 % blass – das Feuer war dadurch kaum zu sehen.
   btn.setAttribute('aria-busy', 'true');
+  btn.setAttribute('aria-disabled', 'true');
+  btn.classList.remove('burning');
+  void btn.offsetWidth; // Animation sicher neu starten
   btn.classList.add('burning');
   setTimeout(() => {
     skipNextScreenAnimation = true;
     try { setupMenu(); }
     finally { portalTransitionBusy = false; }
-  }, 580);
+  }, 900);
 }
 function mainMenu() {
   clearInterval(pollTimer); pollTimer = null;
@@ -1387,7 +1449,7 @@ function mainMenu() {
         <div class="lobby-actions">
           <button type="button" class="btn slim" id="menu-chat">💬 Chat</button>
           <button type="button" class="btn slim secondary" id="menu-players">👥 Spieler</button>
-          ${musicToggleHtml(true)}
+          <button type="button" class="btn slim secondary menu-close" id="menu-close" title="Spiel schließen" aria-label="Spiel schließen">✕</button>
         </div>
       </div>
       ${bannerHtml(false)}
@@ -1421,7 +1483,7 @@ function mainMenu() {
   $('#menu-options').onclick = optionsMenu;
   const installBtn = $('#install-app');
   if (installBtn) installBtn.onclick = installApp;
-  bindMusicToggle();
+  $('#menu-close').onclick = closeGameFromMenu;
   updateInstallButton();
   enterScreen('main');
   startPresence();

@@ -43,6 +43,7 @@ const ACHIEVEMENTS = [
 const CHAT_MAX_MESSAGES = 200;
 const CHAT_MAX_LENGTH = 240;
 const CHAT_MIN_INTERVAL_MS = 2500;
+const PRESENCE_TTL_MS = 35000;
 function emptyStore() {
   return { players: {}, countedGames: {}, daily: {}, friends: {}, invites: [], presence: {}, chat: [], chatSeq: 0 };
 }
@@ -179,19 +180,31 @@ function achievementsFor(store, profileId) {
     titles: ACHIEVEMENTS.filter(a=>a.title).map(a=>({ title:a.title, desc:a.desc, unlocked:!!unlocked[a.id] })),
     unlockedCardBacks: ['standard', ...ACHIEVEMENTS.filter(a=>a.cardBack&&unlocked[a.id]).map(a=>a.cardBack)] };
 }
+function prunePresence(store, now = Date.now()) {
+  ensureStore(store);
+  for (const [id, at] of Object.entries(store.presence)) {
+    const seen = Number(at);
+    if (!Number.isFinite(seen) || seen > now + PRESENCE_TTL_MS || now - seen >= PRESENCE_TTL_MS)
+      delete store.presence[id];
+  }
+  return store.presence;
+}
 function publicProfile(store, id, now = Date.now()) {
   const p = store.players[id]; if (!p) return null;
+  const seen = Number((store.presence||{})[id] || 0);
   return { id:p.id, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'',
-    online: now - ((store.presence||{})[id]||0) < 60000, achievements:Object.keys(p.achievements||{}).length };
+    online: seen > 0 && seen <= now + PRESENCE_TTL_MS && now - seen < PRESENCE_TTL_MS,
+    achievements:Object.keys(p.achievements||{}).length };
 }
 function heartbeat(store, profile, now = Date.now()) {
-  ensureStore(store); const p = upsertProfile(store, profile); if (!p) return null;
+  ensureStore(store); prunePresence(store, now);
+  const p = upsertProfile(store, profile); if (!p) return null;
   store.presence[p.id] = now;
   const invites = store.invites.filter(i=>i.to===p.id && now-i.at < 3600e3);
   return { ok:true, invites };
 }
 function friendsData(store, profileId, query, now = Date.now()) {
-  ensureStore(store);
+  ensureStore(store); prunePresence(store, now);
   const mine = new Set(store.friends[profileId] || []);
   const all = Object.keys(store.players).filter(id=>id!==profileId).map(id=>({ ...publicProfile(store,id,now), friend:mine.has(id) }));
   const q = String(query||'').trim().toLowerCase();
@@ -232,7 +245,7 @@ function publicChatMessage(store, message, profileId) {
   };
 }
 function lobbyData(store, profileId = '', now = Date.now()) {
-  ensureStore(store);
+  ensureStore(store); prunePresence(store, now);
   const mine = new Set(store.friends[profileId] || []);
   const profiles = Object.keys(store.players)
     .map(id => ({
@@ -253,7 +266,7 @@ function lobbyData(store, profileId = '', now = Date.now()) {
   };
 }
 function addChatMessage(store, profile, text, now = Date.now()) {
-  ensureStore(store);
+  ensureStore(store); prunePresence(store, now);
   if (!profile || !profile.id) throw new Error('Nur mit Profil kannst du im Lobby-Chat schreiben.');
   const prof = upsertProfile(store, profile);
   if (!prof) throw new Error('Nur mit Profil kannst du im Lobby-Chat schreiben.');
@@ -336,4 +349,4 @@ function leaderboard(store) { ensureStore(store);
   }
   return { categories: CATEGORIES, lists: out };
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage };

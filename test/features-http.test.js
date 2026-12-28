@@ -45,6 +45,41 @@ const server=require('../server');
  const chatOnly=await get('/api/chat?profileId=p-http-1');
  assert.strictEqual(chatOnly.chat.length,1);
  assert.strictEqual(chatOnly.profiles,undefined,'Chat-Polling ohne Profil-Liste');
+ // Dedupe: gleiches Profil in App + Browser + Reconnect = 1 Spieler.
+ await post('/api/presence',{profile:prof,sessionId:'dennis-app',deviceId:'dennis-device'});
+ await post('/api/presence',{profile:prof,sessionId:'dennis-browser',deviceId:'dennis-browser-device'});
+ await post('/api/presence',{profile:prof,sessionId:'dennis-app',deviceId:'dennis-device'});
+ lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
+ assert.strictEqual(lobby.onlinePlayers,3,'Gleiches Profil doppelt gezählt');
+ assert.strictEqual(lobby.onlineProfiles,2);
+ assert.strictEqual(lobby.onlineGuests,1);
+ // Gleicher Gast in zwei Tabs und alter Gast-Tab auf Profil-Gerät: kein Extra-Spieler.
+ await post('/api/presence',{guestId:'guest-http-1',deviceId:'guest-http-1',sessionId:'guest-tab-2'});
+ await post('/api/presence',{guestId:'dennis-device',deviceId:'dennis-device',sessionId:'old-guest-tab'});
+ lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
+ assert.strictEqual(lobby.onlinePlayers,3,'Gast wurde doppelt gezählt');
+ // Eine Session schließen: Profil bleibt über andere Session online.
+ await post('/api/presence',{profile:prof,sessionId:'dennis-browser',deviceId:'dennis-browser-device',leave:true});
+ lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
+ assert.strictEqual(lobby.onlinePlayers,3,'Profil nach Schließen einer Session weg');
+ // Letzte Profil-Session schließen: kein Geister-Spieler.
+ await post('/api/presence',{profile:prof,sessionId:'dennis-app',deviceId:'dennis-device',leave:true});
+ await post('/api/presence',{guestId:'dennis-device',deviceId:'dennis-device',sessionId:'old-guest-tab',leave:true});
+ lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
+ assert.strictEqual(lobby.onlinePlayers,2,'Geister-Spieler nach Abmeldung');
+ // Bots zählen nicht als Spieler; alter Tisch nicht als Online-Spiel.
+ await post(`/api/tables/${daily.tableId}/action`,{token:daily.token,type:'start'});
+ const dailyTable=server._tables.get(daily.tableId);
+ assert.ok(dailyTable.players.some(p=>p.isBot),'Test braucht Bots am Tisch');
+ lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
+ assert.strictEqual(lobby.onlinePlayers,2,'Bots zählen als Spieler online');
+ dailyTable.lastSeen=Date.now()-91000;
+ lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
+ assert.strictEqual(lobby.onlineGames,0,'Alter/Geister-Tisch zählt als Online-Spiel');
+ dailyTable.lastSeen=Date.now();
+ lobby=await get('/api/lobby?profileId=p-http-1&summary=1');
+ assert.strictEqual(lobby.onlineGames,1,'Aktiver Tisch fehlt in Online-Spielen');
+ await post('/api/presence',{profile:prof,sessionId:'dennis-app',deviceId:'dennis-device'});
  const ach=await get('/api/achievements?profileId=p-http-1');
  assert.strictEqual(ach.achievements.length,28);
  const day=await get('/api/daily'); assert.ok(day.date);

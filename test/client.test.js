@@ -129,11 +129,12 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v51'), 'SW-Cache-Version nicht erhöht');
-for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
-  'opt-music-state', "sfxClick('primary')"])
-  assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
-assert.ok(css.includes('.music-toggle.off'), 'Musik-Aus-Zustand nicht gestylt');
+assert.ok(swJs.includes('shadowtrick-v53'), 'SW-Cache-Version nicht erhöht');
+for (const marker of ['Musik: An', 'Musik: Aus', 'opt-music-state', "sfxClick('primary')"])
+  assert.ok(appJs.includes(marker), `Musik-Optionen/Klick-Marker fehlt: ${marker}`);
+assert.ok(!appJs.includes('musicToggleHtml') && !appJs.includes('id="music-toggle"'),
+  'Musik-Schalter steht noch im Hauptmenü');
+assert.ok(!css.includes('.music-toggle'), 'Alter Musik-Schalter noch gestylt');
 console.log('OK Client: Intro-Musik mit Crossfade ins Hauptmenü');
 
 // Obere Leiste im Spiel: Runde + Ansagen-Summe groß, Über-/Unteransage
@@ -324,7 +325,9 @@ for (const marker of ['id="lobby-box"', 'Spieler online', 'Spiele online', 'id="
   'id="lobby-chat-list"', 'id="lobby-chat-input"', 'id="lobby-chat-send"',
   'id="lobby-profile-list"', 'Als Gast kannst du mitlesen', 'function stopLobbyChat',
   'function startLobbyPolling', '/api/lobby', '/api/chat', 'guestPresenceId',
-  'data-lobby-add', 'data-lobby-invite'])
+  'data-lobby-add', 'data-lobby-invite', 'presenceSessionId',
+  'wiz-presence-session-id', 'deviceId', 'leavePresence', "window.addEventListener('pagehide', leavePresence)",
+  'setInterval(heartbeat, 10000)'])
   assert.ok(appJs.includes(marker), `Lobby-Marker fehlt: ${marker}`);
 for (const marker of ['.lobby-box{', '.lobby-stats b{', '.modal-box.lobby-modal',
   '.lobby-chat-list', '.chat-row.own', '.lobby-profile-row'])
@@ -341,10 +344,13 @@ console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Lis
   assert.ok(stripAt > menuAt && stripAt < bannerAt && bannerAt < playAt,
     'Leiste steht nicht ganz oben vor Banner und Startbutton');
   for (const marker of ['function portalToSetup(btn)', "btn.classList.add('burning')",
-    'btn.disabled = true', 'skipNextScreenAnimation = true', '}, 580);',
+    "btn.classList.remove('burning')", 'void btn.offsetWidth',
+    "btn.setAttribute('aria-disabled', 'true')",
+    'skipNextScreenAnimation = true', '}, 900);',
     'motionReduced() || !btn', "$('#menu-play').onclick = e => portalToSetup(e.currentTarget)",
-    'portal-play-label', 'musicToggleHtml(true)',
-    '.main-menu > *:not(.lobby-strip)'])
+    'portal-play-label', 'id="menu-close"', 'function closeGameFromMenu',
+    'function doCloseGame', 'ShadowtrickNative.closeApp', 'window.close()',
+    '.main-menu > *:not(.lobby-strip)', "$('#menu-close').onclick = closeGameFromMenu"])
     assert.ok(appJs.includes(marker), `Button-Flammen-Marker fehlt: ${marker}`);
   for (const gone of ['portal-transition', 'portal-zoom', 'portal-fog',
     'portal-embers', 'portal-ring'])
@@ -356,11 +362,17 @@ console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Lis
     'env(safe-area-inset-left,0px)', 'border-radius:0',
     '.main-menu{width:100%;max-width:100%;min-width:0;overflow-x:clip',
     '.portal-play{', "url('/portal-start.webp')",
-    '.portal-play.burning::before{animation:wizardFlames .58s',
-    '.portal-play.burning::after{animation:wizardFlamesInner .58s',
+    '.portal-play.burning{opacity:1!important;pointer-events:none;animation:portalButtonBurn .9s',
+    '.portal-play.burning::before{animation:wizardFlames .9s',
+    '.portal-play.burning::after{animation:wizardFlamesInner .9s',
+    'mix-blend-mode:screen',
     '@keyframes wizardFlames', '@keyframes wizardFlamesInner',
-    'body.reduce-motion .portal-play.burning'])
+    'body.reduce-motion .portal-play.burning', '.main-menu .btn.menu-close{'])
     assert.ok(css.includes(marker), `Statusleisten-/Flammen-CSS fehlt: ${marker}`);
+  const portalFn = appJs.slice(appJs.indexOf('function portalToSetup(btn)'),
+    appJs.indexOf('function mainMenu()'));
+  assert.ok(!portalFn.includes('btn.disabled'),
+    'Startbutton wird disabled und Flammen dadurch abgedunkelt');
   assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', 'portal-start.webp')),
     'Portal-Bild fehlt in public/');
   console.log('OK Client: Statusleiste bündig oben, Zauberer-Feuer nur im Startbutton');

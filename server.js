@@ -87,7 +87,12 @@ function loadRanking() {
   try {
     if (fs.existsSync(RANKING_FILE)) {
       const data = JSON.parse(fs.readFileSync(RANKING_FILE, 'utf8'));
-      if (data && data.players && data.countedGames) ranking = R.ensureStore(data);
+      if (data && data.players && data.countedGames) {
+        ranking = R.ensureStore(data);
+        // Anwesenheit ist flüchtig: Nach Neustart/Deploy keine Geister
+        // aus der Datei wiederbeleben.
+        ranking.presence = {};
+      }
     }
   } catch (e) { console.error('Rangliste laden fehlgeschlagen:', e.message); }
 }
@@ -95,26 +100,120 @@ function saveRanking() {
   if (!RANKING_FILE) return;
   try {
     const tmp = RANKING_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(ranking));
+    // Presence nicht persistieren, sonst stehen nach Neustart Geister online.
+    fs.writeFileSync(tmp, JSON.stringify({ ...ranking, presence:{} }));
     fs.renameSync(tmp, RANKING_FILE);
   } catch (e) { console.error('Rangliste sichern fehlgeschlagen:', e.message); }
 }
-// Gäste zählen für „Spieler online“ mit, bekommen aber kein Profil und
-// dürfen im Lobby-Chat nur lesen. Ihre Anwesenheit bleibt bewusst nur
-// im Arbeitsspeicher und wird nicht in der Ranglisten-Datei gespeichert.
-const guestPresence = new Map();
+// Online-Zählung: Anwesenheit wird pro Tab/Session gemeldet, gezählt
+// werden aber eindeutige Menschen. Gleiches Profil in App + Browser,
+// mehreren Tabs/Geräten oder nach Reconnect = 1 Spieler. Gäste werden
+// über ihre Geräte-ID dedupliziert, Bots haben keine Presence und zählen
+// nie mit. Heartbeat kommt alle 10 s, nach 35 s ist eine Session weg;
+// beim Schließen meldet der Client sich zusätzlich per pagehide ab.
+const PRESENCE_TTL_MS = R.PRESENCE_TTL_MS || 35000;
+const GAME_ONLINE_TTL_MS = 90e3;
+const presenceSessions = new Map(); // sessionId -> {identity, profileId, deviceId, at}
+const cleanPresenceId = v => String(v || '').trim().slice(0, 96);
+function prunePresenceSessions(now = Date.now()) {
+  for (const [sessionId, s] of presenceSessions) {
+    if (!s || !Number.isFinite(s.at) || s.at > now + PRESENCE_TTL_MS || now - s.at >= PRESENCE_TTL_MS)
+      presenceSessions.delete(sessionId);
+  }
+  R.prunePresence(ranking, now);
+}
+function activePresence(now = Date.now()) {
+  prunePresenceSessions(now);
+  const identities = new Map();
+  for (const s of presenceSessions.values()) {
+    if (s.identity) identities.set(s.identity, s);
+  }
+  // Chat/Legacy-Clients setzen nur ranking.presence. Auch das ist eine
+  // Profil-Identität und wird mit Sessions desselben Profils dedupliziert.
+  for (const profileId of Object.keys(ranking.presence || {})) {
+    const identity = 'profile:' + profileId;
+    if (!identities.has(identity))
+      identities.set(identity, { identity, profileId, deviceId:'', at:ranking.presence[profileId] });
+  }
+  let profiles = 0, guests = 0;
+  for (const identity of identities.keys()) {
+    if (identity.startsWith('profile:')) profiles++;
+    else if (identity.startsWith('guest:')) guests++;
+  }
+  return { total: profiles + guests, profiles, guests };
+}
+function removeProfilePresenceIfGone(profileId) {
+  if (!profileId) return;
+  for (const s of presenceSessions.values())
+    if (s.profileId === profileId) return;
+  delete ranking.presence[profileId];
+}
+function notePresence({ sessionId, deviceId, profileId }) {
+  const now = Date.now();
+  prunePresenceSessions(now);
+  const cleanSession = cleanPresenceId(sessionId)
+    || ('legacy:' + (profileId ? 'profile:' + profileId : 'guest:' + deviceId));
+  const cleanDevice = cleanPresenceId(deviceId);
+  if (profileId) {
+    // Derselbe Browser/dasselbe Gerät war eben noch Gast: Gast-Session
+    // durch Profil ersetzen, nicht zusätzlich zählen.
+    if (cleanDevice) {
+      for (const [id, s] of presenceSessions)
+        if (id !== cleanSession && !s.profileId && s.deviceId === cleanDevice)
+          presenceSessions.delete(id);
+    }
+    presenceSessions.set(cleanSession, {
+      identity:'profile:' + profileId, profileId, deviceId:cleanDevice, at:now,
+    });
+    return cleanSession;
+  }
+  // Alter Gast-Tab auf einem Gerät, das inzwischen mit Profil online ist:
+  // gehört zum selben Menschen und darf keinen zweiten Spieler erzeugen.
+  if (cleanDevice) {
+    for (const s of presenceSessions.values()) {
+      if (s.profileId && s.deviceId === cleanDevice) {
+        presenceSessions.set(cleanSession, { ...s, at:now });
+        ranking.presence[s.profileId] = now;
+        return cleanSession;
+      }
+    }
+  }
+  presenceSessions.set(cleanSession, {
+    identity:'guest:' + cleanDevice, profileId:'', deviceId:cleanDevice, at:now,
+  });
+  return cleanSession;
+}
+function leavePresence({ sessionId, deviceId, profileId }) {
+  prunePresenceSessions();
+  const cleanSession = cleanPresenceId(sessionId);
+  const cleanDevice = cleanPresenceId(deviceId);
+  const existing = cleanSession ? presenceSessions.get(cleanSession) : null;
+  if (cleanSession) presenceSessions.delete(cleanSession);
+  else if (cleanDevice) {
+    for (const [id, s] of presenceSessions)
+      if (s.deviceId === cleanDevice && (!profileId || s.profileId === profileId))
+        presenceSessions.delete(id);
+  }
+  removeProfilePresenceIfGone(profileId || (existing && existing.profileId));
+}
 function lobbyPayload(profileId = '', opts = {}) {
   const now = Date.now();
-  for (const [id, at] of guestPresence) if (now - at >= 60000) guestPresence.delete(id);
+  const presence = activePresence(now);
+  // Spiele: Map dedupliziert Tische per ID. Nur frisch bespielte/besuchte
+  // Tische zählen; beendete und alte Lobby-/Geister-Tische nicht. Bot-
+  // Schritte aktualisieren lastSeen nicht, ein verlassenes Bot-Spiel
+  // verschwindet also nach 90 s aus der Online-Zahl.
   const activeTables = [...tables.values()]
-    .filter(t => t.phase !== 'gameEnd' && now - (t.lastSeen || 0) < 5 * 60e3);
+    .filter(t => t.phase !== 'gameEnd'
+      && now - (t.lastSeen || 0) < GAME_ONLINE_TTL_MS
+      && (t.players || []).some(p => p.claimed && !p.isBot));
   const data = R.lobbyData(ranking, profileId, now);
   const payload = {
     ...data,
     friendsOnline: data.profiles.filter(p => p.friend && p.online).length,
-    onlinePlayers: data.onlinePlayers + guestPresence.size,
-    onlineProfiles: data.onlinePlayers,
-    onlineGuests: guestPresence.size,
+    onlinePlayers: presence.total,
+    onlineProfiles: presence.profiles,
+    onlineGuests: presence.guests,
     onlineGames: activeTables.length,
     waitingGames: activeTables.filter(t => t.phase === 'lobby').length,
     runningGames: activeTables.filter(t => t.phase !== 'lobby').length,
@@ -358,13 +457,18 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, R.achievementsFor(ranking, url.searchParams.get('profileId') || ''));
       if (req.method === 'POST' && parts[1] === 'presence' && parts.length === 2) {
         const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
+        const sessionId = cleanPresenceId(b.sessionId);
+        const deviceId = cleanPresenceId(b.deviceId || b.guestId);
+        if (b.leave === true) {
+          leavePresence({ sessionId, deviceId, profileId:prof.profileId || '' });
+          return json(res, 200, { ok:true, left:true, invites:[] });
+        }
         if (!prof.profileId) {
-          const guestId = String(b.guestId || '').slice(0, 64);
-          if (!guestId) return json(res, 400, { error:'Profil-ID fehlt.' });
-          guestPresence.set(guestId, Date.now());
+          if (!deviceId) return json(res, 400, { error:'Profil-ID fehlt.' });
+          notePresence({ sessionId, deviceId, profileId:'' });
           return json(res, 200, { ok:true, guest:true, invites:[] });
         }
-        if (b.guestId) guestPresence.delete(String(b.guestId).slice(0, 64));
+        notePresence({ sessionId, deviceId, profileId:prof.profileId });
         const out = R.heartbeat(ranking, { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack });
         saveRanking(); return json(res, 200, out);
       }
@@ -516,5 +620,6 @@ if (require.main === module) {
 server._ranking = () => ranking;
 server._maybeRecordRanking = maybeRecordRanking;
 server._tables = tables;
+server._presenceSessions = presenceSessions;
 server._berlinDateKey = berlinDateKey;
 module.exports = server;
