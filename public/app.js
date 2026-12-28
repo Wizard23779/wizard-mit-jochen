@@ -60,6 +60,7 @@ function pollGoneDecision(firstGoneAt, now) {
 let pollGoneSince = null;
 let state = null, pollTimer = null, shownEvents = new Set(), toastQueue = [], toastBusy = false, toastTimer = null;
 let lastVersion = -1, eventsReady = false, currentToast = null;
+let modalOpen = false; // für Handy-Zurück: erst Dialog schließen, nicht Spiel verlassen
 const CARD_INFO = {
   zauberer:'Magier: gewinnt fast jeden Stich. Nur ein früher gespielter Magier oder der Drache schlägt ihn.',
   narr:'Gaukler: verliert fast jeden Stich. Nur wenn alle Gaukler spielen, gewinnt der erste.',
@@ -658,6 +659,64 @@ function enterScreen(name) {
   const diff = (SCREEN_DEPTH[name] || 1) - (SCREEN_DEPTH[prev] || 1);
   animateScreen(diff > 0 ? 'forward' : diff < 0 ? 'back' : 'fade');
 }
+
+// ---------- Handy-Zurück-Taste abfangen ----------
+// Dennis: Zurück darf das Spiel nicht beenden. Dafür liegt immer ein
+// Wächter-Eintrag in der Browser-Historie: Zurück löst popstate aus,
+// wir behandeln es je nach Bildschirm und legen den Wächter sofort
+// wieder obendrauf. So gibt es keine Endlosschleife (pushState löst
+// kein popstate aus) und man fliegt nie aus Spiel/App. Beenden geht
+// nur über den sichtbaren ✕-Button bzw. „Spiel beenden“ in der Pause
+// und die Bestätigung. Einladungslink (?t=) und Wiedereinstieg bleiben:
+// Die URL wird im Wächter-Eintrag mitgeführt, der gespeicherte Platz
+// wird beim Zurück aus Lobby/Beitritt nicht gelöscht.
+function desiredBackGuardUrl() {
+  if (tableId && !['main','setup','options'].includes(currentScreen))
+    return '/?t=' + tableId;
+  return '/';
+}
+function pushBackGuard(url) {
+  try { history.pushState({ shadowtrickGuard:true }, '', url || desiredBackGuardUrl()); } catch {}
+}
+function armBackGuard() {
+  // Aktuellen Eintrag (auch Einladungslink) markieren und einen
+  // Wächter darüberlegen, den die Zurück-Taste zuerst trifft.
+  try { history.replaceState({ shadowtrickGuard:true }, '', desiredBackGuardUrl()); } catch {}
+  pushBackGuard();
+}
+function detachToMainPreservingSeat() {
+  // Aus Lobby/Beitritt eine Ebene zurück ins Hauptmenü, ohne den
+  // gespeicherten Platz zu löschen: „Zurück ins Spiel“ bleibt möglich.
+  clearInterval(pollTimer); pollTimer = null;
+  tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
+  shownEvents.clear(); toastQueue = []; toastBusy = false; clearTimeout(toastTimer);
+  $('#toast').classList.add('hidden'); closeModal();
+  home();
+}
+function showMainBackHint() {
+  modal(`<h3>Du bist im Hauptmenü</h3>
+    <p>Die Zurück-Taste beendet Shadowtrick nicht – so fliegst du nie aus Versehen raus. Ein laufendes Spiel beendest du nur über den ✕-Button im Spiel.</p>
+    <button class="btn" onclick="closeModal()">Im Hauptmenü bleiben</button>`);
+}
+function handleBackButton() {
+  // 1. Offener Dialog (Regeln, Karten-Großansicht, Bestätigung …):
+  //    Zurück schließt nur den Dialog.
+  if (modalOpen) closeModal();
+  // 2. Intro: stehen bleiben, nicht rauswerfen.
+  else if (introVisible) { /* Intro bleibt */ }
+  // 3. Laufendes Spiel: Bestätigung statt Rauswurf. Nur
+  //    „Spiel beenden“ im Dialog beendet wirklich.
+  else if (tableId && state && state.mySeat !== null && state.mySeat !== undefined
+      && state.phase !== 'lobby') leaveGame(true);
+  // 4. Lobby / Beitritt: eine Ebene zurück ins Hauptmenü, Platz bleibt.
+  else if (tableId) detachToMainPreservingSeat();
+  // 5. Untermenüs: eine Ebene zurück ins Hauptmenü.
+  else if (currentScreen === 'setup' || currentScreen === 'options') mainMenu();
+  // 6. Hauptmenü: Hinweis statt sofort raus.
+  else showMainBackHint();
+  // Wächter wieder obendrauf, damit auch das nächste Zurück hier landet.
+  pushBackGuard();
+}
 function bannerHtml(small, sub) {
   return `<div class="menu-banner ${small ? 'small' : ''}">
     <img class="banner-card" src="/cards/rueckseite-shadowtrick.webp" alt="">
@@ -675,7 +734,7 @@ async function startTutorial() {
     tableId = d.tableId; token = d.token;
     saveSeat(tableId, token);
     tutorialSeen.clear(); tutorialTableId = tableId;
-    history.pushState(null, '', '/?t=' + tableId);
+    pushBackGuard('/?t=' + tableId);
     await post(`/api/tables/${tableId}/action`, { token, type:'start' });
     startPolling();
   } catch (e) { showErr(e); }
@@ -923,7 +982,7 @@ function setupMenu() {
         einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce });
       tableId = d.tableId; token = d.token;
       saveSeat(tableId, token);
-      history.pushState(null, '', '/?t=' + tableId);
+      pushBackGuard('/?t=' + tableId);
       startPolling();
     } catch (e) { showErr(e); }
   };
@@ -965,7 +1024,7 @@ async function checkSavedTable() {
     btn.onclick = () => {
       tableId = cand.tableId; token = cand.token;
       state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
-      history.pushState(null, '', '/?t=' + tableId);
+      pushBackGuard('/?t=' + tableId);
       startPolling();
     };
     return;
@@ -980,8 +1039,8 @@ async function showRules() {
   modal(`<div class="rules">${rulesHtml}</div>
     <button class="btn rules-close" onclick="closeModal()">Alles klar</button>`, 'rules-modal');
 }
-function modal(html, cls) { const m = $('#modal'); m.innerHTML = `<div class="modal-box ${cls||''}">${html}</div>`; m.classList.remove('hidden'); }
-window.closeModal = () => $('#modal').classList.add('hidden');
+function modal(html, cls) { const m = $('#modal'); m.innerHTML = `<div class="modal-box ${cls||''}">${html}</div>`; m.classList.remove('hidden'); modalOpen = true; }
+window.closeModal = () => { $('#modal').classList.add('hidden'); modalOpen = false; };
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 // ---------- Polling / Ansagen ----------
@@ -1014,7 +1073,7 @@ function startPolling() {
         clearSeat(tableId);
         tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
         tableGoneHint = true;
-        history.replaceState(null, '', '/');
+        history.replaceState({ shadowtrickGuard:true }, '', '/');
         home();
       } else {
         // Verbindungsabbruch: Platz bleibt, Polling läuft weiter
@@ -1064,13 +1123,13 @@ function leaveGame(ask = true) {
     shownEvents.clear(); toastQueue = []; toastBusy = false; clearTimeout(toastTimer);
     audioPrev = null; audioPlayedKeys.clear();
     $('#toast').classList.add('hidden'); closeModal();
-    history.replaceState(null, '', '/');
+    history.replaceState({ shadowtrickGuard:true }, '', '/');
     home(); // Beenden führt ins Hauptmenü zurück (Intro nur beim ersten Laden)
   };
   if (!ask) return go();
   modal(`<h3>Spiel wirklich beenden?</h3>
     <p>Du verlässt das Spiel.</p>
-    <button class="btn danger" id="quit-yes">Ja, beenden</button>
+    <button class="btn danger" id="quit-yes">Spiel beenden</button>
     <button class="btn secondary" onclick="closeModal()">Weiter spielen</button>`);
   $('#quit-yes').onclick = go;
 }
@@ -1346,7 +1405,7 @@ function renderGame() {
     <button class="iconbtn" id="lasttrick" title="Letzter Stich" aria-label="Letzter Stich"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="11" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" transform="rotate(8 13.5 10.5)"/><rect x="4" y="6" width="11" height="15" rx="2" fill="#241b0d" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 10.2a3.4 3.4 0 1 1-3 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6.2 11.2l3.2 3.6 3.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(-.6 -.4)"/></svg></button>
     <button class="iconbtn" id="rules" title="Regeln">📖</button>
     <button class="iconbtn pause" id="pause" title="${state.paused?'Weiter':'Pause'}" aria-label="${state.paused?'Weiter':'Pause'}">${state.paused?'▶':'⏸'}</button>
-    <button class="iconbtn quit" id="quit" title="Spiel beenden">✕</button>
+    <button class="iconbtn quit" id="quit" title="Spiel beenden" aria-label="Spiel beenden">✕</button>
   </div>
   ${(state.einfarbig || state.grossmagier) ? `<div class="mode-strip">${[
       state.einfarbig ? '⚠ Einfarben-Fluch aktiv – nur der Zahlenwert zählt' : null,
@@ -1356,7 +1415,8 @@ function renderGame() {
   if (state.paused) html += `<div class="pause-overlay"><div class="pause-box">
     <div class="pause-title">⏸ Pause</div>
     <div class="pause-sub">${state.pausedBy!==null && state.players[state.pausedBy] ? esc(state.players[state.pausedBy].name) + ' hat pausiert.' : 'Das Spiel ist angehalten.'}</div>
-    <button class="btn" id="resume">▶ Weiter spielen</button></div></div>`;
+    <button class="btn" id="resume">▶ Weiter spielen</button>
+    <button class="btn danger" id="pause-quit">✕ Spiel beenden</button></div></div>`;
   for (const p of state.players) {
     const rel = (p.seat - state.mySeat + n) % n;
     const [x, y, side] = SEATS[n][rel];
@@ -1468,6 +1528,7 @@ function bindGame() {
   bindZoomCards();
   const pb=$('#pause'); if (pb) pb.onclick=()=>act({type:'pause',paused:!state.paused});
   const rb=$('#resume'); if (rb) rb.onclick=()=>act({type:'pause',paused:false});
+  const pq=$('#pause-quit'); if (pq) pq.onclick=()=>leaveGame(true);
 }
 function handTap(id) {
   const c = CARDS[id];
@@ -1582,6 +1643,10 @@ function showIntro() {
 
 // ---------- Start ----------
 (async () => {
+  // Zurück-Wächter sofort scharf machen, noch vor dem Laden der Karten,
+  // damit auch ein frühes Zurück nicht aus Spiel/App wirft.
+  armBackGuard();
+  window.addEventListener('popstate', handleBackButton);
   CARDS = await api('/cards.json').catch(()=>({}));
   if ('serviceWorker' in navigator) {
     // Neuer Service Worker aktiv -> einmal neu laden, damit die frische Version läuft.
@@ -1598,18 +1663,6 @@ function showIntro() {
       .then(reg => reg.update()) // aktiv nach neuer Version schauen
       .catch(()=>{});
   }
-  window.addEventListener('popstate', () => {
-    const t = new URLSearchParams(location.search).get('t');
-    if (t) {
-      tableId = t; token = localStorage.getItem('wiz-token-' + t);
-      state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
-      startPolling();
-    } else {
-      clearInterval(pollTimer); pollTimer = null;
-      tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
-      home(); // ohne Intro: Button „Zurück ins Spiel“ ist gleich da
-    }
-  });
   // Handy gesperrt / App gewechselt / Verbindung zurück: sofort neu abgleichen
   const resync = () => { if (tableId && document.visibilityState === 'visible') startPolling(); };
   document.addEventListener('visibilitychange', resync);

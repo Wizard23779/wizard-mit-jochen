@@ -129,9 +129,30 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v35'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v36'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
 assert.ok(css.includes('.music-toggle.off'), 'Musik-Aus-Zustand nicht gestylt');
 console.log('OK Client: Intro-Musik mit Crossfade ins Hauptmenü');
+
+// Handy-Zurück: Wächter-Eintrag in der Historie, Dialog im Spiel,
+// eine Ebene zurück in Untermenüs, Hinweis im Hauptmenü, kein Rauswurf.
+for (const marker of ['function armBackGuard', 'function pushBackGuard',
+  'function handleBackButton', 'function detachToMainPreservingSeat',
+  'function showMainBackHint', 'shadowtrickGuard',
+  "window.addEventListener('popstate', handleBackButton)",
+  'Spiel wirklich beenden?', 'Weiter spielen', 'id="quit-yes">Spiel beenden',
+  'id="pause-quit">✕ Spiel beenden', 'aria-label="Spiel beenden"',
+  'Die Zurück-Taste beendet Shadowtrick nicht', 'Im Hauptmenü bleiben',
+  'modalOpen = true', 'modalOpen = false'])
+  assert.ok(appJs.includes(marker), `Zurück-Wächter-Marker fehlt: ${marker}`);
+// Alter popstate-Rauswurf (Zurück ohne ?t= -> Hauptmenü/Spiel weg) ist raus
+assert.ok(!appJs.includes("const t = new URLSearchParams(location.search).get('t');\n    if (t)"),
+  'alter popstate-Handler wirft noch aus dem Spiel');
+// Wächter wird nach jedem Zurück wieder obendrauf gelegt (keine Schleife,
+// pushState löst kein popstate aus)
+const hb = appJs.match(/function handleBackButton\(\) \{[\s\S]*?\n\}/);
+assert.ok(hb && hb[0].trimEnd().endsWith('pushBackGuard();\n}'),
+  'handleBackButton legt den Wächter nicht wieder obendrauf');
+console.log('OK Client: Handy-Zurück abgefangen (Dialog/Ebene/Hinweis)');
