@@ -121,3 +121,45 @@ console.log('features.test.js OK');
   assert.ok(!Object.values(store.players).some(p => p.name === 'Kalle'), 'Gast in Rangliste');
   console.log('features.test.js Gast OK');
 }
+
+// Hauptmenü-Lobby: Online-Zähler, alle Profile, Chat + Spam-Schutz.
+{
+  const store = R.emptyStore();
+  const now = 1700000000000;
+  R.upsertProfile(store, { id:'p1', name:'Dennis', avatar:'rot-zauberer', title:'Feuerlauf', color:'#e6c877' });
+  R.upsertProfile(store, { id:'p2', name:'Sophia', avatar:'sonder-fee', title:'Nebelfee', color:'#b48ce0' });
+  R.upsertProfile(store, { id:'p3', name:'Alter Spieler', avatar:'rot-narr', title:'Pechvogel' });
+  R.heartbeat(store, { id:'p1', name:'Dennis' }, now);
+  R.heartbeat(store, { id:'p2', name:'Sophia' }, now - 1000);
+  store.presence.p3 = now - 61000;
+  R.setFriend(store, 'p1', 'p2', true);
+  let lobby = R.lobbyData(store, 'p1', now);
+  assert.strictEqual(lobby.onlinePlayers, 2, 'Online-Zähler falsch');
+  assert.strictEqual(lobby.profileCount, 3, 'Profil-Zähler falsch');
+  assert.strictEqual(lobby.profiles.length, 3, 'Nicht alle Profile gelistet');
+  assert.strictEqual(lobby.profiles.find(p=>p.id==='p1').own, true);
+  assert.strictEqual(lobby.profiles.find(p=>p.id==='p2').friend, true);
+  assert.strictEqual(lobby.profiles.find(p=>p.id==='p3').online, false);
+  assert.strictEqual(lobby.canChat, true);
+  assert.strictEqual(R.lobbyData(store, '', now).canChat, false, 'Gast darf nicht schreiben');
+
+  const msg = R.addChatMessage(store, { id:'p1', name:'Dennis' }, '  Moin   zusammen!  ', now);
+  assert.strictEqual(msg.text, 'Moin zusammen!');
+  assert.strictEqual(msg.title, 'Feuerlauf');
+  assert.throws(() => R.addChatMessage(store, { id:'p1', name:'Dennis' }, 'Nochmal', now + 1000), /Kurz warten/);
+  assert.throws(() => R.addChatMessage(store, { id:'p1', name:'Dennis' }, 'Moin zusammen!', now + 3000), /gerade schon/);
+  assert.throws(() => R.addChatMessage(store, { id:'p2', name:'Sophia' }, 'x'.repeat(241), now + 3000), /höchstens 240/);
+  assert.throws(() => R.addChatMessage(store, { guest:true, name:'Gast' }, 'Hallo', now + 3000), /Nur mit Profil/);
+  R.addChatMessage(store, { id:'p2', name:'Sophia' }, 'Moin Dennis!', now + 3000);
+  lobby = R.lobbyData(store, 'p2', now + 3000);
+  assert.strictEqual(lobby.chat.length, 2);
+  assert.strictEqual(lobby.chat[1].own, true);
+  assert.strictEqual(lobby.chat[0].avatar, 'rot-zauberer');
+
+  for (let i = 0; i < 205; i++)
+    R.addChatMessage(store, { id:'p1', name:'Dennis' }, 'Nachricht ' + i, now + 20000 + i * 3000);
+  assert.strictEqual(store.chat.length, R.CHAT_MAX_MESSAGES, 'Chat wird nicht begrenzt gespeichert');
+  assert.strictEqual(store.chat[store.chat.length - 1].text, 'Nachricht 204');
+  assert.strictEqual(R.lobbyData(store, 'p1', now + 700000).chat.length, 80, 'Anzeige nicht auf letzte 80 begrenzt');
+  console.log('features.test.js Hauptmenü-Lobby OK');
+}

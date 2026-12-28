@@ -1026,11 +1026,28 @@ function bindMusicToggle() {
   };
 }
 let presenceTimer = null, pendingInvites = [];
-async function heartbeat() {
-  if (!hasProfile()) return; // Gäste tauchen nicht in Freunde/Online auf
+function guestPresenceId() {
+  let id = null;
   try {
+    id = localStorage.getItem('wiz-guest-presence-id');
+    if (!id) {
+      id = 'g-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+      localStorage.setItem('wiz-guest-presence-id', id);
+    }
+  } catch { id = 'g-session'; }
+  return id;
+}
+async function heartbeat() {
+  try {
+    const guestId = guestPresenceId();
+    if (!hasProfile()) {
+      // Gäste zählen als online mit, bekommen aber kein Profil.
+      await post('/api/presence', { guestId });
+      if (currentScreen === 'main') updateLobbyBox();
+      return;
+    }
     const prof = getProfile();
-    const out = await post('/api/presence', { profile:prof });
+    const out = await post('/api/presence', { profile:prof, guestId });
     pendingInvites = out.invites || [];
     const box = $('#invite-box');
     if (box) {
@@ -1039,9 +1056,205 @@ async function heartbeat() {
       box.classList.toggle('hidden', !pendingInvites.length);
       box.querySelectorAll('[data-join-invite]').forEach(b=>b.onclick=()=>joinTableById(b.dataset.joinInvite));
     }
+    if (currentScreen === 'main') updateLobbyBox();
   } catch {}
 }
 function startPresence() { heartbeat(); clearInterval(presenceTimer); presenceTimer = setInterval(heartbeat, 15000); }
+
+// ---------- Hauptmenü-Lobby: Online-Zähler, Chat, alle Profile ----------
+let lobbyTimer = null, lobbyChatTimer = null, lobbyTab = 'chat', lobbyCache = null;
+function lobbyProfileQuery() {
+  return hasProfile() ? '?profileId=' + encodeURIComponent(getProfile().id) : '';
+}
+async function fetchLobby() {
+  const data = await api('/api/lobby' + lobbyProfileQuery());
+  lobbyCache = data;
+  return data;
+}
+async function fetchLobbySummary() {
+  const q = lobbyProfileQuery();
+  return api('/api/lobby' + (q ? q + '&summary=1' : '?summary=1'));
+}
+async function fetchLobbyChat() {
+  const data = await api('/api/chat' + lobbyProfileQuery());
+  // Profil-Liste (mit Selfie-Avataren) aus dem Cache behalten.
+  lobbyCache = { ...(lobbyCache || {}), ...data, profiles:(lobbyCache && lobbyCache.profiles) || [] };
+  return lobbyCache;
+}
+function renderLobbyCounts(data) {
+  const online = $('#lobby-online'), games = $('#lobby-games'), profiles = $('#lobby-profiles');
+  if (online) online.textContent = data.onlinePlayers;
+  if (games) games.textContent = data.onlineGames;
+  if (profiles) profiles.textContent = data.profileCount;
+  const friendsOnline = $('#friends-online');
+  if (friendsOnline) {
+    const on = data.friendsOnline !== undefined
+      ? data.friendsOnline
+      : (data.profiles || []).filter(p => p.friend && p.online).length;
+    friendsOnline.textContent = on ? '· ' + on + ' online' : '';
+  }
+  const stats = $('#lobby-modal-stats');
+  if (stats) stats.textContent = `${data.onlinePlayers} Spieler online · ${data.onlineGames} Spiele online`
+    + ` (${data.runningGames} laufen, ${data.waitingGames} warten) · ${data.profileCount} Profile`;
+}
+async function updateLobbyBox() {
+  if (currentScreen !== 'main' || !$('#lobby-box')) return;
+  try { renderLobbyCounts(await fetchLobbySummary()); } catch { /* Zähler bleiben stehen */ }
+}
+function startLobbyPolling() {
+  updateLobbyBox();
+  clearInterval(lobbyTimer);
+  lobbyTimer = setInterval(updateLobbyBox, 5000);
+}
+function stopLobbyChat() {
+  if (lobbyChatTimer) { clearInterval(lobbyChatTimer); lobbyChatTimer = null; }
+}
+function chatTime(at) {
+  const d = new Date(at), today = new Date();
+  const time = d.toLocaleTimeString('de-DE', { hour:'2-digit', minute:'2-digit' });
+  return d.toDateString() === today.toDateString()
+    ? time
+    : d.toLocaleDateString('de-DE', { day:'2-digit', month:'2-digit' }) + ' ' + time;
+}
+function renderLobbyModal(data) {
+  renderLobbyCounts(data);
+  document.querySelectorAll('[data-lobby-tab]').forEach(b =>
+    b.classList.toggle('sel', b.dataset.lobbyTab === lobbyTab));
+  const chatPane = $('#lobby-chat-pane'), profilesPane = $('#lobby-profiles-pane');
+  if (chatPane) chatPane.classList.toggle('hidden', lobbyTab !== 'chat');
+  if (profilesPane) profilesPane.classList.toggle('hidden', lobbyTab !== 'profiles');
+  const chatList = $('#lobby-chat-list');
+  if (chatList) {
+    const nearBottom = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 90;
+    const profileById = new Map((data.profiles || []).map(p => [p.id, p]));
+    chatList.innerHTML = data.chat.length ? data.chat.map(m => `
+      <div class="chat-row ${m.own ? 'own' : ''}">
+        ${avatarHtml(m.avatar, m.color, 'chat-avatar', (profileById.get(m.profileId) || {}).avatarImg)}
+        <div class="chat-main">
+          <div class="chat-meta"><b>${esc(m.name)}${m.own ? ' (du)' : ''}</b>
+            ${m.title ? `<span>${esc(m.title)}</span>` : ''}<time>${esc(chatTime(m.at))}</time></div>
+          <div class="chat-text">${esc(m.text)}</div>
+        </div>
+      </div>`).join('')
+      : '<div class="hint lobby-empty">Noch keine Nachrichten. Schreib den Leuten, die gerade online sind.</div>';
+    if (nearBottom || !chatList.dataset.ready) chatList.scrollTop = chatList.scrollHeight;
+    chatList.dataset.ready = '1';
+  }
+  const profileList = $('#lobby-profile-list');
+  if (profileList) {
+    profileList.innerHTML = data.profiles.length ? data.profiles.map(p => `
+      <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
+        <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(p.name)}${p.own?' (du)':''}</b>
+        <br><small>${esc(p.title || 'Ohne Titel')} · ${p.online ? 'Online' : 'Offline'}</small></span>
+        ${p.own ? '<span class="chip">DU</span>'
+          : !hasProfile() ? ''
+          : p.friend ? `<button class="btn slim" data-lobby-invite="${esc(p.id)}">Einladen</button>
+              <button class="btn slim secondary" data-lobby-remove="${esc(p.id)}">Entfernen</button>`
+          : `<button class="btn slim" data-lobby-add="${esc(p.id)}">➕ Freund</button>`}
+      </div>`).join('')
+      : '<div class="hint lobby-empty">Noch keine Profile angelegt.</div>';
+    bindLobbyProfileActions();
+  }
+}
+function bindLobbyProfileActions() {
+  if (!hasProfile()) return;
+  const prof = getProfile();
+  document.querySelectorAll('[data-lobby-add]').forEach(b => b.onclick = async () => {
+    try {
+      await post('/api/friends', { profile:prof, friendId:b.dataset.lobbyAdd, action:'add' });
+      renderLobbyModal(await fetchLobby());
+    } catch (e) { showLobbyError(e); }
+  });
+  document.querySelectorAll('[data-lobby-remove]').forEach(b => b.onclick = async () => {
+    try {
+      await post('/api/friends', { profile:prof, friendId:b.dataset.lobbyRemove, action:'remove' });
+      renderLobbyModal(await fetchLobby());
+    } catch (e) { showLobbyError(e); }
+  });
+  document.querySelectorAll('[data-lobby-invite]').forEach(b => b.onclick = async () => {
+    try {
+      const ident = gameIdentity();
+      const d = await post('/api/tables', { name:ident.name, profile:ident.profile, playerCount:4, rounds:8,
+        mode:'dennis', difficulty:getOptions().difficulty, tempo:getOptions().tempo, announce:getOptions().announce });
+      await post('/api/friends', { profile:ident.profile, friendId:b.dataset.lobbyInvite, action:'invite', tableId:d.tableId });
+      closeModal();
+      tableId = d.tableId; token = d.token; saveSeat(tableId, token);
+      pushBackGuard('/?t=' + tableId); startPolling();
+    } catch (e) { showLobbyError(e); }
+  });
+}
+function showLobbyError(e) {
+  const el = $('#lobby-error');
+  if (el) el.textContent = e.message || 'Das hat nicht geklappt.';
+}
+async function refreshLobbyModal() {
+  if (!$('#lobby-modal-content')) { stopLobbyChat(); return; }
+  try {
+    const data = (lobbyTab === 'profiles' || !lobbyCache || !lobbyCache.profiles)
+      ? await fetchLobby()
+      : await fetchLobbyChat();
+    if ($('#lobby-modal-content')) renderLobbyModal(data);
+  } catch { /* alter Stand bleibt sichtbar */ }
+}
+function openLobby(tab = 'chat') {
+  lobbyTab = tab === 'profiles' ? 'profiles' : 'chat';
+  const canChat = hasProfile();
+  modal(`<div id="lobby-modal-content">
+    <h3>💬 Hauptmenü-Lobby</h3>
+    <div class="lobby-modal-stats" id="lobby-modal-stats">Lade Lobby …</div>
+    <div class="lobby-tabs">
+      <button type="button" class="ranking-tab" data-lobby-tab="chat">💬 Chat</button>
+      <button type="button" class="ranking-tab" data-lobby-tab="profiles">👥 Alle Profile</button>
+    </div>
+    <div id="lobby-chat-pane">
+      <div class="lobby-chat-list" id="lobby-chat-list"><div class="hint">Lade Chat …</div></div>
+      ${canChat ? `<div class="lobby-chat-form">
+          <input id="lobby-chat-input" maxlength="240" placeholder="Nachricht an alle online …" autocomplete="off">
+          <button type="button" class="btn slim" id="lobby-chat-send">Senden</button>
+        </div>
+        <div class="hint">Höchstens 240 Zeichen. Kurz warten zwischen zwei Nachrichten.</div>`
+        : `<div class="hint lobby-guest-hint">Als Gast kannst du mitlesen. Zum Schreiben leg dir ein Profil an.</div>
+           <button type="button" class="btn slim" id="lobby-create-profile">👤 Profil anlegen</button>`}
+    </div>
+    <div id="lobby-profiles-pane" class="hidden">
+      <div class="lobby-profile-list" id="lobby-profile-list"><div class="hint">Lade Profile …</div></div>
+      <div class="hint">Alle angelegten Profile im Spiel. Grün heißt: in den letzten 60 Sekunden online gewesen.</div>
+    </div>
+    <div class="err" id="lobby-error"></div>
+    <button type="button" class="btn secondary" onclick="closeModal()">Schließen</button>
+  </div>`, 'lobby-modal');
+  document.querySelectorAll('[data-lobby-tab]').forEach(b => b.onclick = () => {
+    lobbyTab = b.dataset.lobbyTab;
+    if (lobbyCache) renderLobbyModal(lobbyCache);
+    refreshLobbyModal();
+  });
+  const createProfile = $('#lobby-create-profile');
+  if (createProfile) createProfile.onclick = () => { closeModal(); profileMenu(); };
+  const input = $('#lobby-chat-input'), send = $('#lobby-chat-send');
+  const sendChat = async () => {
+    const text = input.value.trim();
+    if (!text) return;
+    send.disabled = true;
+    try {
+      const out = await post('/api/chat', { profile:getProfile(), text });
+      input.value = '';
+      showLobbyError({ message:'' });
+      lobbyCache = { ...(lobbyCache || {}), ...out.lobby, profiles:(lobbyCache && lobbyCache.profiles) || [] };
+      renderLobbyModal(lobbyCache);
+      const list = $('#lobby-chat-list');
+      if (list) list.scrollTop = list.scrollHeight;
+    } catch (e) { showLobbyError(e); }
+    finally { if (document.body.contains(send)) send.disabled = false; }
+  };
+  if (send && input) {
+    send.onclick = sendChat;
+    input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); sendChat(); } };
+  }
+  if (lobbyCache) renderLobbyModal(lobbyCache);
+  refreshLobbyModal();
+  stopLobbyChat();
+  lobbyChatTimer = setInterval(refreshLobbyModal, 3000);
+}
 function joinTableById(id) {
   tableId = id; token = localStorage.getItem('wiz-token-' + id);
   state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
@@ -1148,6 +1361,17 @@ function mainMenu() {
     ${bannerHtml(false)}
     <div class="main-menu">
       <div class="music-row">${musicToggleHtml()}</div>
+      <div class="lobby-box" id="lobby-box" aria-live="polite">
+        <div class="lobby-stats">
+          <span><b id="lobby-online">–</b><small>Spieler online</small></span>
+          <span><b id="lobby-games">–</b><small>Spiele online</small></span>
+          <span><b id="lobby-profiles">–</b><small>Profile</small></span>
+        </div>
+        <div class="lobby-actions">
+          <button type="button" class="btn slim" id="menu-chat">💬 Chat</button>
+          <button type="button" class="btn slim secondary" id="menu-players">👥 Spieler</button>
+        </div>
+      </div>
       <div id="invite-box" class="hidden"></div>
       <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
       <div class="hint hidden" id="rejoin-hint"></div>
@@ -1166,6 +1390,8 @@ function mainMenu() {
       <div class="err" id="err"></div>
     </div>`;
   $('#menu-play').onclick = setupMenu;
+  $('#menu-chat').onclick = () => openLobby('chat');
+  $('#menu-players').onclick = () => openLobby('profiles');
   $('#menu-profile').onclick = profileMenu;
   $('#menu-ranking').onclick = () => rankingMenu('online');
   $('#menu-tutorial').onclick = startTutorial;
@@ -1180,11 +1406,7 @@ function mainMenu() {
   updateInstallButton();
   enterScreen('main');
   startPresence();
-  if (hasProfile()) api('/api/friends?profileId='+encodeURIComponent(getProfile().id)).then(d=>{
-    const el=$('#friends-online'); if(!el) return;
-    const on=(d.friends||[]).filter(f=>f.online).length;
-    el.textContent = on ? '· '+on+' online' : '';
-  }).catch(()=>{});
+  startLobbyPolling();
   checkSavedTable();
 }
 
@@ -1807,7 +2029,7 @@ async function showRules() {
     <button class="btn rules-close" onclick="closeModal()">Alles klar</button>`, 'rules-modal');
 }
 function modal(html, cls) { const m = $('#modal'); m.innerHTML = `<div class="modal-box ${cls||''}">${html}</div>`; m.classList.remove('hidden'); modalOpen = true; }
-window.closeModal = () => { stopQrScanner(); if (typeof stopSelfieCamera === 'function') stopSelfieCamera(); $('#modal').classList.add('hidden'); modalOpen = false; };
+window.closeModal = () => { stopQrScanner(); stopLobbyChat(); if (typeof stopSelfieCamera === 'function') stopSelfieCamera(); $('#modal').classList.add('hidden'); modalOpen = false; };
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 // ---------- Polling / Ansagen ----------
@@ -2534,5 +2756,6 @@ function showIntro() {
   window.addEventListener('pageshow', resync);
   window.addEventListener('online', resync);
   applyReduceMotion();
+  startPresence(); // auch per Einladungslink als online zählen
   if (tableId) startPolling(); else { home(); showIntro(); } // Intro nur beim ersten Laden
 })();

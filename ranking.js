@@ -40,11 +40,20 @@ const ACHIEVEMENTS = [
   { id:'games-25', icon:'🃏', name:'Stammgast', desc:'Spiele 25 Spiele.', reward:'Titel „Stammgast“', title:'Stammgast' },
   { id:'games-100', icon:'🏰', name:'Burgherr', desc:'Spiele 100 Spiele.', reward:'Titel „Burgherr“', title:'Burgherr' },
 ];
-function emptyStore() { return { players: {}, countedGames: {}, daily: {}, friends: {}, invites: [], presence: {} }; }
+const CHAT_MAX_MESSAGES = 200;
+const CHAT_MAX_LENGTH = 240;
+const CHAT_MIN_INTERVAL_MS = 2500;
+function emptyStore() {
+  return { players: {}, countedGames: {}, daily: {}, friends: {}, invites: [], presence: {}, chat: [], chatSeq: 0 };
+}
 function ensureStore(store) {
   store.players = store.players || {}; store.countedGames = store.countedGames || {};
   store.daily = store.daily || {}; store.friends = store.friends || {};
   store.invites = store.invites || []; store.presence = store.presence || {};
+  store.chat = Array.isArray(store.chat) ? store.chat.slice(-CHAT_MAX_MESSAGES) : [];
+  store.chatSeq = Number.isFinite(store.chatSeq)
+    ? store.chatSeq
+    : store.chat.reduce((max, m) => Math.max(max, Number(m && m.id) || 0), 0);
   return store;
 }
 function emptyStats() { return { points: 0, games: 0, wins: 0, bestStreak: 0, streak: 0 }; }
@@ -170,21 +179,21 @@ function achievementsFor(store, profileId) {
     titles: ACHIEVEMENTS.filter(a=>a.title).map(a=>({ title:a.title, desc:a.desc, unlocked:!!unlocked[a.id] })),
     unlockedCardBacks: ['standard', ...ACHIEVEMENTS.filter(a=>a.cardBack&&unlocked[a.id]).map(a=>a.cardBack)] };
 }
-function publicProfile(store, id) {
+function publicProfile(store, id, now = Date.now()) {
   const p = store.players[id]; if (!p) return null;
   return { id:p.id, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'',
-    online: Date.now() - ((store.presence||{})[id]||0) < 60000, achievements:Object.keys(p.achievements||{}).length };
+    online: now - ((store.presence||{})[id]||0) < 60000, achievements:Object.keys(p.achievements||{}).length };
 }
-function heartbeat(store, profile) {
+function heartbeat(store, profile, now = Date.now()) {
   ensureStore(store); const p = upsertProfile(store, profile); if (!p) return null;
-  store.presence[p.id] = Date.now();
-  const invites = store.invites.filter(i=>i.to===p.id && Date.now()-i.at < 3600e3);
+  store.presence[p.id] = now;
+  const invites = store.invites.filter(i=>i.to===p.id && now-i.at < 3600e3);
   return { ok:true, invites };
 }
-function friendsData(store, profileId, query) {
+function friendsData(store, profileId, query, now = Date.now()) {
   ensureStore(store);
   const mine = new Set(store.friends[profileId] || []);
-  const all = Object.keys(store.players).filter(id=>id!==profileId).map(id=>({ ...publicProfile(store,id), friend:mine.has(id) }));
+  const all = Object.keys(store.players).filter(id=>id!==profileId).map(id=>({ ...publicProfile(store,id,now), friend:mine.has(id) }));
   const q = String(query||'').trim().toLowerCase();
   return { friends: all.filter(p=>p.friend), candidates: (q ? all.filter(p=>p.name.toLowerCase().includes(q)) : all).slice(0,30) };
 }
@@ -201,6 +210,77 @@ function addInvite(store, fromId, toId, tableId) {
   const inv = { id:Date.now().toString(36)+Math.random().toString(36).slice(2,7), from:fromId, fromName:(store.players[fromId]||{}).name||'Spieler', to:toId, tableId:String(tableId), at:Date.now() };
   store.invites = store.invites.filter(i=>!(i.to===toId&&i.tableId===inv.tableId)&&Date.now()-i.at<3600e3);
   store.invites.push(inv); return inv;
+}
+// Hauptmenü-Lobby: alle angelegten Profile, Online-Zähler und globaler
+// Chat. Schreiben dürfen nur Profil-Spieler; Gäste können mitlesen.
+// Nachrichten bleiben begrenzt gespeichert (letzte 200), Anzeige letzte 80.
+function publicChatMessage(store, message, profileId) {
+  const current = publicProfile(store, message.profileId) || {};
+  return {
+    id: message.id,
+    profileId: message.profileId,
+    name: current.name || message.name || 'Spieler',
+    avatar: current.avatar || message.avatar || null,
+    // Selfie-Avatare stehen einmal in der Profil-Liste; im Chat nicht
+    // bei jeder Nachricht wiederholen (Polling bleibt schlank).
+    avatarImg: '',
+    title: current.title || message.title || '',
+    color: current.color || message.color || '',
+    text: message.text,
+    at: message.at,
+    own: !!profileId && message.profileId === profileId,
+  };
+}
+function lobbyData(store, profileId = '', now = Date.now()) {
+  ensureStore(store);
+  const mine = new Set(store.friends[profileId] || []);
+  const profiles = Object.keys(store.players)
+    .map(id => ({
+      ...publicProfile(store, id, now),
+      friend: mine.has(id),
+      own: !!profileId && id === profileId,
+    }))
+    .sort((a, b) => Number(b.online) - Number(a.online)
+      || Number(b.own) - Number(a.own)
+      || a.name.localeCompare(b.name, 'de'));
+  return {
+    onlinePlayers: profiles.filter(p => p.online).length,
+    profileCount: profiles.length,
+    profiles,
+    chat: store.chat.slice(-80).map(m => publicChatMessage(store, m, profileId)),
+    chatMaxLength: CHAT_MAX_LENGTH,
+    canChat: !!(profileId && store.players[profileId]),
+  };
+}
+function addChatMessage(store, profile, text, now = Date.now()) {
+  ensureStore(store);
+  if (!profile || !profile.id) throw new Error('Nur mit Profil kannst du im Lobby-Chat schreiben.');
+  const prof = upsertProfile(store, profile);
+  if (!prof) throw new Error('Nur mit Profil kannst du im Lobby-Chat schreiben.');
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) throw new Error('Bitte erst eine Nachricht schreiben.');
+  if (clean.length > CHAT_MAX_LENGTH)
+    throw new Error(`Nachricht zu lang – höchstens ${CHAT_MAX_LENGTH} Zeichen.`);
+  const lastOwn = [...store.chat].reverse().find(m => m.profileId === prof.id);
+  if (lastOwn && now - lastOwn.at < CHAT_MIN_INTERVAL_MS)
+    throw new Error('Kurz warten – nicht so schnell hintereinander schreiben.');
+  if (lastOwn && lastOwn.text === clean && now - lastOwn.at < 15000)
+    throw new Error('Diese Nachricht hast du gerade schon geschickt.');
+  const message = {
+    id: ++store.chatSeq,
+    profileId: prof.id,
+    name: prof.name || 'Spieler',
+    avatar: prof.avatar || null,
+    title: prof.title || '',
+    color: prof.color || '',
+    text: clean,
+    at: now,
+  };
+  store.chat.push(message);
+  if (store.chat.length > CHAT_MAX_MESSAGES)
+    store.chat = store.chat.slice(-CHAT_MAX_MESSAGES);
+  store.presence[prof.id] = now;
+  return publicChatMessage(store, message, prof.id);
 }
 // Wertet ein beendetes Spiel genau einmal. Rückgabe: Award-Info oder null.
 function recordGame(store, t) {
@@ -256,4 +336,4 @@ function leaderboard(store) { ensureStore(store);
   }
   return { categories: CATEGORIES, lists: out };
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, heartbeat, friendsData, setFriend, addInvite };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage };

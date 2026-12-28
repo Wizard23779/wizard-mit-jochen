@@ -541,3 +541,56 @@ table.scores.score-table td.score-player{text-align:left}
   table.scores.score-table th,table.scores.score-table td{padding:6px 2px}
   table.scores.score-table th{font-size:13px}
 }
+
+/* --- Hauptmenü-Lobby: Online-Zähler, Chat-Fenster, alle Profile --- */
+.lobby-box{display:flex;align-items:center;gap:10px;margin:4px 0 6px;padding:9px 10px;
+  background:rgba(14,10,4,.88);border:1px solid rgba(216,185,106,.75);border-radius:14px;
+  box-shadow:0 8px 24px rgba(0,0,0,.6),inset 0 1px 0 rgba(247,227,161,.22)}
+.lobby-stats{flex:1 1 auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center}
+.lobby-stats span{min-width:0}
+.lobby-stats b{display:block;font-size:23px;line-height:1;color:#f2d98c}
+.lobby-stats small{display:block;margin-top:3px;font-size:12.5px;line-height:1.15;color:#e8dcc0}
+.lobby-actions{flex:0 0 auto;display:flex;gap:7px}
+.lobby-actions .btn{width:auto;margin:0;padding:11px 12px;font-size:16px;white-space:nowrap}
+.modal-box.lobby-modal{max-width:540px;max-height:92dvh;padding:14px;text-align:left}
+.modal-box.lobby-modal h3{margin:0 0 4px;text-align:center;font-size:24px;color:#f2d98c}
+.lobby-modal-stats{text-align:center;font-size:15.5px;line-height:1.35;color:#e8dcc0;margin-bottom:9px}
+.lobby-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 10px}
+.lobby-chat-list,.lobby-profile-list{height:min(48dvh,430px);overflow-y:auto;-webkit-overflow-scrolling:touch;
+  background:rgba(8,6,3,.72);border:1px solid #55431f;border-radius:13px;padding:9px}
+.chat-row{display:flex;gap:9px;align-items:flex-start;margin:0 0 10px}
+.chat-row .avatar.chat-avatar{width:40px;height:40px}
+.chat-main{flex:1 1 auto;min-width:0;background:rgba(36,27,13,.82);border:1px solid #55431f;
+  border-radius:12px;padding:8px 10px}
+.chat-row.own .chat-main{background:rgba(58,44,18,.94);border-color:#a98a4b}
+.chat-meta{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;font-size:15px;line-height:1.25}
+.chat-meta b{color:#f2d98c;overflow-wrap:anywhere}
+.chat-meta span{color:#cfc0a0;font-size:13.5px}
+.chat-meta time{margin-left:auto;color:#b8a888;font-size:13px;white-space:nowrap}
+.chat-text{margin-top:3px;font-size:17px;line-height:1.38;overflow-wrap:anywhere;white-space:pre-wrap}
+.lobby-chat-form{display:flex;gap:8px;margin-top:10px}
+.lobby-chat-form input{flex:1 1 auto;min-width:0;width:auto;font-size:17px}
+.lobby-chat-form .btn{flex:0 0 auto;width:auto;margin:0;padding:11px 15px}
+.lobby-guest-hint{font-size:15px;line-height:1.4}
+.lobby-empty{font-size:15px;line-height:1.45;padding:18px 8px}
+.lobby-profile-list .friend-row{margin:0 0 7px}
+.lobby-profile-row .avatar.small{width:38px;height:38px}
+.lobby-profile-row .friend-name{min-width:0;overflow-wrap:anywhere}
+.lobby-profile-row .btn{flex:0 0 auto}
+@media (max-width:390px){
+  .lobby-profile-row{flex-wrap:wrap}
+  .lobby-profile-row .friend-name{flex:1 1 calc(100% - 56px)}
+  .lobby-profile-row .btn{margin-left:auto}
+  .lobby-box{gap:7px;padding:8px}
+  .lobby-stats b{font-size:21px}
+  .lobby-stats small{font-size:11.5px}
+  .lobby-actions{flex-direction:column;gap:5px}
+  .lobby-actions .btn{padding:8px 10px;font-size:15px}
+}
+@media (max-height:760px){
+  .lobby-box{margin:2px 0 4px;padding:7px 8px}
+  .lobby-stats b{font-size:20px}
+  .main-menu .btn.main-btn.primary{padding:15px 12px}
+  .menu-grid .btn.main-btn{padding:8px 5px}
+  .lobby-chat-list,.lobby-profile-list{height:min(44dvh,360px)}
+}

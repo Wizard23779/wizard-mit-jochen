@@ -99,6 +99,32 @@ function saveRanking() {
     fs.renameSync(tmp, RANKING_FILE);
   } catch (e) { console.error('Rangliste sichern fehlgeschlagen:', e.message); }
 }
+// Gäste zählen für „Spieler online“ mit, bekommen aber kein Profil und
+// dürfen im Lobby-Chat nur lesen. Ihre Anwesenheit bleibt bewusst nur
+// im Arbeitsspeicher und wird nicht in der Ranglisten-Datei gespeichert.
+const guestPresence = new Map();
+function lobbyPayload(profileId = '', opts = {}) {
+  const now = Date.now();
+  for (const [id, at] of guestPresence) if (now - at >= 60000) guestPresence.delete(id);
+  const activeTables = [...tables.values()]
+    .filter(t => t.phase !== 'gameEnd' && now - (t.lastSeen || 0) < 5 * 60e3);
+  const data = R.lobbyData(ranking, profileId, now);
+  const payload = {
+    ...data,
+    friendsOnline: data.profiles.filter(p => p.friend && p.online).length,
+    onlinePlayers: data.onlinePlayers + guestPresence.size,
+    onlineProfiles: data.onlinePlayers,
+    onlineGuests: guestPresence.size,
+    onlineGames: activeTables.length,
+    waitingGames: activeTables.filter(t => t.phase === 'lobby').length,
+    runningGames: activeTables.filter(t => t.phase !== 'lobby').length,
+  };
+  // Hauptmenü-Polling braucht nur Zähler, Chat-Polling keine Profil-Liste
+  // mit Selfie-Avataren. So bleibt der Datenverkehr klein.
+  if (opts.summary) { delete payload.profiles; delete payload.chat; }
+  if (opts.chatOnly) delete payload.profiles;
+  return payload;
+}
 // Beendetes Spiel genau einmal werten (recordGame prüft Tutorial/Doppel).
 function berlinDateKey(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone:'Europe/Berlin', year:'numeric', month:'2-digit', day:'2-digit' }).format(now);
@@ -332,9 +358,30 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, R.achievementsFor(ranking, url.searchParams.get('profileId') || ''));
       if (req.method === 'POST' && parts[1] === 'presence' && parts.length === 2) {
         const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
-        if (!prof.profileId) return json(res, 400, { error:'Profil-ID fehlt.' });
+        if (!prof.profileId) {
+          const guestId = String(b.guestId || '').slice(0, 64);
+          if (!guestId) return json(res, 400, { error:'Profil-ID fehlt.' });
+          guestPresence.set(guestId, Date.now());
+          return json(res, 200, { ok:true, guest:true, invites:[] });
+        }
+        if (b.guestId) guestPresence.delete(String(b.guestId).slice(0, 64));
         const out = R.heartbeat(ranking, { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack });
         saveRanking(); return json(res, 200, out);
+      }
+      if (req.method === 'GET' && parts[1] === 'lobby' && parts.length === 2)
+        return json(res, 200, lobbyPayload(url.searchParams.get('profileId') || '',
+          { summary: url.searchParams.get('summary') === '1' }));
+      if (req.method === 'GET' && parts[1] === 'chat' && parts.length === 2)
+        return json(res, 200, lobbyPayload(url.searchParams.get('profileId') || '', { chatOnly:true }));
+      if (req.method === 'POST' && parts[1] === 'chat' && parts.length === 2) {
+        const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
+        if (!prof.profileId)
+          return json(res, 403, { error:'Nur mit Profil kannst du im Lobby-Chat schreiben. Als Gast kannst du mitlesen.' });
+        const message = R.addChatMessage(ranking,
+          { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack },
+          b.text);
+        saveRanking();
+        return json(res, 200, { ok:true, message, lobby:lobbyPayload(prof.profileId, { chatOnly:true }) });
       }
       if (req.method === 'GET' && parts[1] === 'friends' && parts.length === 2)
         return json(res, 200, R.friendsData(ranking, url.searchParams.get('profileId') || '', url.searchParams.get('q') || ''));

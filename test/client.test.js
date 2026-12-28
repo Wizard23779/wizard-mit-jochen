@@ -129,7 +129,7 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v48'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v49'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
@@ -316,3 +316,17 @@ for (const marker of ['.table.score-stage{display:flex;align-items:center;justif
   'overflow-wrap:anywhere', '.end-actions .btn{flex:1 1 132px'])
   assert.ok(css.includes(marker), `Punkte-Menü-CSS fehlt: ${marker}`);
 console.log('OK Client: Punkte-/Rundenende zentriert, vollständig, ohne Überlagerung');
+
+// Hauptmenü-Lobby: Zähler-Box, Chat-Fenster, alle Profile, Gäste lesen.
+for (const marker of ['id="lobby-box"', 'Spieler online', 'Spiele online', 'id="lobby-profiles"',
+  'id="menu-chat"', 'id="menu-players"', 'function openLobby', 'Hauptmenü-Lobby',
+  'data-lobby-tab="chat"', 'data-lobby-tab="profiles"', 'Alle Profile',
+  'id="lobby-chat-list"', 'id="lobby-chat-input"', 'id="lobby-chat-send"',
+  'id="lobby-profile-list"', 'Als Gast kannst du mitlesen', 'function stopLobbyChat',
+  'function startLobbyPolling', '/api/lobby', '/api/chat', 'guestPresenceId',
+  'data-lobby-add', 'data-lobby-invite'])
+  assert.ok(appJs.includes(marker), `Lobby-Marker fehlt: ${marker}`);
+for (const marker of ['.lobby-box{', '.lobby-stats b{', '.modal-box.lobby-modal',
+  '.lobby-chat-list', '.chat-row.own', '.lobby-profile-row'])
+  assert.ok(css.includes(marker), `Lobby-CSS fehlt: ${marker}`);
+console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Liste');
