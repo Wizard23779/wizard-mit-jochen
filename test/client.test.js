@@ -129,7 +129,7 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v50'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v51'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
@@ -331,8 +331,8 @@ for (const marker of ['.lobby-box{', '.lobby-stats b{', '.modal-box.lobby-modal'
   assert.ok(css.includes(marker), `Lobby-CSS fehlt: ${marker}`);
 console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Liste');
 
-// Hauptmenü: schmale Spieler/Chat/Profile-Leiste ganz oben, Portal-
-// Startbutton kleiner mit Dark-Fantasy-Bild, extravaganter Übergang.
+// Hauptmenü: Statusleiste fest am oberen Bildschirmrand, volle Breite
+// ohne Rechts-Überstand; Startbutton brennt nur in sich selbst.
 {
   const menuAt = appJs.indexOf('function mainMenu()');
   const stripAt = appJs.indexOf('lobby-box lobby-strip', menuAt);
@@ -340,16 +340,28 @@ console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Lis
   const playAt = appJs.indexOf('portal-play', menuAt);
   assert.ok(stripAt > menuAt && stripAt < bannerAt && bannerAt < playAt,
     'Leiste steht nicht ganz oben vor Banner und Startbutton');
-  for (const marker of ['function portalToSetup', 'portal-transition', 'portal-zoom',
-    'portal-fog', 'portal-embers', 'portal-ring', 'motionReduced()) { setupMenu(); return; }',
-    "$('#menu-play').onclick = portalToSetup", 'portal-play-label', 'musicToggleHtml(true)'])
-    assert.ok(appJs.includes(marker), `Portal-Marker fehlt: ${marker}`);
-  for (const marker of ['.lobby-box.lobby-strip{', '.lobby-strip .lobby-stats b{',
-    '.portal-play{', "url('/portal-start.webp')", '#portal-transition{',
-    '@keyframes portalZoom', '@keyframes portalRing', '@keyframes portalEmbers',
-    'body.reduce-motion #portal-transition'])
-    assert.ok(css.includes(marker), `Portal-CSS fehlt: ${marker}`);
+  for (const marker of ['function portalToSetup(btn)', "btn.classList.add('burning')",
+    'btn.disabled = true', 'skipNextScreenAnimation = true', '}, 580);',
+    'motionReduced() || !btn', "$('#menu-play').onclick = e => portalToSetup(e.currentTarget)",
+    'portal-play-label', 'musicToggleHtml(true)',
+    '.main-menu > *:not(.lobby-strip)'])
+    assert.ok(appJs.includes(marker), `Button-Flammen-Marker fehlt: ${marker}`);
+  for (const gone of ['portal-transition', 'portal-zoom', 'portal-fog',
+    'portal-embers', 'portal-ring'])
+    assert.ok(!appJs.includes(gone) && !css.includes(gone),
+      `Schwerer Vollbild-Übergang noch vorhanden: ${gone}`);
+  for (const marker of ['.lobby-box.lobby-strip{position:fixed;top:0;left:0;right:0',
+    'width:100%;max-width:100vw;min-width:0;margin:0;overflow:hidden',
+    'env(safe-area-inset-top,0px)', 'env(safe-area-inset-right,0px)',
+    'env(safe-area-inset-left,0px)', 'border-radius:0',
+    '.main-menu{width:100%;max-width:100%;min-width:0;overflow-x:clip',
+    '.portal-play{', "url('/portal-start.webp')",
+    '.portal-play.burning::before{animation:wizardFlames .58s',
+    '.portal-play.burning::after{animation:wizardFlamesInner .58s',
+    '@keyframes wizardFlames', '@keyframes wizardFlamesInner',
+    'body.reduce-motion .portal-play.burning'])
+    assert.ok(css.includes(marker), `Statusleisten-/Flammen-CSS fehlt: ${marker}`);
   assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', 'portal-start.webp')),
     'Portal-Bild fehlt in public/');
-  console.log('OK Client: Leiste oben klein, Portal-Startbutton mit Übergang');
+  console.log('OK Client: Statusleiste bündig oben, Zauberer-Feuer nur im Startbutton');
 }

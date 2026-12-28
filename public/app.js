@@ -872,6 +872,7 @@ document.addEventListener('change', e => {
 // nicht erneut. Eingaben bleiben die ganze Zeit möglich (kein Overlay,
 // kein pointer-events-Block), Spielen selbst wird nicht verzögert.
 let currentScreen = null;
+let skipNextScreenAnimation = false;
 const SCREEN_DEPTH = { main:1, setup:2, options:2, profile:2, ranking:2, achievements:2, daily:2, friends:2, join:2, lobby:3, game:4 };
 function motionReduced() {
   return getOptions().reduceMotion
@@ -882,8 +883,8 @@ function animateScreen(direction) {
   const cls = 'screen-enter-' + direction;
   // Banner + Menü-Buttons/Panel-Zeilen einzeln gestaffelt animieren,
   // sonst sieht man nur zwei Container kurz wackeln. Im Spiel nur Container.
-  const nested = app.querySelectorAll('.main-menu > *, .menu-panel > *, .lobby-panel > *');
-  const targets = nested.length ? [app.querySelector('.menu-banner'), ...nested].filter(Boolean) : [...app.children];
+  const nested = app.querySelectorAll('.main-menu > *:not(.lobby-strip), .menu-panel > *, .lobby-panel > *');
+  const targets = nested.length ? [...new Set([app.querySelector('.menu-banner'), ...nested].filter(Boolean))] : [...app.children];
   targets.forEach((el, i) => {
     el.classList.remove('screen-enter-forward', 'screen-enter-back', 'screen-enter-fade');
     void el.offsetWidth; // Animation sauber neu starten
@@ -897,6 +898,7 @@ function animateScreen(direction) {
 function enterScreen(name) {
   const prev = currentScreen;
   currentScreen = name;
+  if (skipNextScreenAnimation) { skipNextScreenAnimation = false; return; }
   if (!prev || prev === name) return; // erster Bildschirm / Re-Render: keine Animation
   const diff = (SCREEN_DEPTH[name] || 1) - (SCREEN_DEPTH[prev] || 1);
   animateScreen(diff > 0 ? 'forward' : diff < 0 ? 'back' : 'fade');
@@ -1353,27 +1355,22 @@ async function friendsMenu(query='') {
   $('#friend-q').onkeydown=e=>{ if(e.key==='Enter') load(e.target.value); };
   load(query);
 }
-// Extravaganter Portal-Übergang beim „Spiel starten“: Das Portal-Bild
-// zoomt auf, Nebel + Glut steigen, ein Goldring weitet sich, dann
-// blendet es ins Setup-Menü über. Knapp eine Sekunde, bei
-// „Animationen reduzieren“ geht es direkt und ohne Effekt weiter.
+// Kurzer Übergang nur im Startbutton: Er geht in dunklen
+// Zauberer-Flammen auf (CSS transform/opacity), dann Setup.
+// Kein Vollbild-Overlay und keine zusätzliche Setup-Animation.
 let portalTransitionBusy = false;
-function portalToSetup() {
+function portalToSetup(btn) {
   if (portalTransitionBusy) return;
-  if (motionReduced()) { setupMenu(); return; }
+  if (motionReduced() || !btn) { setupMenu(); return; }
   portalTransitionBusy = true;
-  const overlay = document.createElement('div');
-  overlay.id = 'portal-transition';
-  overlay.setAttribute('aria-hidden', 'true');
-  overlay.innerHTML = '<div class="portal-zoom"></div><div class="portal-fog"></div>'
-    + '<div class="portal-embers"></div><div class="portal-ring"></div>';
-  document.body.appendChild(overlay);
-  requestAnimationFrame(() => overlay.classList.add('run'));
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  btn.classList.add('burning');
   setTimeout(() => {
-    setupMenu();
-    overlay.classList.add('fade-out');
-    setTimeout(() => { overlay.remove(); portalTransitionBusy = false; }, 380);
-  }, 880);
+    skipNextScreenAnimation = true;
+    try { setupMenu(); }
+    finally { portalTransitionBusy = false; }
+  }, 580);
 }
 function mainMenu() {
   clearInterval(pollTimer); pollTimer = null;
@@ -1383,7 +1380,7 @@ function mainMenu() {
     <div class="main-menu">
       <div class="lobby-box lobby-strip" id="lobby-box" aria-live="polite">
         <div class="lobby-stats">
-          <span><b id="lobby-online">–</b><small>Spieler online</small></span>
+          <span title="Spieler online"><b id="lobby-online">–</b><small>online</small></span>
           <span><b id="lobby-games">–</b><small>Spiele</small></span>
           <span><b id="lobby-profiles">–</b><small>Profile</small></span>
         </div>
@@ -1411,7 +1408,7 @@ function mainMenu() {
       ${isStandaloneApp() ? '' : '<button class="btn main-btn menu-install" id="install-app">📱 App installieren</button>'}
       <div class="err" id="err"></div>
     </div>`;
-  $('#menu-play').onclick = portalToSetup;
+  $('#menu-play').onclick = e => portalToSetup(e.currentTarget);
   $('#menu-chat').onclick = () => openLobby('chat');
   $('#menu-players').onclick = () => openLobby('profiles');
   $('#menu-profile').onclick = profileMenu;
