@@ -127,12 +127,22 @@ let deferredInstallPrompt = null;
 let appInstalled = false;
 function isStandaloneApp() {
   // Installierte App erkennen: PWA standalone, iOS Home-Bildschirm oder
-  // unsere APK-Hülle (setzt „ShadowtrickApp“ in den User-Agent).
-  return appInstalled
-    || /ShadowtrickApp/.test(navigator.userAgent || '')
+  // unsere APK-Hülle (setzt „ShadowtrickApp“ in den User-Agent). Alte APKs
+  // ohne Marker erkennen wir am Android-WebView-Zeichen „; wv)“ im
+  // User-Agent – das hat ein normaler Chrome-Browser nicht. Wer einmal
+  // als installierte App erkannt wurde, bleibt es (localStorage).
+  const ua = navigator.userAgent || '';
+  let stored = false;
+  try { stored = localStorage.getItem('wiz-installed-app') === '1'; } catch {}
+  const detected = appInstalled
+    || /ShadowtrickApp/.test(ua)
+    || /;\s*wv\)/.test(ua) // Android WebView (alte APK ohne Marker)
     || (window.matchMedia && (matchMedia('(display-mode: standalone)').matches
-        || matchMedia('(display-mode: fullscreen)').matches))
+        || matchMedia('(display-mode: fullscreen)').matches
+        || matchMedia('(display-mode: minimal-ui)').matches))
     || navigator.standalone === true; // iPhone/iPad, vom Home-Bildschirm gestartet
+  if (detected && !stored) { try { localStorage.setItem('wiz-installed-app', '1'); } catch {} }
+  return detected || stored;
 }
 function updateInstallButton() {
   const btn = $('#install-app');
@@ -352,29 +362,47 @@ function getProfile() {
   const avatar = localStorage.getItem('wiz-avatar');
   const title = localStorage.getItem('wiz-title');
   const color = localStorage.getItem('wiz-color');
+  const avatarImg = localStorage.getItem('wiz-avatar-img');
   return {
     id,
     name: (localStorage.getItem('wiz-name') || '').trim(),
     avatar: AVATARS.some(a => a[0] === avatar) ? avatar : 'rot-zauberer',
+    avatarImg: validAvatarImg(avatarImg) ? avatarImg : '',
     title: PROFILE_TITLES.includes(title) ? title : PROFILE_TITLES[0],
     color: PROFILE_COLORS.includes(color) ? color : PROFILE_COLORS[0],
   };
+}
+// Selfie-Avatar: kleines JPEG als Data-URL (256x256, max. ~80 KB).
+function validAvatarImg(v) {
+  return typeof v === 'string' && v.length <= 80000
+    && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v);
+}
+function hasProfile() {
+  try {
+    return localStorage.getItem('wiz-profile-created') === '1'
+      || !!(localStorage.getItem('wiz-name') || '').trim()
+      || !!localStorage.getItem('wiz-avatar');
+  } catch { return false; }
 }
 function saveProfile(prof) {
   try {
     localStorage.setItem('wiz-name', (prof.name || '').trim());
     localStorage.setItem('wiz-avatar', prof.avatar);
+    if (validAvatarImg(prof.avatarImg)) localStorage.setItem('wiz-avatar-img', prof.avatarImg);
+    else localStorage.removeItem('wiz-avatar-img');
+    localStorage.setItem('wiz-profile-created', '1');
     localStorage.setItem('wiz-title', prof.title);
     localStorage.setItem('wiz-color', prof.color);
   } catch {}
   // Profil serverseitig bekannt machen (für die Rangliste), Fehler egal.
   post('/api/profile', { profile: getProfile() }).catch(() => {});
 }
-function avatarHtml(avatar, color, cls) {
-  const id = AVATARS.some(a => a[0] === avatar) ? avatar : 'rot-zauberer';
-  return `<img class="avatar ${cls || ''}" src="${cardImg(id)}" alt="" style="border-color:${esc(color || '#e6c877')}">`;
+function avatarHtml(avatar, color, cls, avatarImg) {
+  const src = validAvatarImg(avatarImg) ? avatarImg
+    : cardImg(AVATARS.some(a => a[0] === avatar) ? avatar : 'rot-zauberer');
+  return `<img class="avatar ${cls || ''}" src="${esc(src)}" alt="" style="border-color:${esc(color || '#e6c877')}">`;
 }
-function playerAvatarHtml(p, cls) { return avatarHtml(p && p.avatar, p && p.color, cls); }
+function playerAvatarHtml(p, cls) { return avatarHtml(p && p.avatar, p && p.color, cls, p && p.avatarImg); }
 
 // ---------- Musik + Geräusche (alles selbst generiert, keine Samples) ----------
 // Intro: melodisches, dunkles Streicher-Stück (musik-intro-v2.ogg/mp3,
@@ -983,6 +1011,9 @@ function mainMenu() {
 }
 
 function profileMenu() {
+  // Erst Profil ansehen (mit Statistiken), Bearbeiten per Button.
+  // Wer noch kein Profil hat, legt beim ersten Klick eins an.
+  if (!hasProfile()) return profileEditMenu(true);
   clearInterval(pollTimer); pollTimer = null;
   app.className = 'home'; document.body.className = 'menu-bg';
   applyReduceMotion();
@@ -991,46 +1022,185 @@ function profileMenu() {
     ${bannerHtml(true)}
     <div class="panel menu-panel">
       <h2 class="menu-heading">👤 Profil</h2>
-      <div class="profile-head" id="profile-head">${avatarHtml(prof.avatar, prof.color, 'big')}
+      <div class="profile-head profile-view-head">${avatarHtml(prof.avatar, prof.color, 'big', prof.avatarImg)}
         <div><div class="profile-name">${esc(prof.name || 'Spieler')}</div>
         <div class="profile-title">${esc(prof.title)}</div></div></div>
-      <label>Dein Name</label>
-      <input id="prof-name" value="${esc(prof.name)}" placeholder="Dein Name" maxlength="20">
-      <label>Avatar</label>
-      <div class="avatar-grid">${AVATARS.map(([id,label])=>`
-        <button type="button" class="avatar-btn ${id===prof.avatar?'sel':''}" data-avatar="${id}" title="${esc(label)}" aria-label="Avatar ${esc(label)}">${avatarHtml(id, prof.color)}</button>`).join('')}
-      </div>
-      <label>Titel</label>
-      <select id="prof-title">${PROFILE_TITLES.map(t=>`<option ${t===prof.title?'selected':''}>${t}</option>`).join('')}</select>
-      <label>Farbe</label>
-      <div class="color-row">${PROFILE_COLORS.map(c=>`
-        <button type="button" class="color-btn ${c===prof.color?'sel':''}" data-color="${c}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}
-      </div>
-      <div class="hint" id="prof-saved">Wird automatisch gespeichert und bei jedem Spiel genutzt. Dein Avatar steht klein neben deinem Namen im Spiel, in der Lobby und in der Punkte-Tabelle.</div>
+      <div id="profile-stats"><div class="hint">Lade Statistiken …</div></div>
+      <button class="btn primary" id="prof-edit">✏️ Profil bearbeiten</button>
     </div>
     <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
-  const refreshHead = () => {
-    const p2 = getProfile();
-    $('#profile-head').innerHTML = `${avatarHtml(p2.avatar, p2.color, 'big')}
-      <div><div class="profile-name">${esc(p2.name || 'Spieler')}</div>
-      <div class="profile-title">${esc(p2.title)}</div></div>`;
-    const el = $('#prof-saved'); if (el) el.textContent = '✓ Profil gespeichert.';
-  };
-  $('#prof-name').oninput = e => { const p2 = getProfile(); p2.name = e.target.value.trim(); saveProfile(p2); refreshHead(); };
-  document.querySelectorAll('[data-avatar]').forEach(b => b.onclick = () => {
-    const p2 = getProfile(); p2.avatar = b.dataset.avatar; saveProfile(p2);
-    document.querySelectorAll('[data-avatar]').forEach(x => x.classList.toggle('sel', x.dataset.avatar === p2.avatar));
-    refreshHead();
-  });
-  $('#prof-title').onchange = e => { const p2 = getProfile(); p2.title = e.target.value; saveProfile(p2); refreshHead(); };
-  document.querySelectorAll('[data-color]').forEach(b => b.onclick = () => {
-    const p2 = getProfile(); p2.color = b.dataset.color; saveProfile(p2);
-    document.querySelectorAll('[data-color]').forEach(x => x.classList.toggle('sel', x.dataset.color === p2.color));
-    document.querySelectorAll('.avatar-btn .avatar').forEach(img => img.style.borderColor = p2.color);
-    refreshHead();
-  });
+  $('#prof-edit').onclick = () => profileEditMenu(false);
   $('#back-main').onclick = mainMenu;
   enterScreen('profile');
+  loadProfileStats(prof);
+}
+async function loadProfileStats(prof) {
+  const el = $('#profile-stats');
+  let cats = {};
+  try {
+    const data = await api('/api/ranking');
+    for (const [key] of RANKING_TABS) {
+      const list = (data.lists && data.lists[key]) || [];
+      const idx = list.findIndex(r => r.id === prof.id);
+      cats[key] = idx >= 0 ? { ...list[idx], place: idx + 1 } : null;
+    }
+  } catch { /* offline: Nullen zeigen */ }
+  if (!el || !document.body.contains(el)) return;
+  const tot = { games:0, wins:0, points:0, bestPlace:null, bestStreak:0 };
+  for (const key of Object.keys(cats)) {
+    const c = cats[key]; if (!c) continue;
+    tot.games += c.games; tot.wins += c.wins; tot.points += c.points;
+    tot.bestStreak = Math.max(tot.bestStreak, c.bestStreak || 0);
+    if (tot.bestPlace === null || c.place < tot.bestPlace) tot.bestPlace = c.place;
+  }
+  const losses = tot.games - tot.wins;
+  const quote = tot.games ? Math.round(100 * tot.wins / tot.games) : 0;
+  const stat = (v, label) => `<div class="profile-stat"><b>${v}</b><span>${label}</span></div>`;
+  el.innerHTML = `
+    <div class="profile-stats">
+      ${stat(tot.games, 'Spiele')}${stat(tot.wins, 'Siege')}${stat(losses, 'Niederlagen')}
+      ${stat(quote + '%', 'Siegquote')}${stat(tot.points, 'Ranglistenpunkte')}
+      ${stat(tot.bestPlace ? '#' + tot.bestPlace : '–', 'Bester Ranglistenplatz')}
+      ${stat(tot.bestStreak || '–', 'Beste Siegesserie')}
+    </div>
+    <table class="scores profile-cat-table"><tr><th>Wertung</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Platz</th></tr>
+    ${RANKING_TABS.map(([key,label]) => { const c = cats[key];
+      return `<tr><td>${label}</td><td><b>${c ? c.points : 0}</b></td><td>${c ? c.wins : 0}</td><td>${c ? c.games : 0}</td><td>${c ? '#' + c.place : '–'}</td></tr>`; }).join('')}
+    </table>
+    ${tot.games ? '' : '<div class="hint">Noch keine gewerteten Spiele. Gewinne ein Spiel, dann füllt sich deine Statistik!</div>'}`;
+}
+function profileEditMenu(isNew) {
+  clearInterval(pollTimer); pollTimer = null;
+  app.className = 'home'; document.body.className = 'menu-bg';
+  applyReduceMotion();
+  const draft = { ...getProfile() };
+  app.innerHTML = `
+    ${bannerHtml(true)}
+    <div class="panel menu-panel">
+      <h2 class="menu-heading">👤 ${isNew ? 'Profil anlegen' : 'Profil bearbeiten'}</h2>
+      ${isNew ? '<div class="hint">Leg dir ein Profil an: Name wählen, Avatar aussuchen oder Selfie machen – fertig.</div>' : ''}
+      <div class="profile-head" id="profile-head"></div>
+      <label>Dein Name</label>
+      <input id="prof-name" value="${esc(draft.name)}" placeholder="Dein Name" maxlength="20">
+      <label>Avatar</label>
+      <div class="profile-selfie-row">
+        <button type="button" class="btn secondary" id="prof-selfie">📸 Selfie machen</button>
+        <button type="button" class="btn secondary" id="prof-gallery">🖼️ Bild wählen</button>
+        <input type="file" id="prof-file" accept="image/*" class="hidden">
+      </div>
+      <div class="hint" id="prof-selfie-hint">${draft.avatarImg ? 'Selfie-Avatar aktiv. Kartenmotiv antippen, um zu wechseln.' : 'Oder ein Kartenmotiv als Avatar wählen:'}</div>
+      <div class="avatar-grid">${AVATARS.map(([id,label])=>`
+        <button type="button" class="avatar-btn" data-avatar="${id}" title="${esc(label)}" aria-label="Avatar ${esc(label)}">${avatarHtml(id, draft.color)}</button>`).join('')}
+      </div>
+      <label>Titel</label>
+      <select id="prof-title">${PROFILE_TITLES.map(t=>`<option ${t===draft.title?'selected':''}>${t}</option>`).join('')}</select>
+      <label>Farbe</label>
+      <div class="color-row">${PROFILE_COLORS.map(c=>`
+        <button type="button" class="color-btn" data-color="${c}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}
+      </div>
+      <div class="err" id="prof-err"></div>
+      <button class="btn primary" id="prof-save">💾 Profil speichern</button>
+      <button class="btn secondary" id="prof-cancel">${isNew ? '← Zurück zum Hauptmenü' : 'Abbrechen'}</button>
+    </div>`;
+  const refresh = () => {
+    $('#profile-head').innerHTML = `${avatarHtml(draft.avatar, draft.color, 'big', draft.avatarImg)}
+      <div><div class="profile-name">${esc(draft.name || 'Spieler')}</div>
+      <div class="profile-title">${esc(draft.title)}</div></div>`;
+    document.querySelectorAll('[data-avatar]').forEach(x =>
+      x.classList.toggle('sel', !draft.avatarImg && x.dataset.avatar === draft.avatar));
+    document.querySelectorAll('[data-color]').forEach(x =>
+      x.classList.toggle('sel', x.dataset.color === draft.color));
+    document.querySelectorAll('.avatar-btn .avatar').forEach(img => img.style.borderColor = draft.color);
+  };
+  refresh();
+  $('#prof-name').oninput = e => { draft.name = e.target.value.trim(); refresh(); };
+  document.querySelectorAll('[data-avatar]').forEach(b => b.onclick = () => {
+    draft.avatar = b.dataset.avatar; draft.avatarImg = '';
+    $('#prof-selfie-hint').textContent = 'Kartenmotiv als Avatar gewählt.';
+    refresh();
+  });
+  $('#prof-title').onchange = e => { draft.title = e.target.value; refresh(); };
+  document.querySelectorAll('[data-color]').forEach(b => b.onclick = () => { draft.color = b.dataset.color; refresh(); });
+  $('#prof-selfie').onclick = () => openSelfieCamera(img => {
+    draft.avatarImg = img;
+    $('#prof-selfie-hint').textContent = '✓ Selfie-Avatar übernommen.';
+    refresh();
+  });
+  $('#prof-gallery').onclick = () => $('#prof-file').click();
+  $('#prof-file').onchange = async e => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    try {
+      draft.avatarImg = await imageFileToAvatar(f);
+      $('#prof-selfie-hint').textContent = '✓ Bild als Avatar übernommen.';
+      refresh();
+    } catch { $('#prof-err').textContent = 'Bild konnte nicht gelesen werden. Versuch ein anderes.'; }
+  };
+  $('#prof-save').onclick = () => {
+    if (!draft.name) { $('#prof-err').textContent = 'Bitte einen Namen eingeben.'; $('#prof-name').focus(); return; }
+    saveProfile(draft);
+    profileMenu();
+  };
+  $('#prof-cancel').onclick = () => isNew ? mainMenu() : profileMenu();
+  enterScreen('profile');
+}
+// Selfie: Frontkamera, Foto aufnehmen, quadratisch zuschneiden, klein speichern.
+let selfieStream = null;
+function stopSelfieCamera() {
+  if (selfieStream) { selfieStream.getTracks().forEach(t => t.stop()); selfieStream = null; }
+}
+function cropToAvatar(source, w, h) {
+  const size = Math.min(w, h), c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  c.getContext('2d').drawImage(source, (w - size) / 2, (h - size) / 2, size, size, 0, 0, 256, 256);
+  let q = 0.82, url = c.toDataURL('image/jpeg', q);
+  while (url.length > 80000 && q > 0.3) { q -= 0.15; url = c.toDataURL('image/jpeg', q); }
+  return url;
+}
+async function imageFileToAvatar(file) {
+  const bmp = await createImageBitmap(file);
+  return cropToAvatar(bmp, bmp.width, bmp.height);
+}
+async function openSelfieCamera(onDone) {
+  modal(`<h3>📸 Selfie für deinen Avatar</h3>
+    <p>Gesicht in den Kreis halten und auslösen.</p>
+    <div class="qr-box selfie-box"><video id="selfie-video" playsinline muted></video>
+    <div class="selfie-frame"></div></div>
+    <div class="hint" id="selfie-status">Kamera wird gestartet …</div>
+    <button class="btn primary" id="selfie-shot" disabled>📸 Foto aufnehmen</button>
+    <button class="btn secondary" id="selfie-close">Abbrechen</button>`, 'qr-modal');
+  const status = msg => { const el = $('#selfie-status'); if (el) el.textContent = msg; };
+  $('#selfie-close').onclick = () => closeModal();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    status('Keine Kamera verfügbar oder Seite nicht sicher (HTTPS nötig). Wähle stattdessen ein Bild aus der Galerie.');
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'user' } }, audio: false });
+  } catch (e) {
+    status(e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')
+      ? 'Kamera-Berechtigung abgelehnt. Erlaube den Kamera-Zugriff in den Browser-/App-Einstellungen und versuch es nochmal – oder wähle ein Bild aus der Galerie.'
+      : e && e.name === 'NotFoundError'
+        ? 'Keine Kamera gefunden. Wähle ein Bild aus der Galerie.'
+        : 'Kamera konnte nicht gestartet werden. Wähle ein Bild aus der Galerie.');
+    return;
+  }
+  if (!modalOpen || !$('#selfie-video')) { stream.getTracks().forEach(t => t.stop()); return; }
+  selfieStream = stream;
+  const video = $('#selfie-video');
+  video.srcObject = stream;
+  try { await video.play(); } catch { /* playsinline gesetzt */ }
+  status('Bereit – lächeln!');
+  const shot = $('#selfie-shot');
+  shot.disabled = false;
+  shot.onclick = () => {
+    if (!video.videoWidth) return;
+    const img = cropToAvatar(video, video.videoWidth, video.videoHeight);
+    stopSelfieCamera(); closeModal();
+    onDone(img);
+  };
 }
 const RANKING_TABS = [
   ['online','🌐 Online gegen Menschen'],
@@ -1069,7 +1239,7 @@ async function rankingMenu(tab) {
     el.innerHTML = `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Quote</th></tr>
       ${list.map((r,i)=>`<tr class="${r.id===me.id?'own-row':''}">
         <td>${i+1}</td>
-        <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small')}<span>${esc(r.name)}${r.id===me.id?' (du)':''}${r.title?`<br><small>${esc(r.title)}</small>`:''}</span></td>
+        <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small', r.avatarImg)}<span>${esc(r.name)}${r.id===me.id?' (du)':''}${r.title?`<br><small>${esc(r.title)}</small>`:''}</span></td>
         <td><b>${r.points}</b></td><td>${r.wins}</td><td>${r.games}</td><td>${r.winRate}%</td></tr>`).join('')}
       </table>`;
   } catch (e) {
@@ -1336,7 +1506,7 @@ async function showRules() {
     <button class="btn rules-close" onclick="closeModal()">Alles klar</button>`, 'rules-modal');
 }
 function modal(html, cls) { const m = $('#modal'); m.innerHTML = `<div class="modal-box ${cls||''}">${html}</div>`; m.classList.remove('hidden'); modalOpen = true; }
-window.closeModal = () => { stopQrScanner(); $('#modal').classList.add('hidden'); modalOpen = false; };
+window.closeModal = () => { stopQrScanner(); if (typeof stopSelfieCamera === 'function') stopSelfieCamera(); $('#modal').classList.add('hidden'); modalOpen = false; };
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 // ---------- Polling / Ansagen ----------

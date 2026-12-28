@@ -129,7 +129,7 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v39'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v40'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
@@ -189,3 +189,10 @@ for (const marker of ['👤 Profil', '🏆 Rangliste', 'id="menu-profile"', 'id=
 for (const marker of ['.avatar{', '.avatar.big', '.avatar.small', '.avatar-grid', '.ranking-tabs', '.menu-grid', 'tr.own-row'])
   assert.ok(css.includes(marker), `Profil/Rangliste-Stil fehlt: ${marker}`);
 console.log('OK Client: Profil + Rangliste im Hauptmenü mit Avataren');
+
+// Profil-Ansicht, Selfie, Install-Erkennung alter APKs
+for (const marker of ['function profileEditMenu', 'function loadProfileStats', 'Profil bearbeiten',
+  'Profil anlegen', 'Selfie machen', 'Bild wählen', 'function openSelfieCamera', 'wiz-avatar-img',
+  'wiz-profile-created', 'wiz-installed-app', 'Niederlagen', 'Beste Siegesserie', 'facingMode'])
+  assert.ok(appJs.includes(marker), `Profil/Selfie-Marker fehlt: ${marker}`);
+assert.ok(appJs.includes('wv'), 'Android-WebView-Erkennung für alte APK fehlt');

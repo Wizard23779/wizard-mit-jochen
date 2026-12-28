@@ -269,7 +269,7 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         const prof = E.normalizeProfile(b.profile, b.name);
         if (!prof.profileId) return json(res, 400, { error: 'Profil-ID fehlt.' });
-        R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, title: prof.title, color: prof.color });
+        R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color });
         saveRanking();
         return json(res, 200, { ok: true });
       }

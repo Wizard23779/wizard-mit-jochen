@@ -35,6 +35,8 @@ function normalizeProfile(profile, fallbackName) {
     profileId: pr.id ? String(pr.id).slice(0,64) : null,
     name: (String(pr.name || fallbackName || '').trim().slice(0,20)) || 'Spieler',
     avatar: AVATARS.includes(pr.avatar) ? pr.avatar : 'rot-zauberer',
+    avatarImg: (typeof pr.avatarImg === 'string' && pr.avatarImg.length <= 80000
+      && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(pr.avatarImg)) ? pr.avatarImg : '',
     title: PROFILE_TITLES.includes(pr.title) ? pr.title : PROFILE_TITLES[0],
     color: PROFILE_COLORS.includes(pr.color) ? pr.color : PROFILE_COLORS[0],
   };
@@ -139,7 +141,7 @@ function createTable(opts = {}) {
       return {
       seat:i, name: prof ? prof.name : `Spieler ${i+1}`,
       profileId: prof ? prof.profileId : null,
-      avatar: prof ? prof.avatar : null, title: prof ? prof.title : '', color: prof ? prof.color : '',
+      avatar: prof ? prof.avatar : null, avatarImg: prof ? prof.avatarImg : '', title: prof ? prof.title : '', color: prof ? prof.color : '',
       isBot:false, claimed:i===0, token: i===0 ? opts.hostToken : null,
       tokens: i===0 && opts.hostToken ? [opts.hostToken] : [],
       hand:[], bid:null, tricks:0, score:0, newCardId:null }; }),
@@ -166,13 +168,13 @@ function joinTable(t, name, token, profile) {
   if (existing) {
     existing.tokens = [...(existing.tokens || [existing.token].filter(Boolean)), token].slice(-5);
     existing.token = token;
-    if (prof.profileId) { existing.profileId = prof.profileId; existing.avatar = prof.avatar; existing.title = prof.title; existing.color = prof.color; }
+    if (prof.profileId) { existing.profileId = prof.profileId; existing.avatar = prof.avatar; existing.avatarImg = prof.avatarImg; existing.title = prof.title; existing.color = prof.color; }
     t.version++; return existing;
   }
   const p = t.players.find(p => !p.claimed);
   if (!p) throw new Error('Das Spiel ist voll.');
   p.claimed = true; p.name = prof.name || `Spieler ${p.seat+1}`;
-  p.profileId = prof.profileId; p.avatar = prof.avatar; p.title = prof.title; p.color = prof.color;
+  p.profileId = prof.profileId; p.avatar = prof.avatar; p.avatarImg = prof.avatarImg; p.title = prof.title; p.color = prof.color;
   p.token = token; p.tokens = [token];
   t.version++;
   return p;
@@ -1180,7 +1182,7 @@ function viewFor(t, seat) {
     legal: seat!==null ? legalCards(t,seat) : [],
     players: t.players.map(p=>({
       seat:p.seat, name:p.name, isBot:p.isBot, claimed:p.claimed,
-      avatar:p.avatar || null, title:p.title || '', color:p.color || '',
+      avatar:p.avatar || null, avatarImg:p.avatarImg || '', title:p.title || '', color:p.color || '',
       profileId: p.seat===seat ? (p.profileId || null) : null,
       // Verdeckt: fremde Ansagen erst nach dem Aufdecken. Geheim: erst am
       // Rundenende. Eigene Ansage sieht man immer.

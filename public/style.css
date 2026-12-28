@@ -420,3 +420,14 @@ tr.own-row{background:rgba(242,197,49,.16);outline:1px solid rgba(242,197,49,.6)
   .menu-grid .btn.main-btn{padding:11px 6px;font-size:16px}
   .avatar.lobby{width:44px;height:44px}
 }
+/* Profil-Ansicht, Statistiken, Selfie */
+.profile-view-head{margin:10px 0}
+.profile-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px;margin:10px 0}
+.profile-stat{background:rgba(36,27,13,.75);border:1px solid #55431f;border-radius:12px;padding:10px 6px;text-align:center}
+.profile-stat b{display:block;font-size:22px;color:#f2d98c}
+.profile-stat span{font-size:13px;color:#cfc0a0}
+.profile-cat-table{margin:8px 0}
+.profile-selfie-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0}
+.profile-selfie-row .btn{margin:0}
+.selfie-box video{transform:scaleX(-1)}
+.selfie-frame{position:absolute;inset:8% 18%;border:3px solid rgba(242,197,49,.85);border-radius:50%;pointer-events:none}

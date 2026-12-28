@@ -11,7 +11,7 @@ const CATEGORIES = {
 const DIFFICULTY_BONUS = { lehrling: 0, schatten: 50, bannkreis: 100 };
 
 function emptyStore() { return { players: {}, countedGames: {} }; }
-function emptyStats() { return { points: 0, games: 0, wins: 0 }; }
+function emptyStats() { return { points: 0, games: 0, wins: 0, bestStreak: 0, streak: 0 }; }
 
 function categoryOf(t) {
   const humans = (t.players || []).filter(p => p.claimed && !p.isBot);
@@ -37,6 +37,9 @@ function upsertProfile(store, profile) {
   const p = store.players[id];
   if (profile.name) p.name = String(profile.name).slice(0, 20);
   if (profile.avatar) p.avatar = String(profile.avatar).slice(0, 40);
+  if (profile.avatarImg !== undefined) p.avatarImg = (typeof profile.avatarImg === 'string'
+    && profile.avatarImg.length <= 80000
+    && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(profile.avatarImg)) ? profile.avatarImg : '';
   if (profile.title !== undefined) p.title = String(profile.title || '').slice(0, 30);
   if (profile.color) p.color = String(profile.color).slice(0, 20);
   return p;
@@ -53,12 +56,14 @@ function recordGame(store, t) {
   const points = winPoints(t, top, second);
   const awards = [];
   for (const p of humans) {
-    const prof = upsertProfile(store, { id: p.profileId, name: p.name, avatar: p.avatar, title: p.title, color: p.color });
+    const prof = upsertProfile(store, { id: p.profileId, name: p.name, avatar: p.avatar, avatarImg: p.avatarImg, title: p.title, color: p.color });
     if (!prof.categories[category]) prof.categories[category] = emptyStats();
     const st = prof.categories[category];
     st.games += 1;
     const won = (p.score || 0) === top;
-    if (won) { st.wins += 1; st.points += points; }
+    if (won) { st.wins += 1; st.points += points; st.streak = (st.streak || 0) + 1;
+      st.bestStreak = Math.max(st.bestStreak || 0, st.streak); }
+    else st.streak = 0;
     awards.push({ seat: p.seat, profileId: p.profileId, won, points: won ? points : 0 });
   }
   store.countedGames[t.id] = Date.now();
@@ -77,8 +82,8 @@ function leaderboard(store) {
       .filter(p => p.categories && p.categories[cat] && p.categories[cat].games > 0)
       .map(p => {
         const st = p.categories[cat];
-        return { id: p.id, name: p.name || 'Spieler', avatar: p.avatar, title: p.title || '', color: p.color || '',
-          points: st.points, games: st.games, wins: st.wins,
+        return { id: p.id, name: p.name || 'Spieler', avatar: p.avatar, avatarImg: p.avatarImg || '', title: p.title || '', color: p.color || '',
+          points: st.points, games: st.games, wins: st.wins, bestStreak: st.bestStreak || 0,
           winRate: st.games ? Math.round(100 * st.wins / st.games) : 0 };
       })
       .sort((a, b) => b.points - a.points || b.wins - a.wins || b.winRate - a.winRate || a.name.localeCompare(b.name));
