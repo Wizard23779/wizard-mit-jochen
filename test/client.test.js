@@ -129,8 +129,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v58'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=58') && swJs.includes('/style.css?v=58'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v59'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=59') && swJs.includes('/style.css?v=59'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -447,3 +447,24 @@ assert.strictEqual(dctx.fmt({ title:'Magierjäger', name:'Dennis', level:7 }),
 assert.strictEqual(dctx.fmt({ title:'Gast', name:'Kalle', isGuest:true, level:7 }), 'Kalle');
 assert.strictEqual(dctx.fmt({ title:'Nebelfee', name:'Morgana', isBot:true }), 'Nebelfee Morgana');
 console.log('OK Client: Titel vor Name, Level hinter Name, EP/Ladder');
+
+// Liga-System: Anzeige mit Symbol/Farbe, Aufstieg/Abstieg am Spielende.
+for (const marker of ['LEAGUE_DEFS', 'function leagueForPoints', 'function leagueBadge',
+  'league-box', 'Liga-Aufstieg', 'Liga-Abstieg', 'leagueAfter',
+  'Bronze', 'Silber', 'Gold', 'Diamant', 'Obsidian', 'Silber 2'])
+  assert.ok(appJs.includes(marker), `Liga-Marker fehlt: ${marker}`);
+assert.ok(css.includes('.league-badge{'), 'Liga-Badge-Stil fehlt');
+const lgSrc = appJs.match(/const LEAGUE_DEFS[\s\S]*?function leagueBadge/);
+assert.ok(lgSrc, 'Liga-Helfer gefunden');
+const lctx = { esc:s => String(s) };
+vm.runInNewContext(lgSrc[0].replace(/function leagueBadge[\s\S]*$/, '')
+  + '; this.lfp = leagueForPoints;', lctx);
+assert.strictEqual(lctx.lfp(0).label, 'Bronze 1');
+assert.strictEqual(lctx.lfp(800).label, 'Bronze 3');
+assert.strictEqual(lctx.lfp(1000).label, 'Silber 2');
+assert.strictEqual(lctx.lfp(1100).label, 'Silber 3');
+assert.strictEqual(lctx.lfp(1200).label, 'Gold 1');
+assert.strictEqual(lctx.lfp(1500).label, 'Diamant 1');
+assert.strictEqual(lctx.lfp(2000).label, 'Obsidian 3');
+assert.strictEqual(lctx.lfp(2000).icon, '🌑');
+console.log('OK Client: Liga-System Bronze bis Obsidian, Staffeln 1-3');

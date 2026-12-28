@@ -352,8 +352,9 @@ function view(t, seat) {
       const progress = R.progressForXp(prof ? prof.xp || 0 : 0);
       vp.xp = progress.xp; vp.level = progress.level;
       vp.ladderPoints = prof && prof.ladder ? prof.ladder.points : R.LADDER_START;
+      vp.league = R.leagueForPoints(vp.ladderPoints);
     } else {
-      vp.xp = null; vp.level = null; vp.ladderPoints = null;
+      vp.xp = null; vp.level = null; vp.ladderPoints = null; vp.league = null;
     }
   }
   v.paceWaitMs = Math.max(0, (t._paceUntil || 0) - Date.now());

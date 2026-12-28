@@ -190,6 +190,31 @@ console.log('features.test.js OK');
   assert.strictEqual(R.ladderDelta(4,1,2), 20, 'Ladder-Gleichstand Sieger falsch');
   assert.strictEqual(R.ladderDelta(4,3,2), -20, 'Ladder-Gleichstand Letzte falsch');
 
+  // Liga-System: Bronze < Silber < Gold < Diamant < Obsidian, je Liga
+  // Staffel 1 (unterste) bis 3 (oberste), jede Staffel 100 Punkte breit.
+  assert.deepStrictEqual(R.LEAGUES.map(l=>l.name),
+    ['Bronze','Silber','Gold','Diamant','Obsidian'], 'Liga-Reihenfolge falsch');
+  const liga = p => R.leagueForPoints(p).label;
+  assert.strictEqual(liga(0), 'Bronze 1'); assert.strictEqual(liga(650), 'Bronze 1');
+  assert.strictEqual(liga(699), 'Bronze 1'); assert.strictEqual(liga(700), 'Bronze 2');
+  assert.strictEqual(liga(800), 'Bronze 3'); assert.strictEqual(liga(899), 'Bronze 3');
+  assert.strictEqual(liga(900), 'Silber 1'); assert.strictEqual(liga(1000), 'Silber 2',
+    'Ladder-Start 1000 muss Silber 2 sein');
+  assert.strictEqual(liga(1099), 'Silber 2'); assert.strictEqual(liga(1100), 'Silber 3');
+  assert.strictEqual(liga(1200), 'Gold 1'); assert.strictEqual(liga(1400), 'Gold 3');
+  assert.strictEqual(liga(1500), 'Diamant 1'); assert.strictEqual(liga(1700), 'Diamant 3');
+  assert.strictEqual(liga(1800), 'Obsidian 1'); assert.strictEqual(liga(1900), 'Obsidian 2');
+  assert.strictEqual(liga(2000), 'Obsidian 3'); assert.strictEqual(liga(99999), 'Obsidian 3');
+  assert.strictEqual(R.leagueForPoints(1000).icon, '🥈');
+  assert.strictEqual(R.leagueForPoints(2000).icon, '🌑');
+  assert.strictEqual(R.leagueForPoints(1000).pointsToNext, 100);
+  assert.strictEqual(R.leagueForPoints(2000).nextAt, null);
+  const table = R.leagueTable();
+  assert.strictEqual(table.length, 5);
+  assert.deepStrictEqual(table.map(l=>l.divisions.map(d=>d.from)),
+    [[0,700,800],[900,1000,1100],[1200,1300,1400],[1500,1600,1700],[1800,1900,2000]],
+    'Liga-Tabelle falsch');
+
   const store = R.emptyStore();
   const online = { id:'ladder-1', phase:'gameEnd', difficulty:'schatten', playerCount:4, totalRounds:8,
     players:[
@@ -228,6 +253,43 @@ console.log('features.test.js OK');
   assert.strictEqual(lastAward.ladder.delta, -30);
   assert.strictEqual(lastAward.ladder.pointsAfter, 1000);
   assert.strictEqual(lastAward.xpParts.placement, 5);
+
+  // Liga-Aufstieg/Abstieg am Spielende: Sieg über eine Staffel-Grenze.
+  const promoStore = R.emptyStore();
+  const promoProf = R.upsertProfile(promoStore, { id:'promo', name:'Promo' });
+  promoProf.ladder.points = 1090; // Silber 2, Sieg +30 -> 1120 = Silber 3
+  const promoGame = { id:'liga-promo', phase:'gameEnd', difficulty:'schatten', playerCount:4, totalRounds:3,
+    players:[
+      {seat:0,claimed:true,isBot:false,profileId:'promo',name:'Promo',score:100,stats:{}},
+      {seat:1,claimed:true,isBot:false,profileId:'gegner',name:'Gegner',score:50,stats:{}},
+      {seat:2,claimed:true,isBot:true,name:'Tharok',score:10,stats:{}},
+      {seat:3,claimed:true,isBot:true,name:'Fenris',score:0,stats:{}},
+    ] };
+  const promoAward = R.recordGame(promoStore, promoGame).awards.find(a=>a.profileId==='promo');
+  assert.strictEqual(promoAward.ladder.pointsAfter, 1120);
+  assert.strictEqual(promoAward.ladder.leagueBefore, 'Silber 2');
+  assert.strictEqual(promoAward.ladder.leagueAfter, 'Silber 3');
+  assert.strictEqual(promoAward.ladder.leagueChange, 1, 'Liga-Aufstieg nicht erkannt');
+  const demoProf = R.upsertProfile(promoStore, { id:'demo', name:'Demo' });
+  demoProf.ladder.points = 1100; // Silber 3, Letzter -30 -> 1070 = Silber 2
+  const demoGame = { id:'liga-demo', phase:'gameEnd', difficulty:'schatten', playerCount:4, totalRounds:3,
+    players:[
+      {seat:0,claimed:true,isBot:false,profileId:'gegner',name:'Gegner',score:100,stats:{}},
+      {seat:1,claimed:true,isBot:false,profileId:'dritter',name:'Dritter',score:80,stats:{}},
+      {seat:2,claimed:true,isBot:false,profileId:'zweiter',name:'Zweiter',score:60,stats:{}},
+      {seat:3,claimed:true,isBot:false,profileId:'demo',name:'Demo',score:0,stats:{}},
+    ] };
+  const demoAward = R.recordGame(promoStore, demoGame).awards.find(a=>a.profileId==='demo');
+  assert.strictEqual(demoAward.ladder.pointsAfter, 1070);
+  assert.strictEqual(demoAward.ladder.leagueBefore, 'Silber 3');
+  assert.strictEqual(demoAward.ladder.leagueAfter, 'Silber 2');
+  assert.strictEqual(demoAward.ladder.leagueChange, -1, 'Liga-Abstieg nicht erkannt');
+  // Liga steht in Profil-Anzeige und Rangliste.
+  const promoBoard = R.leaderboard(promoStore, 'promo');
+  assert.strictEqual(promoBoard.profile.league.label, 'Silber 3');
+  assert.strictEqual(promoBoard.lists.ladder.find(r=>r.id==='promo').league.label, 'Silber 3');
+  assert.ok(Array.isArray(promoBoard.leagues) && promoBoard.leagues.length === 5,
+    'Liga-Tabelle fehlt in der Rangliste');
 
   // Bot-Spiel: EP ja, Ladder nein.
   const beforeLadder = store.players.p1.ladder.points;

@@ -24,6 +24,36 @@ const LADDER_DELTAS = {
   5: [36, 12, 0, -12, -36],
   6: [42, 14, 4, -4, -14, -42],
 };
+// Liga-System auf der Ladder, aufsteigend: Bronze, Silber, Gold, Diamant,
+// Obsidian als oberste Liga. Jede Liga hat die Staffeln 1, 2 und 3 –
+// innerhalb einer Liga ist 1 die unterste und 3 die oberste Staffel,
+// danach folgt Staffel 1 der nächsten Liga (Bronze 1 → Bronze 2 →
+// Bronze 3 → Silber 1 → … → Obsidian 3). Jede Staffel ist 100
+// Ladder-Punkte breit: Staffel-Index = (Punkte − 600) / 100, gedeckelt
+// auf 0–14. Start mit 1000 Punkten ist damit Silber 2.
+const LEAGUES = [
+  { id:'bronze', name:'Bronze', icon:'🥉', color:'#cd7f32' },
+  { id:'silber', name:'Silber', icon:'🥈', color:'#c7ccd6' },
+  { id:'gold', name:'Gold', icon:'🥇', color:'#f2c230' },
+  { id:'diamant', name:'Diamant', icon:'💎', color:'#7fd4ff' },
+  { id:'obsidian', name:'Obsidian', icon:'🌑', color:'#9a7bff' },
+];
+function leagueForPoints(points) {
+  const p = Math.max(0, Math.round(Number(points) || 0));
+  const idx = Math.max(0, Math.min(14, Math.floor((p - 600) / 100)));
+  const league = LEAGUES[Math.floor(idx / 3)];
+  const division = (idx % 3) + 1;
+  const nextAt = idx >= 14 ? null : 600 + (idx + 1) * 100;
+  return { id:league.id, name:league.name, icon:league.icon, color:league.color,
+    division, index:idx, label:`${league.name} ${division}`,
+    minPoints: idx === 0 ? 0 : 600 + idx * 100,
+    nextAt, pointsToNext: nextAt === null ? 0 : nextAt - p };
+}
+function leagueTable() {
+  return LEAGUES.map((l, i) => ({ id:l.id, name:l.name, icon:l.icon, color:l.color,
+    divisions:[1, 2, 3].map(d => ({ division:d,
+      from:(i === 0 && d === 1) ? 0 : 600 + (i * 3 + d - 1) * 100 })) }));
+}
 
 const ACHIEVEMENTS = [
   { id:'first-win', icon:'🏆', name:'Erster Sieg', desc:'Gewinne dein erstes Spiel.', reward:'Titel „Erster Sieger“', title:'Erster Sieger' },
@@ -183,9 +213,13 @@ function recordLadder(prof, t, placeInfo) {
   if (placeInfo.place >= (t.playerCount || 4)) ladder.lasts += 1;
   ladder.bestPlace = ladder.bestPlace === null
     ? placeInfo.place : Math.min(ladder.bestPlace, placeInfo.place);
+  const leagueBefore = leagueForPoints(pointsBefore);
+  const leagueAfter = leagueForPoints(ladder.points);
   return { place: placeInfo.place, tieCount: placeInfo.tieCount,
     delta: ladder.points - pointsBefore, nominalDelta,
-    pointsBefore, pointsAfter: ladder.points, games: ladder.games, wins: ladder.wins };
+    pointsBefore, pointsAfter: ladder.points, games: ladder.games, wins: ladder.wins,
+    leagueBefore: leagueBefore.label, leagueAfter: leagueAfter.label,
+    leagueChange: leagueAfter.index - leagueBefore.index };
 }
 
 function categoryOf(t) {
@@ -321,7 +355,7 @@ function dailyLeaderboard(store, date) {
   const day = store.daily[date] || {};
   return { date, list:Object.values(day).map(e=>{ const p=store.players[e.profileId]||{};
     const progress = progressForXp(p.xp || 0);
-    return { id:e.profileId, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'', xp:progress.xp, level:progress.level, score:e.score, games:e.games||1 };
+    return { id:e.profileId, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'', xp:progress.xp, level:progress.level, league:leagueForPoints(p.ladder ? p.ladder.points : LADDER_START), score:e.score, games:e.games||1 };
   }).sort((a,b)=>b.score-a.score || a.name.localeCompare(b.name)) };
 }
 function achievementsFor(store, profileId) {
@@ -333,7 +367,8 @@ function achievementsFor(store, profileId) {
     unlockedCardBacks: ['standard', ...ACHIEVEMENTS.filter(a=>a.cardBack&&unlocked[a.id]).map(a=>a.cardBack)],
     achievementXp: ACHIEVEMENT_XP,
     progress: progressForXp(p.xp || 0),
-    ladder: p.ladder ? { ...p.ladder } : emptyLadder() };
+    ladder: p.ladder ? { ...p.ladder } : emptyLadder(),
+    league: leagueForPoints(p.ladder ? p.ladder.points : LADDER_START) };
 }
 function prunePresence(store, now = Date.now()) {
   ensureStore(store);
@@ -351,6 +386,7 @@ function publicProfile(store, id, now = Date.now()) {
   const progress = progressForXp(p.xp);
   return { id:p.id, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'',
     xp:progress.xp, level:progress.level, ladderPoints:p.ladder.points,
+    league:leagueForPoints(p.ladder.points),
     ladderGames:p.ladder.games, ladderWins:p.ladder.wins,
     online: seen > 0 && seen <= now + PRESENCE_TTL_MS && now - seen < PRESENCE_TTL_MS,
     achievements:Object.keys(p.achievements||{}).length };
@@ -549,7 +585,8 @@ function leaderboard(store, profileId = '') {
     return { id:p.id, name:p.name || 'Spieler', avatar:p.avatar,
       avatarImg:p.avatarImg || '', title:p.title || '', color:p.color || '',
       cardBack:p.cardBack || 'standard', xp:progress.xp, level:progress.level,
-      ladderPoints:p.ladder.points, ladderGames:p.ladder.games, ladderWins:p.ladder.wins,
+      ladderPoints:p.ladder.points, league:leagueForPoints(p.ladder.points),
+      ladderGames:p.ladder.games, ladderWins:p.ladder.wins,
       achievements:Object.keys(p.achievements || {}).length };
   };
   const out = {
@@ -574,6 +611,7 @@ function leaderboard(store, profileId = '') {
   }
   const result = { categories:{ ladder:'⚔️ Ladder · Online gegen Menschen', ...CATEGORIES },
     lists:out, ladderStart:LADDER_START, ladderDeltas:LADDER_DELTAS,
+    leagues:leagueTable(),
     achievementXp:ACHIEVEMENT_XP };
   if (profileId && store.players[profileId]) {
     const prof = store.players[profileId];
@@ -583,4 +621,4 @@ function leaderboard(store, profileId = '') {
   }
   return result;
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_DELTAS, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_DELTAS, LEAGUES, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage };

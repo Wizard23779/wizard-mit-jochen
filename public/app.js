@@ -461,6 +461,39 @@ function progressFromXp(xp) {
     intoLevel:clean - currentLevelXp, neededForNext:nextLevelXp - clean,
     progressPercent:Math.min(100, Math.round(100 * (clean - currentLevelXp) / (nextLevelXp - currentLevelXp))) };
 }
+// Liga-System (wie Server): Bronze, Silber, Gold, Diamant, Obsidian.
+// Je Liga Staffeln 1 (unterste) bis 3 (oberste), danach nächste Liga.
+// Jede Staffel 100 Ladder-Punkte ab 600; Start 1000 = Silber 2.
+const LEAGUE_DEFS = [
+  { id:'bronze', name:'Bronze', icon:'🥉', color:'#cd7f32' },
+  { id:'silber', name:'Silber', icon:'🥈', color:'#c7ccd6' },
+  { id:'gold', name:'Gold', icon:'🥇', color:'#f2c230' },
+  { id:'diamant', name:'Diamant', icon:'💎', color:'#7fd4ff' },
+  { id:'obsidian', name:'Obsidian', icon:'🌑', color:'#9a7bff' },
+];
+function leagueForPoints(points) {
+  const p = Math.max(0, Math.round(Number(points) || 0));
+  const idx = Math.max(0, Math.min(14, Math.floor((p - 600) / 100)));
+  const def = LEAGUE_DEFS[Math.floor(idx / 3)];
+  const division = (idx % 3) + 1;
+  const nextAt = idx >= 14 ? null : 600 + (idx + 1) * 100;
+  return { ...def, division, index:idx, label:`${def.name} ${division}`,
+    nextAt, pointsToNext: nextAt === null ? 0 : nextAt - p };
+}
+function leagueOf(p) {
+  if (!p || p.isGuest || p.isBot) return null;
+  if (p.league && p.league.label) return p.league;
+  if (Number.isFinite(p.ladderPoints)) return leagueForPoints(p.ladderPoints);
+  return null;
+}
+function leagueBadge(p) {
+  const lg = leagueOf(p);
+  return lg ? ` <span class="league-badge" style="--league-color:${lg.color}">${lg.icon} ${esc(lg.label)}</span>` : '';
+}
+function leagueText(p) {
+  const lg = leagueOf(p);
+  return lg ? `${lg.icon} ${lg.label}` : '';
+}
 function cacheOwnProgress(progress) {
   if (!progress) return;
   try {
@@ -1262,7 +1295,7 @@ function renderLobbyModal(data) {
     // Nur eine Liste: alle angelegten Profile.
     profileList.innerHTML = '<h3 class="menu-subheading">Alle Profile</h3>' + (data.profiles.length ? data.profiles.map(p => `
       <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
-        <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p, { own:p.own }))}</b>
+        <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p, { own:p.own }))}</b>${leagueBadge(p)}
         <br><small>${p.online ? 'Online' : 'Offline'} · Ladder ${p.ladderPoints ?? 1000}</small></span>
         ${p.own ? '<span class="chip">DU</span>'
           : !hasProfile() ? ''
@@ -1409,7 +1442,7 @@ async function achievementsMenu() {
     const progress = data.progress || progressFromXp(getProfile().xp || 0);
     el.innerHTML = `<div class="level-box"><div class="level-head"><b>⭐ Level ${progress.level}</b><span>${progress.xp} EP</span></div>
       <div class="level-bar"><span style="width:${progress.progressPercent}%"></span></div>
-      <div class="level-sub">Noch ${progress.neededForNext} EP bis Level ${progress.level + 1} · jeder Erfolg gibt +${data.achievementXp || 50} EP</div></div>
+      <div class="level-sub">Noch ${progress.neededForNext} EP bis Level ${progress.level + 1} · jeder Erfolg gibt +${data.achievementXp || 50} EP${data.league ? ` · Liga: ${data.league.icon} ${data.league.label}` : ''}</div></div>
       <div class="hint">${done} von ${data.achievements.length} Erfolgen freigeschaltet. Belohnungen wählst du im Profil (Titel/Kartenrücken).</div>` +
       data.achievements.map(a=>`<div class="achievement ${a.unlocked?'unlocked':'locked'}">
         <div class="ach-icon">${a.unlocked?a.icon:'🔒'}</div><div><b>${esc(a.name)}</b>
@@ -1458,7 +1491,7 @@ async function friendsMenu(query='') {
     <div class="err" id="err"></div>`);
   enterScreen('friends'); heartbeat();
   const row = p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
-    <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>
+    <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>${leagueBadge(p)}
     <br><small>${p.online ? 'Online' : 'Offline'} · Ladder ${p.ladderPoints ?? 1000}</small></span>
     ${p.friend?`<button class="btn slim" data-invite-friend="${p.id}">Einladen</button>
       <button class="btn slim secondary" data-remove-friend="${p.id}">Entfernen</button>`
@@ -1607,7 +1640,8 @@ async function loadProfileStats(prof) {
   const headName = $('#profile-display-name');
   if (headName) headName.textContent = displayName({ ...prof, level:progress.level });
   const headLevel = $('#profile-level-line');
-  if (headLevel) headLevel.textContent = `Level ${progress.level} · ${progress.xp} EP · Ladder ${ladder.points}`;
+  const myLeague = (serverProfile && serverProfile.league) || leagueForPoints(ladder.points);
+  if (headLevel) headLevel.textContent = `Level ${progress.level} · ${progress.xp} EP · Ladder ${ladder.points} · ${myLeague.icon} ${myLeague.label}`;
   const tot = { games:0, wins:0, bestPlace:null, bestStreak:0 };
   for (const key of Object.keys(cats)) {
     const c = cats[key]; if (!c) continue;
@@ -1624,9 +1658,13 @@ async function loadProfileStats(prof) {
       <div class="level-bar"><span style="width:${progress.progressPercent}%"></span></div>
       <div class="level-sub">${progress.intoLevel} / ${progress.nextLevelXp - progress.currentLevelXp} EP in diesem Level · noch ${progress.neededForNext} EP bis Level ${progress.level + 1}</div>
     </div>
+    <div class="level-box league-box">
+      <div class="level-head"><b>${myLeague.icon} Liga ${myLeague.label}</b><span>${ladder.points} Ladder-Punkte</span></div>
+      <div class="level-sub">${myLeague.nextAt ? `Noch ${myLeague.pointsToNext} Punkte bis ${leagueForPoints(ladder.points + myLeague.pointsToNext).label} · Staffel 1 ist die unterste, Staffel 3 die oberste einer Liga` : 'Oberste Staffel erreicht – Obsidian 3, stärker geht nicht!'}</div>
+    </div>
     <div class="profile-stats">
       ${stat(progress.level, 'Level')}${stat(progress.xp, 'EP gesamt')}
-      ${stat(ladder.points, 'Ladderpunkte')}${stat(tot.games, 'Spiele')}
+      ${stat(ladder.points, 'Ladderpunkte')}${stat(myLeague.icon + ' ' + myLeague.label, 'Liga')}${stat(tot.games, 'Spiele')}
       ${stat(tot.wins, 'Siege')}${stat(losses, 'Niederlagen')}
       ${stat(quote + '%', 'Siegquote')}
       ${stat(tot.bestPlace ? '#' + tot.bestPlace : '–', 'Bester Ranglistenplatz')}
@@ -1915,7 +1953,7 @@ async function rankingMenu(tab) {
       </div>
       <div id="ranking-list"><div class="hint">Lade Rangliste …</div></div>
       <div class="hint">${tab === 'ladder'
-        ? 'Ladder startet bei 1000 Punkten und zählt nur gegen andere Spieler: Sieg +25 bis +42, 2. Platz 0 bis +14, Vorletzter 0 bis −14, Letzter −25 bis −42 (je nach Spielerzahl, Gleichstand gemittelt). EP und Level stehen hinter dem Namen.'
+        ? 'Ladder startet bei 1000 Punkten und zählt nur gegen andere Spieler: Sieg +25 bis +42, 2. Platz 0 bis +14, Vorletzter 0 bis −14, Letzter −25 bis −42 (je nach Spielerzahl, Gleichstand gemittelt). Ligen aufsteigend: 🥉 Bronze, 🥈 Silber, 🥇 Gold, 💎 Diamant, 🌑 Obsidian – je Liga Staffel 1 (unterste) bis 3 (oberste), jede Staffel 100 Punkte. Start ist Silber 2, Obsidian 3 gibt es ab 2000 Punkten. EP und Level stehen hinter dem Namen.'
         : 'Bot-Punkte gibt es für gewonnene Spiele (Platz 1): 100 Basis + 20 je Spieler über 3 + 5 je Runde + Bonus (Lehrling 0, Schatten 50, Bannkreis 100) + Vorsprung-Bonus bis 50.'}
         Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.</div>
     </div>
@@ -1936,7 +1974,7 @@ async function rankingMenu(tab) {
     el.innerHTML = `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Quote</th></tr>
       ${list.map((r,i)=>`<tr class="${r.id===me.id?'own-row':''}">
         <td>${i+1}</td>
-        <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small', r.avatarImg)}<span>${esc(displayName(r, { own:r.id===me.id }))}<br><small>${r.xp || 0} EP${tab === 'ladder' ? '' : ' · Ladder ' + (r.ladderPoints ?? 1000)}</small></span></td>
+        <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small', r.avatarImg)}<span>${esc(displayName(r, { own:r.id===me.id }))}${leagueBadge(r)}<br><small>${r.xp || 0} EP${tab === 'ladder' ? '' : ' · Ladder ' + (r.ladderPoints ?? 1000)}</small></span></td>
         <td><b>${r.points}</b></td><td>${r.wins}</td><td>${r.games}</td><td>${r.winRate}%</td></tr>`).join('')}
       </table>`;
   } catch (e) {
@@ -2401,7 +2439,7 @@ function badge(p) {
 function playerBox(p) { // Lobby-Kacheln
   return `<div class="player">${p.claimed ? playerAvatarHtml(p,'lobby') : ''}
     <div class="pname">${esc(displayName(p))}${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</div>
-    <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast · ohne EP/Ladder' : p.isBot ? 'Bot' : 'Ladder ' + (p.ladderPoints ?? 1000)) : 'frei – Bot füllt auf'}</div></div>`;
+    <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast · ohne EP/Ladder' : p.isBot ? 'Bot' : 'Ladder ' + (p.ladderPoints ?? 1000) + (p.league ? ' · ' + p.league.icon + ' ' + p.league.label : '')) : 'frei – Bot füllt auf'}</div></div>`;
 }
 // ---------- Tutorial-Einblendungen ----------
 // Kleine Erklärungen, jede einmal pro Tutorial, wegklickbar.
@@ -2738,7 +2776,9 @@ function scoreTable() {
   const ladderAwards = progressAwards.filter(a => a.ladder);
   const ladderAward = ladderAwards.length
     ? `<div class="hint award-box">⚔️ Ladder: ${ladderAwards.map(a =>
-        `${esc(displayName(state.players[a.seat]))} ${a.ladder.delta > 0 ? '+' : ''}${a.ladder.delta} → ${a.ladder.pointsAfter}`).join(' · ')}</div>` : '';
+        `${esc(displayName(state.players[a.seat]))} ${a.ladder.delta > 0 ? '+' : ''}${a.ladder.delta} → ${a.ladder.pointsAfter} (${a.ladder.leagueAfter || ''})`
+        + (a.ladder.leagueChange > 0 ? ` · ⬆️ Liga-Aufstieg: ${a.ladder.leagueAfter}!` : '')
+        + (a.ladder.leagueChange < 0 ? ` · ⬇️ Liga-Abstieg: ${a.ladder.leagueAfter}` : '')).join(' · ')}</div>` : '';
   const dailyAward = state.phase === 'gameEnd' && state.dailyAward
     ? `<div class="hint">📅 Tages-Challenge: ${state.dailyAward.awards.map(a=>`${esc(displayName(state.players[a.seat]))} ${a.score} Punkte (bestes Ergebnis ${a.best})`).join(', ')}</div>` : '';
   const achAward = state.phase === 'gameEnd' && state.achievementAward && state.achievementAward.length

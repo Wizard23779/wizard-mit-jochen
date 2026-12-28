@@ -1,8 +1,8 @@
 // SHADOWTRICK Service Worker
 // Strategie: HTML/JS/CSS/JSON network-first (immer frisch, Cache nur offline),
 // Kartenbilder/Icons cache-first (Dateinamen sind versioniert), API nie cachen.
-const CACHE = 'shadowtrick-v58';
-const CORE = ['/', '/index.html', '/app.js?v=58', '/style.css?v=58', '/cards.json',
+const CACHE = 'shadowtrick-v59';
+const CORE = ['/', '/index.html', '/app.js?v=59', '/style.css?v=59', '/cards.json',
   '/anleitung.html', '/manifest.webmanifest', '/icon-192-shadowtrick.png',
   '/icon-512-shadowtrick.png', '/cards/rueckseite-shadowtrick.webp', '/cards/rueck-drachen-schwarz.webp', '/cards/rueck-fee-silber.webp', '/cards/rueck-werwolf-mond.webp', '/cards/rueck-bannkreis-gold.webp', '/cards/rueck-glut.webp', '/cards/rueck-tiefsee.webp', '/cards/rueck-wald.webp', '/cards/rueck-wueste.webp', '/menu-bg.webp', '/portal-start.webp', '/avatar-bg-feuerberge.webp',
   '/musik-dunkel.ogg', '/musik-intro-v2.ogg', '/jsqr.js'];
