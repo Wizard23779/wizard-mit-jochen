@@ -712,3 +712,30 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 .level-sub{font-size:14px;line-height:1.35;color:#e8dcc0}
 .score-panel .hint.award-box{background:rgba(58,44,18,.72);border:1px solid #8a713f;
   border-radius:11px;padding:8px 10px;color:#f0e6d2;text-align:left}
+
+/* Liga-Menü: eigene Logos pro Liga, Stufen-Liste, eigener Stand */
+.league-logo{display:inline-flex;flex:none;line-height:0}
+.league-logo svg{width:38px;height:38px;filter:drop-shadow(0 2px 4px rgba(0,0,0,.55))}
+.league-logo.big svg{width:62px;height:62px}
+.league-open-btn{margin:8px 0 4px;font-size:15px}
+.league-status-head{display:flex;align-items:center;gap:12px}
+.league-status-text{flex:1;min-width:0}
+.league-status .level-head{font-size:20px}
+.league-group{margin:14px 0 4px;text-align:left}
+.league-group-head{display:flex;align-items:center;gap:10px;font-size:20px;margin-bottom:2px}
+.league-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:9px 11px;margin:6px 0;font-size:16px;text-align:left;
+  background:rgba(24,17,8,.68);border:1px solid #55431f;border-radius:11px;color:#e8dcc0}
+.league-row-points{margin-left:auto;color:#cfc0a0;white-space:nowrap;font-size:15px}
+.league-row.done{opacity:.72}
+.league-done{color:#9fc97f;font-size:13px;white-space:nowrap}
+.league-row.current{border-color:var(--league-color,#f2c230);
+  box-shadow:0 0 0 1px var(--league-color,#f2c230),0 0 14px rgba(0,0,0,.45);
+  background:rgba(46,34,14,.9)}
+.chip.league-here{background:var(--league-color,#f2c230);color:#171106;font-weight:700}
+@media (max-width:380px){
+  .league-logo svg{width:32px;height:32px}
+  .league-logo.big svg{width:52px;height:52px}
+  .league-row{font-size:15px}
+  .league-row-points{font-size:14px}
+}

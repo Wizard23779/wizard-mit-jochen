@@ -129,8 +129,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v61'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=61') && swJs.includes('/style.css?v=61'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v62'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=62') && swJs.includes('/style.css?v=62'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -443,9 +443,9 @@ for (const marker of ['function displayName', 'Magierjäger Dennis · Lv. 7',
   'displayName(m, { own:m.own })', 'displayName(p, { own:p.own })',
   'displayName(r, { own:r.id===me.id })', 'displayName(state.players[a.seat])',
   "['ladder','⚔️ Ladder · Online gegen Menschen']", "rankingMenu('ladder')",
-  'level-box', 'level-bar', 'EP gesamt', 'Ladderpunkte', 'Levelaufstieg',
-  '⭐ EP:', '⚔️ Ladder:', 'cacheOwnProgress', 'progressFromXp',
-  'Gast · ohne EP/Ladder', 'jeder Erfolg gibt +'])
+  'level-box', 'level-bar', 'EP gesamt', '${ladder.points} Punkte', 'Levelaufstieg',
+  '⭐ EP:', '⚔️ Punkte:', 'cacheOwnProgress', 'progressFromXp',
+  'Gast · ohne EP/Punkte', 'jeder Erfolg gibt +'])
   assert.ok(appJs.includes(marker), `Titel/Level/Ladder-Marker fehlt: ${marker}`);
 for (const marker of ['.level-box{', '.level-bar{', '.level-bar span{', '.award-box'])
   assert.ok(css.includes(marker), `Titel/Level/Ladder-Stil fehlt: ${marker}`);
@@ -491,3 +491,46 @@ assert.ok(menuHtml.indexOf('class="menu-bottom"') < menuHtml.indexOf('id="menu-p
 assert.ok(css.includes('.main-menu .menu-bottom{margin-top:auto}'),
   'Hauptmenü: Buttons nicht unten verankert (margin-top:auto fehlt)');
 console.log('OK Client: Hauptmenü Banner oben, Buttons unten');
+
+// Liga-Anzeige: nirgends „Ladder <Zahl>“, nur „<Zahl> Punkte“ + Liga-Badge.
+for (const bad of ['Ladder ${', "'Ladder ' +", '· Ladder ', 'Ladder-Punkte', 'Ladderpunkte', '⚔️ Ladder:'])
+  assert.ok(!appJs.includes(bad), `alte Ladder-Anzeige noch da: ${bad}`);
+for (const good of ['${p.ladderPoints ?? 50} Punkte', '${ladder.points} Punkte',
+  "(p.ladderPoints ?? 50) + ' Punkte'", '${a.ladder.pointsAfter} Punkte'])
+  assert.ok(appJs.includes(good), `Punkte-Anzeige fehlt: ${good}`);
+console.log('OK Client: Punkte-Anzeige statt Ladder-Zahl');
+
+// Eigenes Liga-Menü: Button im Hauptmenü, alle Stufen mit Grenzen,
+// eigener Stand mit Aufstiegs-Abstand und Abstiegs-Puffer, eigene Logos.
+for (const marker of ['id="menu-leagues"', "$('#menu-leagues').onclick = leaguesMenu",
+  'function leaguesMenu', "enterScreen('leagues')", 'function leagueMenuHtml',
+  'function leagueStages', 'function leagueLogo', 'DU BIST HIER',
+  'Punkte</b> bis zum Aufstieg', 'rutschst du auf', 'Puffer:',
+  'id="profile-leagues"', 'id="ranking-leagues"', 'Liga-Menü: alle Stufen & Punkte',
+  "'leagues','achievements'"])
+  assert.ok(appJs.includes(marker), `Liga-Menü-Marker fehlt: ${marker}`);
+for (const marker of ['.league-logo svg{', '.league-row{', '.league-row.current',
+  '.league-group-head{', '.chip.league-here{', '.league-status-head{'])
+  assert.ok(css.includes(marker), `Liga-Menü-Stil fehlt: ${marker}`);
+const lgm = appJs.match(/const LEAGUE_DEFS[\s\S]*?function leagueOf/);
+assert.ok(lgm, 'Liga-Helfer für Menü-Test gefunden');
+const mctx = {};
+vm.runInNewContext(lgm[0].replace(/function leagueOf[\s\S]*$/, '')
+  + '; this.stages = leagueStages; this.logo = leagueLogo; this.lfp = leagueForPoints;', mctx);
+const stages = mctx.stages();
+assert.strictEqual(stages.length, 15, 'Liga-Menü braucht 15 Stufen');
+assert.strictEqual(stages[0].label, 'Bronze 1');
+assert.strictEqual(stages[0].from, 0, 'Bronze 1 ab 0 Punkten');
+assert.strictEqual(stages[2].label, 'Bronze 3');
+assert.strictEqual(stages[2].from, 50, 'Bronze 3 ab 50 Punkten (Start)');
+assert.strictEqual(stages[3].label, 'Silber 1');
+assert.strictEqual(stages[3].from, 75, 'Silber 1 ab 75 Punkten');
+assert.strictEqual(stages[14].label, 'Obsidian 3');
+assert.strictEqual(stages[14].from, 350, 'Obsidian 3 ab 350 Punkten');
+assert.strictEqual(mctx.lfp(50).minPoints, 50, 'Bronze-3-Grenze (Abstiegs-Puffer) falsch');
+assert.strictEqual(mctx.lfp(62).pointsToNext, 13, 'Aufstiegs-Abstand falsch');
+for (const id of ['bronze', 'silber', 'gold', 'diamant', 'obsidian']) {
+  const svg = mctx.logo(id);
+  assert.ok(svg.includes('<svg') && svg.includes('league-logo'), `Liga-Logo fehlt: ${id}`);
+}
+console.log('OK Client: Liga-Menü mit Stufen, Grenzen, Aufstieg/Abstieg und Logos');
