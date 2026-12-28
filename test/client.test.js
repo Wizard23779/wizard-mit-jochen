@@ -73,3 +73,19 @@ assert.ok(!appJs.includes('home(); showIntro()') || appJs.includes('Intro nur be
 assert.ok(css.includes('.menu-banner') && css.includes('.main-btn') && css.includes('body.reduce-motion'),
   'Hauptmenü-Stil fehlt');
 console.log('OK Client: Hauptmenü mit Banner, Setup/Optionen, Intro nur beim Laden');
+
+// Animations-Übergänge: Richtung nach Menü-Tiefe, Reduced-Motion respektiert
+for (const marker of ['function enterScreen', 'function animateScreen', 'SCREEN_DEPTH',
+  'screen-enter-forward', 'screen-enter-back', 'screen-enter-fade', 'motionReduced',
+  "enterScreen('main')", "enterScreen('setup')", "enterScreen('options')",
+  "enterScreen('join')", "enterScreen('lobby')", "enterScreen('game')",
+  "animateScreen('fade')", 'prefers-reduced-motion: reduce'])
+  assert.ok(appJs.includes(marker), `Übergangs-Marker fehlt: ${marker}`);
+for (const marker of ['@keyframes screenForward', '@keyframes screenBack', '@keyframes screenFade',
+  '@keyframes modalIn', 'body.reduce-motion .screen-enter-forward',
+  '@media (prefers-reduced-motion:reduce)'])
+  assert.ok(css.includes(marker), `Übergangs-Stil fehlt: ${marker}`);
+// Übergänge dürfen Eingaben nicht blockieren
+assert.ok(!css.includes('.screen-enter-forward{animation:screenForward .32s cubic-bezier(.22,.8,.3,1) both;pointer-events'),
+  'Übergang blockiert Eingaben');
+console.log('OK Client: Animations-Übergänge mit Richtung + Reduced-Motion');

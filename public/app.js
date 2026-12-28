@@ -206,6 +206,40 @@ function getOptions() {
 function applyReduceMotion() {
   document.body.classList.toggle('reduce-motion', getOptions().reduceMotion);
 }
+// ---------- Animations-Übergänge zwischen den Bildschirmen ----------
+// Sanftes Fade + Gleiten (ca. 320 ms), Richtung nach Menü-Tiefe:
+// vorwärts (Hauptmenü -> Setup/Optionen -> Lobby -> Spiel) gleitet von
+// rechts rein, zurück (Beenden/Zurück-Buttons) von links. Animiert
+// werden nur die gerade gerenderten Kind-Elemente von #app – neue
+// Kinder aus dem Polling im Spiel bekommen keine Klasse und animieren
+// nicht erneut. Eingaben bleiben die ganze Zeit möglich (kein Overlay,
+// kein pointer-events-Block), Spielen selbst wird nicht verzögert.
+let currentScreen = null;
+const SCREEN_DEPTH = { main:1, setup:2, options:2, join:2, lobby:3, game:4 };
+function motionReduced() {
+  return getOptions().reduceMotion
+    || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+function animateScreen(direction) {
+  if (motionReduced()) return;
+  const cls = 'screen-enter-' + direction;
+  [...app.children].forEach((el, i) => {
+    el.classList.remove('screen-enter-forward', 'screen-enter-back', 'screen-enter-fade');
+    void el.offsetWidth; // Animation sauber neu starten
+    el.style.animationDelay = Math.min(i * 35, 105) + 'ms';
+    el.classList.add(cls);
+    const cleanup = () => { el.classList.remove(cls); el.style.animationDelay = ''; };
+    el.addEventListener('animationend', cleanup, { once:true });
+    setTimeout(cleanup, 700); // falls animationend ausbleibt (z. B. versteckt)
+  });
+}
+function enterScreen(name) {
+  const prev = currentScreen;
+  currentScreen = name;
+  if (!prev || prev === name) return; // erster Bildschirm / Re-Render: keine Animation
+  const diff = (SCREEN_DEPTH[name] || 1) - (SCREEN_DEPTH[prev] || 1);
+  animateScreen(diff > 0 ? 'forward' : diff < 0 ? 'back' : 'fade');
+}
 function bannerHtml(small, sub) {
   return `<div class="menu-banner ${small ? 'small' : ''}">
     <img class="banner-card" src="/cards/rueckseite-shadowtrick.webp" alt="">
@@ -250,6 +284,7 @@ function mainMenu() {
   $('#menu-options').onclick = optionsMenu;
   $('#install-app').onclick = installApp;
   updateInstallButton();
+  enterScreen('main');
   checkSavedTable();
 }
 function optionsMenu() {
@@ -296,6 +331,7 @@ function optionsMenu() {
     applyReduceMotion(); saved();
   };
   $('#back-main').onclick = mainMenu;
+  enterScreen('options');
 }
 // home() bleibt als Alias: alle Rückwege landen im Hauptmenü.
 function home() { mainMenu(); }
@@ -303,6 +339,7 @@ function home() { mainMenu(); }
 function setupMenu() {
   clearInterval(pollTimer); pollTimer = null;
   app.className = 'home'; document.body.className = 'menu-bg';
+  applyReduceMotion();
   let mode = localStorage.getItem('wiz-mode') || 'dennis';
   if (!MODES[mode]) mode = 'dennis';
   let custom = [];
@@ -424,6 +461,7 @@ function setupMenu() {
   };
   $('#name').oninput = e => localStorage.setItem('wiz-name', e.target.value.trim());
   $('#back-main').onclick = mainMenu;
+  enterScreen('setup');
 }
 // Gespeicherten Tisch beim Server prüfen: lebt er noch und ist der Platz
 // noch meiner? Dann Button zeigen. Ist er weg (z. B. Server-Neustart),
@@ -703,6 +741,7 @@ function render() {
 }
 function renderJoin() {
   app.className = 'home'; document.body.className = 'menu-bg';
+  applyReduceMotion();
   const seats = state.players.map(p => p.name).join(' · ');
   app.innerHTML = `${bannerHtml(true, `${state.playerCount} Spieler, ${state.totalRounds} Runden<br>${esc(modeText(state))}<br>Im Spiel: ${esc(seats)}`)}
     <div class="panel menu-panel"><label>Dein Name</label>
@@ -721,9 +760,11 @@ function renderJoin() {
       lastVersion = -1; eventsReady = false; startPolling();
     } catch (e) { showErr(e); }
   };
+  enterScreen('join');
 }
 function renderLobby() {
   app.className = 'home'; document.body.className = 'menu-bg';
+  applyReduceMotion();
   const humans = state.players.filter(p=>p.claimed && !p.isBot).length;
   app.innerHTML = `${bannerHtml(true, `${humans} von ${state.playerCount} Plätzen mit Menschen besetzt · ${state.totalRounds} Runden<br>${esc(modeText(state))}`)}
     <div class="players">${state.players.map(playerBox).join('')}</div>
@@ -735,6 +776,7 @@ function renderLobby() {
     <div class="err" id="err"></div>`;
   bindShare(); bindQuit();
   const st = $('#start'); if (st) st.onclick = () => act({ type:'start' });
+  enterScreen('lobby');
 }
 // Trumpfwahl: Grund anzeigen, damit klar ist, WARUM jemand die Farbe
 // bestimmen darf (Dennis fragte genau das bei aufgedecktem Magier).
@@ -806,6 +848,7 @@ const SEATS = {
 };
 function renderGame() {
   app.className = 'game'; document.body.className = '';
+  applyReduceMotion();
   const me = state.players[state.mySeat];
   const n = state.playerCount;
   const bidsSum = state.players.reduce((s,p)=>s+(p.bid||0),0);
@@ -908,6 +951,7 @@ function renderGame() {
   app.innerHTML = html;
   bindGame();
   showTutorialTip();
+  enterScreen('game'); // nur beim Wechsel Lobby/Setup -> Spiel, nicht bei jedem Polling-Render
 }
 function scoreTable() {
   const rows = [...state.players].sort((a,b)=>b.score-a.score);
@@ -1050,6 +1094,7 @@ function showIntro() {
   const dismiss = () => {
     if (gone) return; gone = true;
     el.classList.add('intro-out');
+    animateScreen('fade'); // Hauptmenü darunter sanft einblenden
     setTimeout(() => { el.classList.add('hidden'); el.innerHTML = ''; }, 550);
   };
   el.onclick = dismiss; // bleibt stehen, bis getippt wird
