@@ -331,6 +331,15 @@ button.zoomable:focus-visible{outline:2px solid #f2c531;outline-offset:2px;borde
   background:linear-gradient(180deg,#f2d98c,#c9a44e 55%,#9a7527);
   box-shadow:0 8px 26px rgba(0,0,0,.65),0 0 20px rgba(230,200,119,.4)}
 .main-menu .btn.rejoin{margin:0 0 6px}
+/* Musik-Schnellschalter oben im Hauptmenü + klarer Aus-Zustand in Optionen */
+.music-row{display:flex;justify-content:flex-end;margin:0 0 2px}
+.main-menu .btn.music-toggle{width:auto;font-size:16px;font-weight:bold;padding:10px 16px;margin:0;
+  border-radius:999px;background:rgba(20,14,5,.88);color:#f7e3a1;
+  border:1px solid rgba(216,185,106,.75);box-shadow:0 6px 18px rgba(0,0,0,.55)}
+.main-menu .btn.music-toggle.off{color:#c9b995;border-color:rgba(190,90,70,.85);
+  background:rgba(46,16,10,.9);text-decoration:line-through}
+.music-option{font-size:19px;font-weight:bold}
+.music-option.music-off{color:#e0a08e}
 .menu-heading{margin:2px 0 6px;font-size:23px;color:#f2d98c;letter-spacing:.6px;text-align:center}
 .menu-back{font-size:17px;padding:14px;background:rgba(20,14,5,.85)!important}
 /* Option: Animationen reduzieren */

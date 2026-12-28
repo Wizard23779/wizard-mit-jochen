@@ -119,15 +119,19 @@ console.log('OK Client: Musik-Loop, Karten-/Sonderkarten-/Klick-Geräusche, Audi
 
 // Intro-Musik: eigenes Stück, erster Tap startet sie im Intro, nächster
 // Tap crossfadet in die Menü-Musik; Optionen gelten für beide.
-for (const marker of ['musik-intro.ogg', 'musik-intro.mp3', 'function ensureIntroMusic',
+for (const marker of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3', 'function ensureIntroMusic',
   'function startIntroMusic', 'function tryIntroAutoplay', 'function crossfadeToMenuMusic',
   'introState', 'introSuppressDismiss', 'Nochmal tippen fürs Hauptmenü',
   'Dunkle Hintergrundmusik (Intro + Menü)', "introEl.loop = false"])
   assert.ok(appJs.includes(marker), `Intro-Musik-Marker fehlt: ${marker}`);
-for (const f of ['musik-intro.ogg', 'musik-intro.mp3']) {
+for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   const st = fs.statSync(path.join(__dirname, '..', 'public', f));
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
-assert.ok(swJs.includes('/musik-intro.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v34'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
+assert.ok(swJs.includes('shadowtrick-v35'), 'SW-Cache-Version nicht erhöht');
+for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
+  'opt-music-state', "sfxClick('primary')"])
+  assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
+assert.ok(css.includes('.music-toggle.off'), 'Musik-Aus-Zustand nicht gestylt');
 console.log('OK Client: Intro-Musik mit Crossfade ins Hauptmenü');

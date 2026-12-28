@@ -216,8 +216,9 @@ function applyReduceMotion() {
 }
 
 // ---------- Musik + Geräusche (alles selbst generiert, keine Samples) ----------
-// Intro: aufbrausendes, wildes, dunkles Stück (musik-intro.ogg/mp3, 12 s)
-// mit Pauken, tiefen Streichern, Chor und Glocke. Danach Crossfade in
+// Intro: melodisches, dunkles Streicher-Stück (musik-intro-v2.ogg/mp3,
+// 12 s) mit Cello-Melodie, Harfen-Arpeggios, weichem Chor und nur
+// dezenten Pauken – bewusst weniger elektronisch. Danach Crossfade in
 // den dunklen Ambient-Loop (musik-dunkel.ogg/mp3, 72 s, nahtlos) für
 // Hauptmenü und Spiel. Karten-/Sonderkarten-Geräusche werden live mit
 // WebAudio synthetisiert. Autoplay wird versucht; blockiert der Browser
@@ -243,7 +244,7 @@ function ensureIntroMusic() {
   introEl = new Audio();
   introEl.loop = false;
   introEl.preload = 'auto';
-  introEl.src = introEl.canPlayType('audio/ogg; codecs="vorbis"') ? '/musik-intro.ogg' : '/musik-intro.mp3';
+  introEl.src = introEl.canPlayType('audio/ogg; codecs="vorbis"') ? '/musik-intro-v2.ogg' : '/musik-intro-v2.mp3';
   introEl.volume = 0;
   introEl.addEventListener('ended', () => {
     if (introState === 'playing') { crossfadeToMenuMusic(); updateIntroMusicPrompt(); }
@@ -579,12 +580,31 @@ function sfxOwnCard(cardId) { // eigene Karte sofort, State-Abgleich deduppt dan
   if (state) audioPlayedKeys.add(`${state.round}:${cardId}`);
   sfxForCard(cardId);
 }
-// Tasten-/Klick-Töne: kurzes dunkles Holz-/Stein-Klicken für Menü-Buttons,
-// Zurück, Ansage-Buttons und Auswahl. Karten haben ihr eigenes Geräusch.
+// Tasten-/Klick-Töne: signifikanter Holz-/Stein-Anschlag mit dezenter
+// Metall-/Glocken-Note, damit man den Tap klar hört. Menü (heller
+// Holzklang), Zurück (tiefer Stein, fallend), Ansage (zwei helle
+// Bestätigungs-Töne) und Haupt-Button (satter Klang) sind unterscheidbar.
+// Karten haben ihr eigenes Geräusch.
 function sfxClick(kind = 'normal') {
-  const base = kind === 'back' ? 165 : kind === 'bid' ? 330 : 235;
-  noiseHit(0.045, { type: 'lowpass', f0: 1600, f1: 500, gain: 0.10 });
-  tone(base, base * 0.72, 0.07, { type: 'triangle', gain: 0.07, attack: 0.003 });
+  if (kind === 'back') { // tiefer Stein-Anschlag, Ton fällt
+    noiseHit(0.07, { type: 'lowpass', f0: 1100, f1: 320, gain: 0.22 });
+    tone(210, 118, 0.14, { type: 'triangle', gain: 0.17, attack: 0.002 });
+    bell(784, 0.22, 0.035, 0.01);
+    tone(156, 104, 0.16, { type: 'triangle', gain: 0.10, attack: 0.002, delay: 0.07 });
+  } else if (kind === 'bid') { // Ansage: heller Doppel-Ton aufwärts
+    noiseHit(0.05, { f0: 1900, f1: 800, q: 0.8, gain: 0.16 });
+    tone(392, 392, 0.12, { type: 'triangle', gain: 0.14, attack: 0.002 });
+    bell(587.3, 0.34, 0.085, 0.055);
+    bell(880, 0.3, 0.05, 0.11);
+  } else if (kind === 'primary') { // Spiel starten: satter Holz + Glocke
+    noiseHit(0.08, { f0: 1500, f1: 480, q: 0.8, gain: 0.24 });
+    tone(294, 196, 0.18, { type: 'triangle', gain: 0.18, attack: 0.002 });
+    bell(1174.7, 0.5, 0.06, 0.02);
+  } else { // Menü: klarer Holz-Anschlag + dezente Metall-Note
+    noiseHit(0.06, { f0: 1700, f1: 620, q: 0.8, gain: 0.20 });
+    tone(330, 220, 0.11, { type: 'triangle', gain: 0.15, attack: 0.002 });
+    bell(1318.5, 0.26, 0.04, 0.01);
+  }
 }
 document.addEventListener('pointerdown', e => {
   const btn = e.target.closest && e.target.closest('button');
@@ -594,6 +614,7 @@ document.addEventListener('pointerdown', e => {
   if (btn.dataset && btn.dataset.bid !== undefined) return sfxClick('bid');
   if (btn.id === 'back-main' || btn.id === 'quit' || btn.id === 'quit-home'
       || btn.classList.contains('menu-back')) return sfxClick('back');
+  if (btn.classList.contains('primary')) return sfxClick('primary');
   sfxClick('normal');
 });
 document.addEventListener('change', e => {
@@ -659,6 +680,22 @@ async function startTutorial() {
     startPolling();
   } catch (e) { showErr(e); }
 }
+function musicToggleHtml() {
+  const on = getOptions().music;
+  return `<button class="btn music-toggle ${on ? '' : 'off'}" id="music-toggle"
+    title="Musik an/aus" aria-label="Musik an/aus" aria-pressed="${on}">${on ? '🔊 Musik an' : '🔇 Musik aus'}</button>`;
+}
+function bindMusicToggle() {
+  const btn = $('#music-toggle');
+  if (!btn) return;
+  btn.onclick = () => {
+    const on = !getOptions().music;
+    localStorage.setItem('wiz-music', on ? '1' : '0');
+    unlockAudio(); applyAudioOptions();
+    btn.outerHTML = musicToggleHtml();
+    bindMusicToggle();
+  };
+}
 function mainMenu() {
   clearInterval(pollTimer); pollTimer = null;
   app.className = 'home'; document.body.className = 'menu-bg';
@@ -666,6 +703,7 @@ function mainMenu() {
   app.innerHTML = `
     ${bannerHtml(false)}
     <div class="main-menu">
+      <div class="music-row">${musicToggleHtml()}</div>
       <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
       <div class="hint hidden" id="rejoin-hint"></div>
       <button class="btn main-btn primary" id="menu-play">▶ Spiel starten</button>
@@ -680,6 +718,7 @@ function mainMenu() {
   $('#menu-rules').onclick = showRules;
   $('#menu-options').onclick = optionsMenu;
   $('#install-app').onclick = installApp;
+  bindMusicToggle();
   updateInstallButton();
   enterScreen('main');
   checkSavedTable();
@@ -713,8 +752,9 @@ function optionsMenu() {
         <option value="normal" ${o.announce==='normal'?'selected':''}>Normal</option>
         <option value="lang" ${o.announce==='lang'?'selected':''}>Lang – in Ruhe lesen</option>
       </select>
-      <label class="chk plusminus-row"><input type="checkbox" id="opt-music" ${o.music?'checked':''}>
-        🎵 Dunkle Hintergrundmusik (Intro + Menü)</label>
+      <label class="chk plusminus-row music-option ${o.music?'':'music-off'}"><input type="checkbox" id="opt-music" ${o.music?'checked':''}>
+        <span id="opt-music-state">${o.music ? '🔊 Musik: An' : '🔇 Musik: Aus'}</span></label>
+      <div class="hint">Dunkle Hintergrundmusik (Intro + Menü) – auf „Aus“ ist komplett Stille, auch im Intro. Schnellschalter gibt es oben im Hauptmenü.</div>
       <label>Musik-Lautstärke <span id="opt-music-vol-label">${o.musicVolume}%</span></label>
       <input type="range" id="opt-music-volume" min="0" max="100" step="5" value="${o.musicVolume}">
       <label class="chk plusminus-row"><input type="checkbox" id="opt-sfx" ${o.sfx?'checked':''}>
@@ -733,7 +773,11 @@ function optionsMenu() {
   $('#opt-announce').onchange = e => { localStorage.setItem('wiz-announce', e.target.value); saved(); };
   $('#opt-music').onchange = e => {
     localStorage.setItem('wiz-music', e.target.checked ? '1' : '0');
-    unlockAudio(); saved();
+    const st = $('#opt-music-state');
+    if (st) st.textContent = e.target.checked ? '🔊 Musik: An' : '🔇 Musik: Aus';
+    const row = e.target.closest('.music-option');
+    if (row) row.classList.toggle('music-off', !e.target.checked);
+    unlockAudio(); applyAudioOptions(); saved();
   };
   $('#opt-music-volume').oninput = e => {
     localStorage.setItem('wiz-music-volume', e.target.value);
