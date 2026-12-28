@@ -393,12 +393,46 @@ function validAvatarImg(v) {
     && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v);
 }
 function hasProfile() {
-  try {
-    return localStorage.getItem('wiz-profile-created') === '1'
-      || !!(localStorage.getItem('wiz-name') || '').trim()
-      || !!localStorage.getItem('wiz-avatar');
-  } catch { return false; }
+  // Nur ein wirklich angelegtes Profil zählt. Ein bloßer Gastname
+  // (wiz-name aus früherer Version / Gastfeld) ist kein Profil.
+  try { return localStorage.getItem('wiz-profile-created') === '1'; } catch { return false; }
 }
+function getGuestName() {
+  try { return (localStorage.getItem('wiz-guest-name') || (!hasProfile() ? localStorage.getItem('wiz-name') : '') || '').trim(); }
+  catch { return ''; }
+}
+// Identität für ein Spiel: Mit Profil ist der Profilname fix (kein
+// Namensfeld, ändern nur über Profil bearbeiten). Ohne Profil spielt
+// man als Gast mit Namensfeld und GAST-Badge, ohne Ranglisten-Wertung.
+function gameIdentity(guestName) {
+  if (hasProfile()) {
+    const prof = getProfile();
+    return { name: prof.name || 'Spieler', profile: { ...prof, guest:false }, guest:false };
+  }
+  const name = String(guestName || getGuestName() || '').trim().slice(0,20) || 'Spieler';
+  try { localStorage.setItem('wiz-guest-name', name); } catch {}
+  return { name, guest:true, profile: { guest:true, name, avatar:'rot-narr', avatarImg:'', title:'Gast', color:'#b8a888', cardBack:'standard' } };
+}
+function identityFieldHtml() {
+  if (hasProfile()) {
+    const prof = getProfile();
+    return `<label>Du spielst als</label>
+      <div class="identity-fixed">${avatarHtml(prof.avatar, prof.color, 'small', prof.avatarImg)}
+        <span><b>${esc(prof.name || 'Spieler')}</b><br><small>Profil ist fix – Name nur über „Profil bearbeiten“ ändern.</small></span></div>`;
+  }
+  return `<label>Dein Gastname</label>
+    <input id="name" value="${esc(getGuestName())}" placeholder="Name eingeben" maxlength="20">
+    <div class="hint">Ohne Profil spielst du als Gast: Im Spiel steht ein <span class="chip guest-chip">GAST</span>-Badge an deinem Namen, Ranglisten-Punkte gibt es nur mit Profil.</div>`;
+}
+function bindIdentityField() {
+  const el = $('#name');
+  if (el) el.oninput = e => { try { localStorage.setItem('wiz-guest-name', e.target.value.trim()); } catch {} };
+}
+function identityFromField() {
+  const el = $('#name');
+  return gameIdentity(el ? el.value : undefined);
+}
+function guestChip(p) { return p && p.isGuest && !p.isBot ? '<span class="chip guest-chip">GAST</span>' : ''; }
 function saveProfile(prof) {
   try {
     localStorage.setItem('wiz-name', (prof.name || '').trim());
@@ -961,10 +995,8 @@ function bannerHtml(small, sub) {
 async function startTutorial() {
   try {
     const opts = getOptions();
-    const name = opts.name.trim() || 'Spieler 1';
-    localStorage.setItem('wiz-name', name);
-    const prof = getProfile(); prof.name = name; saveProfile(prof);
-    const d = await post('/api/tables', { name, profile: prof, tutorial: true, tempo: opts.tempo, announce: opts.announce });
+    const ident = gameIdentity();
+    const d = await post('/api/tables', { name: ident.name, profile: ident.profile, tutorial: true, tempo: opts.tempo, announce: opts.announce });
     tableId = d.tableId; token = d.token;
     saveSeat(tableId, token);
     tutorialSeen.clear(); tutorialTableId = tableId;
@@ -991,6 +1023,7 @@ function bindMusicToggle() {
 }
 let presenceTimer = null, pendingInvites = [];
 async function heartbeat() {
+  if (!hasProfile()) return; // Gäste tauchen nicht in Freunde/Online auf
   try {
     const prof = getProfile();
     const out = await post('/api/presence', { profile:prof });
@@ -1018,6 +1051,10 @@ function menuShell(title, inner) {
   $('#back-main').onclick = mainMenu;
 }
 async function achievementsMenu() {
+  if (!hasProfile()) {
+    menuShell('✨ Erfolge', '<div class="hint">Als Gast gibt es keine Erfolge. Leg dir im Profil eins an, dann zählen Siege, Titel und Kartenrücken.</div>');
+    enterScreen('achievements'); return;
+  }
   menuShell('✨ Erfolge', '<div id="ach-list"><div class="hint">Lade Erfolge …</div></div>');
   enterScreen('achievements');
   try {
@@ -1033,15 +1070,15 @@ async function achievementsMenu() {
 async function dailyMenu() {
   const prof = getProfile();
   menuShell('📅 Tägliche Herausforderung', `
-    <p>Jeden Tag dasselbe Spiel für alle: 4 Spieler, Großes Deck, 8 Runden, Schatten-Spieler-Bots, gleiche Kartenverteilung (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste.</p>
+    <p>Jeden Tag dasselbe Spiel für alle: 4 Spieler, Großes Deck, 8 Runden, Schatten-Spieler-Bots, gleiche Kartenverteilung (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung).</p>
     <button class="btn primary" id="daily-start">▶ Tages-Challenge spielen</button>
     <h3 class="menu-subheading">🏆 Tages-Rangliste</h3><div id="daily-list"><div class="hint">Lade …</div></div>
     <div class="err" id="err"></div>`);
   enterScreen('daily');
   $('#daily-start').onclick = async () => {
     try {
-      const name = prof.name || 'Spieler 1'; const p2 = {...prof, name}; saveProfile(p2);
-      const d = await post('/api/tables', { name, profile:p2, daily:true, tempo:getOptions().tempo, announce:getOptions().announce });
+      const ident = gameIdentity();
+      const d = await post('/api/tables', { name: ident.name, profile: ident.profile, daily:true, tempo:getOptions().tempo, announce:getOptions().announce });
       tableId=d.tableId; token=d.token; saveSeat(tableId,token); pushBackGuard('/?t='+tableId);
       await post(`/api/tables/${tableId}/action`, { token, type:'start' }); startPolling();
     } catch(e) { showErr(e); }
@@ -1056,6 +1093,10 @@ async function dailyMenu() {
   } catch { const el=$('#daily-list'); if(el) el.innerHTML='<div class="err">Tages-Rangliste nicht erreichbar.</div>'; }
 }
 async function friendsMenu(query='') {
+  if (!hasProfile()) {
+    menuShell('👥 Freunde', '<div class="hint">Als Gast gibt es keine Freundesliste. Leg dir im Profil eins an, dann siehst du, wer online ist, und kannst Freunde einladen.</div>');
+    enterScreen('friends'); return;
+  }
   const prof = getProfile();
   menuShell('👥 Freunde', `
     <div id="invite-box" class="hidden"></div>
@@ -1083,9 +1124,9 @@ async function friendsMenu(query='') {
       document.querySelectorAll('[data-remove-friend]').forEach(b=>b.onclick=async()=>{ await post('/api/friends',{profile:prof,friendId:b.dataset.removeFriend,action:'remove'}); friendsMenu(q); });
       document.querySelectorAll('[data-invite-friend]').forEach(b=>b.onclick=async()=>{
         try {
-          const name=prof.name||'Spieler 1'; const p2={...prof,name}; saveProfile(p2);
-          const d=await post('/api/tables',{name,profile:p2,playerCount:4,rounds:8,mode:'dennis',difficulty:getOptions().difficulty,tempo:getOptions().tempo,announce:getOptions().announce});
-          await post('/api/friends',{profile:p2,friendId:b.dataset.inviteFriend,action:'invite',tableId:d.tableId});
+          const ident=gameIdentity();
+          const d=await post('/api/tables',{name:ident.name,profile:ident.profile,playerCount:4,rounds:8,mode:'dennis',difficulty:getOptions().difficulty,tempo:getOptions().tempo,announce:getOptions().announce});
+          await post('/api/friends',{profile:ident.profile,friendId:b.dataset.inviteFriend,action:'invite',tableId:d.tableId});
           tableId=d.tableId; token=d.token; saveSeat(tableId,token); pushBackGuard('/?t='+tableId); startPolling();
         } catch(e){ showErr(e); }
       });
@@ -1135,7 +1176,7 @@ function mainMenu() {
   updateInstallButton();
   enterScreen('main');
   startPresence();
-  api('/api/friends?profileId='+encodeURIComponent(getProfile().id)).then(d=>{
+  if (hasProfile()) api('/api/friends?profileId='+encodeURIComponent(getProfile().id)).then(d=>{
     const el=$('#friends-online'); if(!el) return;
     const on=(d.friends||[]).filter(f=>f.online).length;
     el.textContent = on ? '· '+on+' online' : '';
@@ -1488,8 +1529,7 @@ function optionsMenu() {
     ${bannerHtml(true)}
     <div class="panel menu-panel">
       <h2 class="menu-heading">⚙ Optionen</h2>
-      <label>Dein Name</label>
-      <input id="opt-name" value="${esc(o.name)}" placeholder="Dein Name" maxlength="20">
+      ${identityFieldHtml()}
       <label>Standard-Schwierigkeit der Bots</label>
       <select id="opt-difficulty">
         <option value="lehrling" ${o.difficulty==='lehrling'?'selected':''}>Gaukler-Lehrling – Einsteiger</option>
@@ -1523,7 +1563,7 @@ function optionsMenu() {
     </div>
     <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
   const saved = () => { const el = $('#opt-saved'); if (el) el.textContent = '✓ Gespeichert.'; };
-  $('#opt-name').oninput = e => { localStorage.setItem('wiz-name', e.target.value.trim()); saved(); };
+  bindIdentityField();
   $('#opt-difficulty').onchange = e => { localStorage.setItem('wiz-difficulty', e.target.value); saved(); };
   $('#opt-tempo').onchange = e => { localStorage.setItem('wiz-tempo', e.target.value); saved(); };
   $('#opt-announce').onchange = e => { localStorage.setItem('wiz-announce', e.target.value); saved(); };
@@ -1577,8 +1617,7 @@ function setupMenu() {
     ${bannerHtml(true)}
     <div class="panel menu-panel">
       <h2 class="menu-heading">Spiel einrichten</h2>
-      <label>Dein Name</label>
-      <input id="name" value="${esc(localStorage.getItem('wiz-name') || '')}" placeholder="Dein Name" maxlength="20">
+      ${identityFieldHtml()}
       <div class="row2">
         <div><label>Spielerzahl</label>
           <select id="pcount">${[3,4,5,6].map(n=>`<option ${n===4?'selected':''}>${n}</option>`).join('')}</select></div>
@@ -1676,12 +1715,10 @@ function setupMenu() {
   refreshBidMode();
   $('#create').onclick = async () => {
     try {
-      const name = $('#name').value.trim() || 'Spieler 1';
-      localStorage.setItem('wiz-name', name);
+      const ident = identityFromField();
       const specials = mode === 'custom'
         ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
-      const prof = getProfile(); prof.name = name; saveProfile(prof);
-      const d = await post('/api/tables', { name, profile: prof, playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
+      const d = await post('/api/tables', { name: ident.name, profile: ident.profile, playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
         einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce, seriesGames:+$('#series-games').value });
       tableId = d.tableId; token = d.token;
       saveSeat(tableId, token);
@@ -1689,7 +1726,7 @@ function setupMenu() {
       startPolling();
     } catch (e) { showErr(e); }
   };
-  $('#name').oninput = e => localStorage.setItem('wiz-name', e.target.value.trim());
+  bindIdentityField();
   $('#back-main').onclick = mainMenu;
   enterScreen('setup');
 }
@@ -1905,7 +1942,7 @@ function badge(p) {
   const chips = [
     leader ? `<span class="chip leader-chip" title="${p.seat===state.mySeat ? 'Du spielst aus' : esc(p.name) + ' spielt aus'}">▶ SPIELT AUS</span>` : '',
     state.dealer===p.seat ? '<span class="chip">🂠 GEBER</span>' : '',
-    p.isBot ? '<span class="chip">BOT</span>' : '',
+    p.isBot ? '<span class="chip">BOT</span>' : guestChip(p),
   ].join('');
   return `<div class="badge ${turn?'turn':''} ${leader?'leader':''} ${leader && p.seat===state.mySeat?'own-leader':''}">
     <div class="bname">${playerAvatarHtml(p,'small')}<span class="bname-text">${esc(p.name)}</span> <span class="bscore">${p.score}</span></div>
@@ -1918,8 +1955,8 @@ function badge(p) {
 }
 function playerBox(p) { // Lobby-Kacheln
   return `<div class="player">${p.claimed ? playerAvatarHtml(p,'lobby') : ''}
-    <div class="pname">${esc(p.name)}${p.isBot?' <span class="chip">BOT</span>':''}</div>
-    <div class="pbid">${p.claimed ? (p.title ? esc(p.title) : (p.isBot ? 'Bot' : 'Mensch')) : 'frei – Bot füllt auf'}</div></div>`;
+    <div class="pname">${esc(p.name)}${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</div>
+    <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast' : (p.title ? esc(p.title) : (p.isBot ? 'Bot' : 'Mensch'))) : 'frei – Bot füllt auf'}</div></div>`;
 }
 // ---------- Tutorial-Einblendungen ----------
 // Kleine Erklärungen, jede einmal pro Tutorial, wegklickbar.
@@ -1979,19 +2016,16 @@ function renderJoin() {
   applyReduceMotion();
   const seats = state.players.map(p => p.name).join(' · ');
   app.innerHTML = `${bannerHtml(true, `${state.playerCount} Spieler, ${state.totalRounds} Runden<br>${esc(modeText(state))}<br>Im Spiel: ${esc(seats)}`)}
-    <div class="panel menu-panel"><label>Dein Name</label>
-      <input id="name" value="${esc(localStorage.getItem('wiz-name') || '')}" placeholder="Name eingeben" maxlength="20">
+    <div class="panel menu-panel">${identityFieldHtml()}
       <button class="btn" id="join">Spiel beitreten</button>
       <div class="err" id="err"></div></div>
     <button class="btn secondary menu-rules" id="rules">📖 Regeln</button>
     <button class="btn secondary quit-btn" id="quit-home">✕ Zurück zum Hauptmenü</button>`;
-  $('#rules').onclick = showRules; bindQuit();
+  $('#rules').onclick = showRules; bindQuit(); bindIdentityField();
   $('#join').onclick = async () => {
     try {
-      const name = $('#name').value.trim() || 'Spieler';
-      localStorage.setItem('wiz-name', name);
-      const prof = getProfile(); prof.name = name; saveProfile(prof);
-      const d = await post(`/api/tables/${tableId}/join`, { name, profile: prof });
+      const ident = identityFromField();
+      const d = await post(`/api/tables/${tableId}/join`, { name: ident.name, profile: ident.profile });
       token = d.token; saveSeat(tableId, token);
       lastVersion = -1; eventsReady = false; startPolling();
     } catch (e) { showErr(e); }
@@ -2237,7 +2271,7 @@ function scoreTable() {
     }${state.series.finished && state.series.winnerName ? `<br><b>Turniersieger: ${esc(state.series.winnerName)} 👑</b>` : ''}</div>` : '';
   return `<div class="panel"><h3 style="color:#d8b96a;margin:4px 0">Punkte</h3>${award}${dailyAward}${achAward}${seriesBox}
     <table class="scores"><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th>${last?'<th>Runde</th>':''}<th>Punkte</th></tr>
-    ${rows.map(p=>`<tr><td class="ranking-player">${playerAvatarHtml(p,'small')}<span>${esc(p.name)}</span></td><td>${p.bid??'–'}</td><td>${p.tricks}</td>${
+    ${rows.map(p=>`<tr><td class="ranking-player">${playerAvatarHtml(p,'small')}<span>${esc(p.name)}</span>${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</td><td>${p.bid??'–'}</td><td>${p.tricks}</td>${
       last?`<td class="${cls(roundPts[p.seat] ?? 0)}">${fmt(roundPts[p.seat] ?? 0)}</td>`:''}
       <td class="${cls(p.score)}"><b>${p.score}</b></td></tr>`).join('')}
     </table></div>`;
@@ -2303,7 +2337,7 @@ function showHistory() {
   const rounds = state.history || [], tricks = state.trickHistory || [];
   const roundHtml = rounds.map(h=>`<h4>Runde ${h.round} – Ansagen & Punkte</h4>
     <table class="scores"><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Punkte</th><th>Gesamt</th></tr>
-    ${h.rows.map(r=>`<tr><td>${esc(r.name)}</td><td>${r.bid}</td><td>${r.tricks}</td><td>${r.points>0?'+':''}${r.points}</td><td><b>${r.score}</b></td></tr>`).join('')}</table>`).join('');
+    ${h.rows.map(r=>`<tr><td>${esc(r.name)}${r.isBot?' <span class="chip">BOT</span>':(guestChip(r)?' '+guestChip(r):'')}</td><td>${r.bid}</td><td>${r.tricks}</td><td>${r.points>0?'+':''}${r.points}</td><td><b>${r.score}</b></td></tr>`).join('')}</table>`).join('');
   const trickHtml = tricks.length ? `<h4>Stiche</h4>` + tricks.map((tr,i)=>`<div class="history-trick">
     <b>Runde ${tr.round}, Stich ${tricks.filter(x=>x.round===tr.round).indexOf(tr)+1}</b>
     ${tr.pot?` · Nebel-Pott ${tr.pot}`:''}<br>

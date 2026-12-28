@@ -33,13 +33,16 @@ const CARD_BACKS = ['standard','drache','fee','werwolf','bannkreis','phoenix','l
 const PROFILE_COLORS = ['#e6c877','#e0664f','#7a9cc6','#8fd0a8','#b48ce0','#e8e3d5'];
 function normalizeProfile(profile, fallbackName) {
   const pr = profile && typeof profile === 'object' ? profile : {};
+  const guest = pr.guest === true || !pr.id; // ohne Profil-ID = Gast
   return {
-    profileId: pr.id ? String(pr.id).slice(0,64) : null,
+    guest,
+    // Gäste haben bewusst keine Profil-ID: kein Ranglisten-/Erfolgs-Eintrag.
+    profileId: !guest && pr.id ? String(pr.id).slice(0,64) : null,
     name: (String(pr.name || fallbackName || '').trim().slice(0,20)) || 'Spieler',
     avatar: AVATARS.includes(pr.avatar) ? pr.avatar : 'rot-zauberer',
     avatarImg: (typeof pr.avatarImg === 'string' && pr.avatarImg.length <= 80000
       && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(pr.avatarImg)) ? pr.avatarImg : '',
-    title: PROFILE_TITLES.includes(pr.title) ? pr.title : PROFILE_TITLES[0],
+    title: guest ? 'Gast' : (PROFILE_TITLES.includes(pr.title) ? pr.title : PROFILE_TITLES[0]),
     color: PROFILE_COLORS.includes(pr.color) ? pr.color : PROFILE_COLORS[0],
     cardBack: CARD_BACKS.includes(pr.cardBack) ? pr.cardBack : 'standard',
   };
@@ -157,7 +160,7 @@ function createTable(opts = {}) {
       const prof = i===0 ? normalizeProfile(opts.profile, opts.hostName||'Spieler 1') : null;
       return {
       seat:i, name: prof ? prof.name : `Spieler ${i+1}`,
-      profileId: prof ? prof.profileId : null,
+      profileId: prof ? prof.profileId : null, isGuest: prof ? !!prof.guest : false,
       avatar: prof ? prof.avatar : null, avatarImg: prof ? prof.avatarImg : '', title: prof ? prof.title : '', color: prof ? prof.color : '', cardBack: prof ? prof.cardBack : 'standard',
       stats: { exactRounds:0, maxExactBid:0, exactZero:0, bombeLast:false, bannVsDrache:false, feeVsDrache:false, umkehrWin:false, nebelPotWin:false },
       isBot:false, claimed:i===0, token: i===0 ? opts.hostToken : null,
@@ -179,20 +182,21 @@ function joinTable(t, name, token, profile) {
   const clean = (name||'').trim().slice(0,20);
   const prof = normalizeProfile(profile, clean);
   const existing = (prof.profileId && t.players.find(p => p.claimed && !p.isBot && p.profileId === prof.profileId))
-    || (clean && t.players.find(p => p.claimed && !p.isBot && p.name.toLowerCase() === clean.toLowerCase()));
+    || (prof.guest && clean && t.players.find(p => p.claimed && !p.isBot && p.isGuest && p.name.toLowerCase() === clean.toLowerCase()));
   // Gleicher Name tritt erneut bei (z. B. zweites Gerät / Link nochmal
   // geöffnet): alten Token NICHT ersetzen, sonst fliegt das erste Gerät
   // kommentarlos raus. Beide Tokens gelten für denselben Platz.
   if (existing) {
     existing.tokens = [...(existing.tokens || [existing.token].filter(Boolean)), token].slice(-5);
     existing.token = token;
-    if (prof.profileId) { existing.profileId = prof.profileId; existing.avatar = prof.avatar; existing.avatarImg = prof.avatarImg; existing.title = prof.title; existing.color = prof.color; existing.cardBack = prof.cardBack; }
+    existing.name = prof.name; existing.isGuest = !!prof.guest;
+    existing.profileId = prof.profileId; existing.avatar = prof.avatar; existing.avatarImg = prof.avatarImg; existing.title = prof.title; existing.color = prof.color; existing.cardBack = prof.cardBack;
     t.version++; return existing;
   }
   const p = t.players.find(p => !p.claimed);
   if (!p) throw new Error('Das Spiel ist voll.');
   p.claimed = true; p.name = prof.name || `Spieler ${p.seat+1}`;
-  p.profileId = prof.profileId; p.avatar = prof.avatar; p.avatarImg = prof.avatarImg; p.title = prof.title; p.color = prof.color; p.cardBack = prof.cardBack;
+  p.profileId = prof.profileId; p.isGuest = !!prof.guest; p.avatar = prof.avatar; p.avatarImg = prof.avatarImg; p.title = prof.title; p.color = prof.color; p.cardBack = prof.cardBack;
   p.token = token; p.tokens = [token];
   t.version++;
   return p;
@@ -201,7 +205,7 @@ function startGame(t, rng) { rng = resolveRng(t, rng);
   if (t.phase !== 'lobby') throw new Error('Spiel läuft schon.');
   let bi = 0;
   for (const p of t.players) if (!p.claimed) { const bp = BOT_PROFILES[bi++] || { name:`Bot ${p.seat}`, avatar:'sonder-nebel', title:'Schattenbot', color:'#b8a888' };
-    p.isBot = true; p.claimed = true; p.name = bp.name; p.avatar = bp.avatar; p.title = bp.title; p.color = bp.color; p.profileId = null; }
+    p.isBot = true; p.isGuest = false; p.claimed = true; p.name = bp.name; p.avatar = bp.avatar; p.title = bp.title; p.color = bp.color; p.profileId = null; }
   t.round = 0; t.dealer = -1; t.lastTrick = null; // nur ganz am Spielanfang gibt es noch keinen Stich
   nextRound(t, rng);
 }
@@ -642,7 +646,7 @@ function nextTrickOrRoundEnd(t, rng) {
     p.score += pts;
     if (diff === 0) { const st=p.stats||(p.stats={}); st.exactRounds=(st.exactRounds||0)+1;
       st.maxExactBid=Math.max(st.maxExactBid||0,p.bid); if (p.bid===0) st.exactZero=(st.exactZero||0)+1; }
-    return { seat:p.seat, name:p.name, bid:p.bid, tricks:p.tricks, points:pts, score:p.score };
+    return { seat:p.seat, name:p.name, isBot:!!p.isBot, isGuest:!!p.isGuest, bid:p.bid, tricks:p.tricks, points:pts, score:p.score };
   });
   t.history.push({ round:t.round, rows });
   t.phase = t.round >= t.totalRounds ? 'gameEnd' : 'roundEnd';
@@ -1237,7 +1241,7 @@ function viewFor(t, seat) {
     rankingAward: t.rankingAward || null, achievementAward:t.achievementAward || null, dailyAward:t.dailyAward || null, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
     legal: seat!==null ? legalCards(t,seat) : [],
     players: t.players.map(p=>({
-      seat:p.seat, name:p.name, isBot:p.isBot, claimed:p.claimed,
+      seat:p.seat, name:p.name, isBot:p.isBot, isGuest:!!p.isGuest, claimed:p.claimed,
       avatar:p.avatar || null, avatarImg:p.avatarImg || '', title:p.title || '', color:p.color || '', cardBack:p.cardBack || 'standard',
       profileId: p.seat===seat ? (p.profileId || null) : null,
       // Verdeckt: fremde Ansagen erst nach dem Aufdecken. Geheim: erst am

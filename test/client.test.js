@@ -129,7 +129,7 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v44'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v45'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
@@ -194,7 +194,7 @@ for (const marker of ['👤 Profil', '🏆 Rangliste', 'id="menu-profile"', 'id=
   'ranking-tabs', 'data-ranking-tab', 'Online gegen Menschen', 'Bots · Gaukler-Lehrling',
   'Bots · Schatten-Spieler', 'Bots · Bannkreis-Meister', 'own-row', 'menu-grid',
   "enterScreen('profile')", "enterScreen('ranking')", '/api/ranking', '/api/profile',
-  'profile: prof', 'wiz-profile-id', 'wiz-avatar', 'Rangliste ('])
+  'profile: ident.profile', 'wiz-profile-id', 'wiz-avatar', 'Rangliste ('])
   assert.ok(appJs.includes(marker), `Profil/Rangliste-Marker fehlt: ${marker}`);
 for (const marker of ['.avatar{', '.avatar.big', '.avatar.small', '.avatar-grid', '.ranking-tabs', '.menu-grid', 'tr.own-row'])
   assert.ok(css.includes(marker), `Profil/Rangliste-Stil fehlt: ${marker}`);
@@ -232,3 +232,17 @@ for (const f of ['rueck-drachen-schwarz.webp','rueck-fee-silber.webp','rueck-wer
 console.log('OK Client: Neue Kartenrücken-Designs');
 assert.ok(!appJs.includes('id="menu-scan"'), 'QR-Scanner-Button noch im Hauptmenü');
 console.log('OK Client: Freunde statt QR-Scanner im Hauptmenü');
+
+// Profil fix / Gast mit GAST-Badge: mit Profil kein Namensfeld im
+// Setup/Beitritt/Optionen, ohne Profil Gastfeld + Badge wie BOT.
+for (const marker of ['function gameIdentity', 'function identityFieldHtml',
+  'function identityFromField', 'function guestChip', 'guest-chip', '>GAST</span>',
+  'Du spielst als', 'Profil ist fix', 'Dein Gastname', 'wiz-guest-name',
+  "localStorage.getItem('wiz-profile-created') === '1'"])
+  assert.ok(appJs.includes(marker), `Profil/Gast-Marker fehlt: ${marker}`);
+assert.ok(!appJs.includes('id="opt-name"'), 'Namensfeld noch in Optionen');
+assert.strictEqual((appJs.match(/id="name"/g) || []).length, 1,
+  'Namensfeld nur noch im Gast-Zweig von identityFieldHtml');
+assert.ok(css.includes('.chip.guest-chip') && css.includes('.identity-fixed'),
+  'GAST-Badge/Profil-Anzeige nicht gestylt');
+console.log('OK Client: Profil fix, Gast mit GAST-Badge');

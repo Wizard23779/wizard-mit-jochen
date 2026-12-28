@@ -96,3 +96,28 @@ console.log('features.test.js OK');
   if (!a.unlockedTitles.includes('Pechvogel')) throw new Error('Pechvogel nicht freigeschaltet');
   console.log('features.test.js Titel-Freischaltung OK');
 }
+
+// Gast: GAST-Kennzeichnung, keine Profil-ID, keine Ranglisten-Wertung.
+{
+  const t = E.createTable({ playerCount:4, profile:{ guest:true, id:'p-gast', name:'Kalle' } });
+  assert.strictEqual(t.players[0].isGuest, true);
+  assert.strictEqual(t.players[0].profileId, null, 'Gast darf keine Profil-ID haben');
+  assert.strictEqual(t.players[0].title, 'Gast');
+  const j = E.joinTable(t, 'Sophia', 'tok-s', { id:'p-sophia', name:'Sophia' });
+  assert.strictEqual(j.isGuest, false);
+  const g = E.joinTable(t, 'Uwe', 'tok-u', { guest:true, name:'Uwe' });
+  assert.strictEqual(g.isGuest, true);
+  const view = E.viewFor(t, 0);
+  assert.strictEqual(view.players[0].isGuest, true, 'GAST-Badge-Daten fehlen in Ansicht');
+  assert.strictEqual(view.players[1].isGuest, false);
+  E.startGame(t);
+  assert.strictEqual(t.players[3].isBot, true);
+  assert.strictEqual(t.players[3].isGuest, false, 'Bot ist kein Gast');
+  t.phase = 'gameEnd'; t.players[0].score = 200;
+  const store = R.emptyStore();
+  const award = R.recordGame(store, t);
+  assert.ok(award, 'Profil-Spielerin wird gewertet');
+  assert.ok(!award.awards.some(a => a.seat === 0), 'Gast in Ranglisten-Wertung');
+  assert.ok(!Object.values(store.players).some(p => p.name === 'Kalle'), 'Gast in Rangliste');
+  console.log('features.test.js Gast OK');
+}

@@ -107,7 +107,7 @@ function recordSeries(t) {
   if (!t.series || t.phase !== 'gameEnd' || t.seriesRecorded) return;
   t.seriesRecorded = true;
   for (const p of t.players) {
-    const key = p.profileId || ('bot:' + p.name);
+    const key = p.profileId || ((p.isGuest ? 'guest:' : 'bot:') + p.name);
     t.series.scores[key] = (t.series.scores[key] || 0) + (p.score || 0);
     t.series.names[key] = p.name;
   }
@@ -143,7 +143,7 @@ function cloneForRematch(old, requesterSeat, nextSeries) {
   const hostToken = token();
   const t = E.createTable({
     hostName: host.name, hostToken,
-    profile: { id:host.profileId, name:host.name, avatar:host.avatar, avatarImg:host.avatarImg, title:host.title, color:host.color, cardBack:host.cardBack },
+    profile: { id:host.profileId, guest:!!host.isGuest, name:host.name, avatar:host.avatar, avatarImg:host.avatarImg, title:host.title, color:host.color, cardBack:host.cardBack },
     playerCount: old.playerCount, totalRounds: old.tournament ? undefined : old.totalRounds,
     rounds: old.tournament ? 'turnier' : undefined,
     mode: old.mode, specials: old.specials, bidMode: old.bidMode, plusMinus: old.plusMinus,
