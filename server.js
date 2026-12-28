@@ -90,12 +90,20 @@ const TRICK_PAUSE_MS = +process.env.SHADOWTRICK_TRICK_PAUSE_MS || (FAST ? BOT_MS
 // Schwierigkeit steuert auch das Tempo: Gaukler-Lehrling (und Tutorial)
 // deutlich gemütlicher, Bannkreis-Meister einen Tick flotter.
 function pace(t) {
-  if (FAST) return { card: CARD_PAUSE_MS, trick: TRICK_PAUSE_MS, collect: BOT_MS, announce: 1 };
+  if (FAST) return { card: CARD_PAUSE_MS, trick: TRICK_PAUSE_MS, collect: BOT_MS, announce: 1, delayFactor: 1 };
+  let base;
   if (t.difficulty === 'lehrling' || t.tutorial)
-    return { card: 2400, trick: 3200, collect: 9000, announce: 1.7 };
-  if (t.difficulty === 'bannkreis')
-    return { card: 1200, trick: 1700, collect: 5500, announce: 0.9 };
-  return { card: CARD_PAUSE_MS, trick: TRICK_PAUSE_MS, collect: 6000, announce: 1 };
+    base = { card: 2400, trick: 3200, collect: 9000, announce: 1.7 };
+  else if (t.difficulty === 'bannkreis')
+    base = { card: 1200, trick: 1700, collect: 5500, announce: 0.9 };
+  else
+    base = { card: CARD_PAUSE_MS, trick: TRICK_PAUSE_MS, collect: 6000, announce: 1 };
+  // Optionen des Gastgebers: Tempo skaliert alle Pausen, Ansagen-Dauer
+  // skaliert nur, wie lange Ansagen stehen bleiben.
+  const tempoFactor = t.tempoFactor || 1;
+  return { card: base.card * tempoFactor, trick: base.trick * tempoFactor,
+    collect: base.collect * tempoFactor,
+    announce: base.announce * (t.announceFactor || 1), delayFactor: tempoFactor };
 }
 // Nach einer gespielten Karte Fristen setzen: nächste Karte frühestens nach
 // CARD_PAUSE_MS, Stich-Auswertung frühestens nach TRICK_PAUSE_MS.
@@ -108,6 +116,8 @@ function noteCardPlayed(t) {
 function view(t, seat) {
   const v = E.viewFor(t, seat);
   v.paceWaitMs = Math.max(0, (t._paceUntil || 0) - Date.now());
+  const pc = pace(t);
+  v.tempoFactor = pc.delayFactor; v.announceFactor = pc.announce;
   return v;
 }
 // Wartezeit für neue Ansagen: erst Karte auf dem Tisch sehen (delay),
@@ -121,7 +131,8 @@ function announceWait(t, beforeSeq) {
   const groups = {};
   let sum = 0;
   for (const ev of fresh) {
-    const wait = ((ev.delay || 0) + (ev.duration || 5400)) * pace(t).announce;
+    const pc = pace(t);
+    const wait = (ev.delay || 0) * pc.delayFactor + (ev.duration || 5400) * pc.announce;
     if (ev.group) groups[ev.group] = Math.max(groups[ev.group] || 0, wait);
     else sum += wait;
   }
@@ -217,7 +228,7 @@ const server = http.createServer(async (req, res) => {
         const t = E.createTable({ hostName: (b.name||'Spieler 1').slice(0,20), hostToken,
           playerCount: b.playerCount, rounds: b.rounds, mode: b.mode, specials: b.specials,
           bidMode: b.bidMode, plusMinus: b.plusMinus,
-          einfarbig: b.einfarbig, grossmagier: b.grossmagier, difficulty: b.difficulty, tutorial: b.tutorial === true });
+          einfarbig: b.einfarbig, grossmagier: b.grossmagier, difficulty: b.difficulty, tempo: b.tempo, announce: b.announce, tutorial: b.tutorial === true });
         tables.set(t.id, t); touch(t);
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
       }

@@ -301,3 +301,41 @@ button.zoomable:focus-visible{outline:2px solid #f2c531;outline-offset:2px;borde
 #tutorial-tip{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 10px);z-index:60;width:min(94vw,520px);background:rgba(24,17,8,.96);border:1.5px solid #d8b96a;border-radius:14px;padding:12px 14px;box-shadow:0 8px 30px rgba(0,0,0,.6);color:#f5eeda}
 #tutorial-tip .tutorial-text{font-size:15px;line-height:1.45;margin-bottom:10px}
 #tutorial-tip .btn{width:100%}
+
+/* --- Hauptmenü mit Banner + Untermenüs --- */
+.menu-banner{display:flex;align-items:center;gap:14px;margin:auto 0 14px;padding:16px 14px;
+  background:linear-gradient(180deg,rgba(43,29,8,.92),rgba(14,10,4,.88));
+  border:1px solid rgba(216,185,106,.8);border-radius:18px;
+  box-shadow:0 14px 44px rgba(0,0,0,.75),inset 0 1px 0 rgba(247,227,161,.3),
+    inset 0 -18px 34px rgba(0,0,0,.45);backdrop-filter:blur(3px)}
+.menu-banner .banner-card{width:74px;flex:0 0 74px;border-radius:9px;border:2px solid #d8b96a;
+  box-shadow:0 0 24px rgba(216,185,106,.5);transform:rotate(-4deg)}
+.menu-banner.small{margin-top:4px;padding:10px 12px}
+.menu-banner.small .banner-card{width:52px;flex-basis:52px}
+.banner-text{flex:1 1 auto;min-width:0;text-align:center}
+.banner-text h1{margin:0;font-size:clamp(23px,7.2vw,36px);letter-spacing:2px;white-space:nowrap;line-height:1;
+  background:linear-gradient(180deg,#f7e3a1 0%,#e6c877 42%,#a97f2f 72%,#e9cf8a 100%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 3px 6px rgba(0,0,0,.85))}
+.menu-banner.small .banner-text h1{font-size:clamp(23px,7vw,32px);letter-spacing:2px}
+.banner-text .game-subtitle{font-size:19px}
+.menu-banner.small .game-subtitle{font-size:16px}
+.banner-text .sub{margin:6px 0 0;color:#e8dcc0;font-size:14.5px;text-shadow:0 2px 8px #000}
+.main-menu{display:flex;flex-direction:column}
+.main-menu .btn.main-btn{font-size:20px;padding:16px 14px;margin:6px 0;letter-spacing:.4px;
+  background:rgba(20,14,5,.88);color:#f7e3a1;border:1px solid rgba(216,185,106,.75);
+  box-shadow:0 8px 24px rgba(0,0,0,.6)}
+.main-menu .btn.main-btn.primary{font-size:23px;padding:19px 14px;text-transform:uppercase;color:#241b0d;
+  background:linear-gradient(180deg,#f2d98c,#c9a44e 55%,#9a7527);
+  box-shadow:0 8px 26px rgba(0,0,0,.65),0 0 20px rgba(230,200,119,.4)}
+.main-menu .btn.rejoin{margin:0 0 6px}
+.menu-heading{margin:2px 0 6px;font-size:23px;color:#f2d98c;letter-spacing:.6px;text-align:center}
+.menu-back{font-size:17px;padding:14px;background:rgba(20,14,5,.85)!important}
+/* Option: Animationen reduzieren */
+body.reduce-motion::before,body.reduce-motion::after,
+body.reduce-motion #app.home::before{animation:none!important}
+body.reduce-motion .spark,body.reduce-motion .intro-fog{display:none!important}
+body.reduce-motion .intro-bg,body.reduce-motion .intro-title,body.reduce-motion .intro-sub,
+body.reduce-motion .intro-ring,body.reduce-motion .intro-ring::before,
+body.reduce-motion .intro-ring::after,body.reduce-motion .intro-skip{animation:none!important}
+body.reduce-motion .intro-skip{opacity:1}

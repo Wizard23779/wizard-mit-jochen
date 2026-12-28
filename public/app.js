@@ -186,8 +186,121 @@ async function installApp() {
   showInstallHelp();
 }
 
-// ---------- Startseite ----------
-function home() {
+// ---------- Hauptmenü / Setup / Optionen ----------
+// Ablauf: Intro (nur beim ersten Laden) -> Hauptmenü mit Banner ->
+// Spiel einrichten / Tutorial / Regeln / Optionen. Spiel beenden,
+// Lobby verlassen und Spielende führen ins Hauptmenü zurück, nicht
+// mehr ins Intro. Einladungslink geht weiter direkt in Lobby/Spiel.
+function getOptions() {
+  const difficulty = localStorage.getItem('wiz-difficulty') || 'schatten';
+  const tempo = localStorage.getItem('wiz-tempo') || 'normal';
+  const announce = localStorage.getItem('wiz-announce') || 'normal';
+  return {
+    name: localStorage.getItem('wiz-name') || '',
+    difficulty: ['lehrling','schatten','bannkreis'].includes(difficulty) ? difficulty : 'schatten',
+    tempo: ['gemuetlich','normal','flott'].includes(tempo) ? tempo : 'normal',
+    announce: ['kurz','normal','lang'].includes(announce) ? announce : 'normal',
+    reduceMotion: localStorage.getItem('wiz-reduce-motion') === '1',
+  };
+}
+function applyReduceMotion() {
+  document.body.classList.toggle('reduce-motion', getOptions().reduceMotion);
+}
+function bannerHtml(small, sub) {
+  return `<div class="menu-banner ${small ? 'small' : ''}">
+    <img class="banner-card" src="/cards/rueckseite-shadowtrick.webp" alt="">
+    <div class="banner-text"><h1>SHADOWTRICK</h1>
+    <div class="game-subtitle">Das dunkle Stichspiel</div>
+    <div class="sub">${sub || 'Ansagen. Stiche. Sonderkarten.'}</div></div>
+  </div>`;
+}
+async function startTutorial() {
+  try {
+    const opts = getOptions();
+    const name = opts.name.trim() || 'Spieler 1';
+    localStorage.setItem('wiz-name', name);
+    const d = await post('/api/tables', { name, tutorial: true, tempo: opts.tempo, announce: opts.announce });
+    tableId = d.tableId; token = d.token;
+    saveSeat(tableId, token);
+    tutorialSeen.clear(); tutorialTableId = tableId;
+    history.pushState(null, '', '/?t=' + tableId);
+    await post(`/api/tables/${tableId}/action`, { token, type:'start' });
+    startPolling();
+  } catch (e) { showErr(e); }
+}
+function mainMenu() {
+  clearInterval(pollTimer); pollTimer = null;
+  app.className = 'home'; document.body.className = 'menu-bg';
+  applyReduceMotion();
+  app.innerHTML = `
+    ${bannerHtml(false)}
+    <div class="main-menu">
+      <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
+      <div class="hint hidden" id="rejoin-hint"></div>
+      <button class="btn main-btn primary" id="menu-play">▶ Spiel starten</button>
+      <button class="btn main-btn" id="menu-tutorial">🎓 Tutorial spielen</button>
+      <button class="btn main-btn" id="menu-rules">📖 Regeln</button>
+      <button class="btn main-btn" id="menu-options">⚙ Optionen</button>
+      <button class="btn main-btn menu-install" id="install-app">📱 App installieren</button>
+      <div class="err" id="err"></div>
+    </div>`;
+  $('#menu-play').onclick = setupMenu;
+  $('#menu-tutorial').onclick = startTutorial;
+  $('#menu-rules').onclick = showRules;
+  $('#menu-options').onclick = optionsMenu;
+  $('#install-app').onclick = installApp;
+  updateInstallButton();
+  checkSavedTable();
+}
+function optionsMenu() {
+  clearInterval(pollTimer); pollTimer = null;
+  app.className = 'home'; document.body.className = 'menu-bg';
+  applyReduceMotion();
+  const o = getOptions();
+  app.innerHTML = `
+    ${bannerHtml(true)}
+    <div class="panel menu-panel">
+      <h2 class="menu-heading">⚙ Optionen</h2>
+      <label>Dein Name</label>
+      <input id="opt-name" value="${esc(o.name)}" placeholder="Dein Name" maxlength="20">
+      <label>Standard-Schwierigkeit der Bots</label>
+      <select id="opt-difficulty">
+        <option value="lehrling" ${o.difficulty==='lehrling'?'selected':''}>Gaukler-Lehrling – Einsteiger</option>
+        <option value="schatten" ${o.difficulty==='schatten'?'selected':''}>Schatten-Spieler – Aufsteiger</option>
+        <option value="bannkreis" ${o.difficulty==='bannkreis'?'selected':''}>Bannkreis-Meister – Profi</option>
+      </select>
+      <label>Tempo (Pausen zwischen den Karten)</label>
+      <select id="opt-tempo">
+        <option value="gemuetlich" ${o.tempo==='gemuetlich'?'selected':''}>Gemütlich – viel Zeit zum Gucken</option>
+        <option value="normal" ${o.tempo==='normal'?'selected':''}>Normal</option>
+        <option value="flott" ${o.tempo==='flott'?'selected':''}>Flott – kürzere Pausen</option>
+      </select>
+      <label>Ansagen-Dauer (wie lange Hinweise stehen bleiben)</label>
+      <select id="opt-announce">
+        <option value="kurz" ${o.announce==='kurz'?'selected':''}>Kurz</option>
+        <option value="normal" ${o.announce==='normal'?'selected':''}>Normal</option>
+        <option value="lang" ${o.announce==='lang'?'selected':''}>Lang – in Ruhe lesen</option>
+      </select>
+      <label class="chk plusminus-row"><input type="checkbox" id="opt-motion" ${o.reduceMotion?'checked':''}>
+        Animationen reduzieren (ruhiger Hintergrund, keine Funken)</label>
+      <div class="hint" id="opt-saved">Wird automatisch gespeichert und im Spiel-Setup als Standard übernommen.</div>
+    </div>
+    <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
+  const saved = () => { const el = $('#opt-saved'); if (el) el.textContent = '✓ Gespeichert.'; };
+  $('#opt-name').oninput = e => { localStorage.setItem('wiz-name', e.target.value.trim()); saved(); };
+  $('#opt-difficulty').onchange = e => { localStorage.setItem('wiz-difficulty', e.target.value); saved(); };
+  $('#opt-tempo').onchange = e => { localStorage.setItem('wiz-tempo', e.target.value); saved(); };
+  $('#opt-announce').onchange = e => { localStorage.setItem('wiz-announce', e.target.value); saved(); };
+  $('#opt-motion').onchange = e => {
+    localStorage.setItem('wiz-reduce-motion', e.target.checked ? '1' : '0');
+    applyReduceMotion(); saved();
+  };
+  $('#back-main').onclick = mainMenu;
+}
+// home() bleibt als Alias: alle Rückwege landen im Hauptmenü.
+function home() { mainMenu(); }
+
+function setupMenu() {
   clearInterval(pollTimer); pollTimer = null;
   app.className = 'home'; document.body.className = 'menu-bg';
   let mode = localStorage.getItem('wiz-mode') || 'dennis';
@@ -200,11 +313,9 @@ function home() {
   let difficulty = localStorage.getItem('wiz-difficulty') || 'schatten';
   if (!['lehrling','schatten','bannkreis'].includes(difficulty)) difficulty = 'schatten';
   app.innerHTML = `
-    <div class="game-title"><h1>SHADOWTRICK</h1><div class="game-subtitle">Das dunkle Stichspiel</div>
-    <div class="sub">Ansagen. Stiche. Sonderkarten.</div></div>
-    <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
-    <div class="hint hidden" id="rejoin-hint"></div>
+    ${bannerHtml(true)}
     <div class="panel menu-panel">
+      <h2 class="menu-heading">Spiel einrichten</h2>
       <label>Dein Name</label>
       <input id="name" value="${esc(localStorage.getItem('wiz-name') || '')}" placeholder="Dein Name" maxlength="20">
       <div class="row2">
@@ -242,12 +353,10 @@ function home() {
         </div>
         <div class="hint" id="custom-info"></div>
       </div>
-      <button class="btn" id="create">Spiel starten</button>
+      <button class="btn" id="create">▶ Spiel starten</button>
       <div class="err" id="err"></div>
     </div>
-    <button class="btn secondary menu-rules" id="tutorial">🎓 Tutorial spielen (3 Runden, mit Erklärungen)</button>
-    <button class="btn secondary menu-rules" id="rules">Regeln angucken</button>
-    <button class="btn secondary menu-rules menu-install" id="install-app">📱 App installieren</button>`;
+    <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
   const deckSize = () => mode === 'custom'
     ? 60 + document.querySelectorAll('[data-special]:checked').length
     : 60 + MODES[mode].specials.length;
@@ -306,30 +415,15 @@ function home() {
       const specials = mode === 'custom'
         ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
       const d = await post('/api/tables', { name, playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
-        einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, difficulty });
+        einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce });
       tableId = d.tableId; token = d.token;
       saveSeat(tableId, token);
       history.pushState(null, '', '/?t=' + tableId);
       startPolling();
     } catch (e) { showErr(e); }
   };
-  $('#rules').onclick = showRules;
-  $('#tutorial').onclick = async () => {
-    try {
-      const name = $('#name').value.trim() || 'Spieler 1';
-      localStorage.setItem('wiz-name', name);
-      const d = await post('/api/tables', { name, tutorial: true });
-      tableId = d.tableId; token = d.token;
-      saveSeat(tableId, token);
-      tutorialSeen.clear(); tutorialTableId = tableId;
-      history.pushState(null, '', '/?t=' + tableId);
-      await post(`/api/tables/${tableId}/action`, { token, type:'start' });
-      startPolling();
-    } catch (e) { showErr(e); }
-  };
-  $('#install-app').onclick = installApp;
-  updateInstallButton();
-  checkSavedTable();
+  $('#name').oninput = e => localStorage.setItem('wiz-name', e.target.value.trim());
+  $('#back-main').onclick = mainMenu;
 }
 // Gespeicherten Tisch beim Server prüfen: lebt er noch und ist der Platz
 // noch meiner? Dann Button zeigen. Ist er weg (z. B. Server-Neustart),
@@ -415,7 +509,7 @@ function startPolling() {
         tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
         tableGoneHint = true;
         history.replaceState(null, '', '/');
-        home(); showIntro();
+        home();
       } else {
         // Verbindungsabbruch: Platz bleibt, Polling läuft weiter
         const el = $('#err');
@@ -444,12 +538,12 @@ function pumpToast() {
   const show = () => {
     t.innerHTML = `${ev.showCard && ev.cardId ? `<img src="${cardImg(ev.cardId)}" alt="">` : ''}<div class="ttext">${esc(ev.text)}</div>`;
     t.classList.remove('hidden');
-    toastTimer = setTimeout(done, ev.duration || 5400);
+    toastTimer = setTimeout(done, (ev.duration || 5400) * ((state && state.announceFactor) || 1));
   };
   const done = () => { clearTimeout(toastTimer); t.classList.add('hidden'); toastBusy = false; currentToast = null; pumpToast(); };
   t.onclick = done;
   // Aktionskarte erst auf dem Tisch sehen lassen, dann kommt die Ansage.
-  if (ev.delay) toastTimer = setTimeout(show, ev.delay); else show();
+  if (ev.delay) toastTimer = setTimeout(show, ev.delay * ((state && state.tempoFactor) || 1)); else show();
 }
 async function act(body) {
   try { state = await post(`/api/tables/${tableId}/action`, { token, ...body }); lastVersion = state.version; queueEvents(state); if (state.paused) freezeToast(); render(); pumpToast(); }
@@ -464,7 +558,7 @@ function leaveGame(ask = true) {
     shownEvents.clear(); toastQueue = []; toastBusy = false; clearTimeout(toastTimer);
     $('#toast').classList.add('hidden'); closeModal();
     history.replaceState(null, '', '/');
-    home(); showIntro(); // Beenden führt zurück aufs Intro, Tippen geht ins Hauptmenü
+    home(); // Beenden führt ins Hauptmenü zurück (Intro nur beim ersten Laden)
   };
   if (!ask) return go();
   modal(`<h3>Spiel wirklich beenden?</h3>
@@ -610,15 +704,12 @@ function render() {
 function renderJoin() {
   app.className = 'home'; document.body.className = 'menu-bg';
   const seats = state.players.map(p => p.name).join(' · ');
-  app.innerHTML = `<div class="game-title small"><h1>SHADOWTRICK</h1>
-    <div class="game-subtitle">Das dunkle Stichspiel</div>
-    <div class="sub">${state.playerCount} Spieler, ${state.totalRounds} Runden<br>${esc(modeText(state))}<br>Im Spiel: ${esc(seats)}</div></div>
+  app.innerHTML = `${bannerHtml(true, `${state.playerCount} Spieler, ${state.totalRounds} Runden<br>${esc(modeText(state))}<br>Im Spiel: ${esc(seats)}`)}
     <div class="panel menu-panel"><label>Dein Name</label>
       <input id="name" value="${esc(localStorage.getItem('wiz-name') || '')}" placeholder="Name eingeben" maxlength="20">
       <button class="btn" id="join">Spiel beitreten</button>
       <div class="err" id="err"></div></div>
-    <button class="btn secondary menu-rules" id="tutorial">🎓 Tutorial spielen (3 Runden, mit Erklärungen)</button>
-    <button class="btn secondary menu-rules" id="rules">Regeln angucken</button>
+    <button class="btn secondary menu-rules" id="rules">📖 Regeln</button>
     <button class="btn secondary quit-btn" id="quit-home">✕ Zurück zum Hauptmenü</button>`;
   $('#rules').onclick = showRules; bindQuit();
   $('#join').onclick = async () => {
@@ -634,9 +725,7 @@ function renderJoin() {
 function renderLobby() {
   app.className = 'home'; document.body.className = 'menu-bg';
   const humans = state.players.filter(p=>p.claimed && !p.isBot).length;
-  app.innerHTML = `<div class="game-title small"><h1>SHADOWTRICK</h1>
-    <div class="game-subtitle">Das dunkle Stichspiel</div>
-    <div class="sub">${humans} von ${state.playerCount} Plätzen mit Menschen besetzt · ${state.totalRounds} Runden<br>${esc(modeText(state))}</div></div>
+  app.innerHTML = `${bannerHtml(true, `${humans} von ${state.playerCount} Plätzen mit Menschen besetzt · ${state.totalRounds} Runden<br>${esc(modeText(state))}`)}
     <div class="players">${state.players.map(playerBox).join('')}</div>
     ${shareBlock()}
     ${state.mySeat===0
@@ -942,7 +1031,7 @@ function bindZoomCards() {
 function showIntro() {
   const el = $('#intro');
   if (!el) return;
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches || getOptions().reduceMotion;
   let sparks = '';
   if (!reduced) for (let i = 0; i < 42; i++) {
     const x = Math.random()*100, d = 3.2 + Math.random()*4.2, delay = -Math.random()*6, s = 2 + Math.random()*3.5;
@@ -1001,5 +1090,6 @@ function showIntro() {
   document.addEventListener('visibilitychange', resync);
   window.addEventListener('pageshow', resync);
   window.addEventListener('online', resync);
-  if (tableId) startPolling(); else { home(); showIntro(); }
+  applyReduceMotion();
+  if (tableId) startPolling(); else { home(); showIntro(); } // Intro nur beim ersten Laden
 })();

@@ -904,4 +904,13 @@ function scenario(hands, plays, trump='rot') {
   console.log('OK Tutorial + Schwierigkeitsgrade');
 }
 
+{ // Optionen: Tempo + Ansagen-Dauer
+  const t = E.createTable({ tempo:'gemuetlich', announce:'lang' });
+  assert.strictEqual(t.tempoFactor, 1.5); assert.strictEqual(t.announceFactor, 1.5);
+  const v = E.viewFor(t, 0);
+  assert.strictEqual(v.tempo, 'gemuetlich'); assert.strictEqual(v.announce, 'lang');
+  const bad = E.createTable({ tempo:'quatsch', announce:'quatsch' });
+  assert.strictEqual(bad.tempo, 'normal'); assert.strictEqual(bad.announceFactor, 1);
+  console.log('OK Optionen: Tempo/Ansagen-Dauer normalisiert');
+}
 console.log('Alle Engine-Tests bestanden.');

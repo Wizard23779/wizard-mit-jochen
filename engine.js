@@ -28,6 +28,15 @@ function normalizeDifficulty(opts = {}) {
   const difficulty = DIFFICULTIES[opts.difficulty] ? opts.difficulty : 'schatten';
   return { difficulty, difficultyLabel: DIFFICULTIES[difficulty].label };
 }
+// Optionen aus dem Hauptmenü: Tempo (Pausen-Faktor) und Ansagen-Dauer.
+// Werden vom Gastgeber beim Erstellen gesetzt und gelten für das ganze Spiel.
+const TEMPOS = { gemuetlich: 1.5, normal: 1, flott: 0.7 };
+const ANNOUNCE_DURATIONS = { kurz: 0.7, normal: 1, lang: 1.5 };
+function normalizePaceOptions(opts = {}) {
+  const tempo = TEMPOS[opts.tempo] ? opts.tempo : 'normal';
+  const announce = ANNOUNCE_DURATIONS[opts.announce] ? opts.announce : 'normal';
+  return { tempo, tempoFactor: TEMPOS[tempo], announce, announceFactor: ANNOUNCE_DURATIONS[announce] };
+}
 const BID_MODES = {
   offen: { label:'Offene Ansage' },
   verdeckt: { label:'Nebel-Ansage' },
@@ -79,6 +88,7 @@ function createTable(opts = {}) {
   const { mode, modeLabel, specials, deckSize } = normalizeMode(opts);
   const { bidMode, bidModeLabel, plusMinus } = normalizeBidMode(opts);
   const { difficulty, difficultyLabel } = normalizeDifficulty(tutorial ? { difficulty:'lehrling' } : opts);
+  const { tempo, tempoFactor, announce, announceFactor } = normalizePaceOptions(opts);
   // Runden (Dennis): Standard nach Spielerzahl (3:20, 4:15, 5:12, 6:10),
   // schnell 5/8, Schatten-Turnier 10 Runden mit höherer Kartenzahl.
   // Nie mehr, als das Deck hergibt.
@@ -94,7 +104,7 @@ function createTable(opts = {}) {
   const grossmagier = opts.grossmagier === true;   // Großmagier-Modus
   const t = {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
-    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, difficulty, difficultyLabel, tutorial, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
+    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], pending:null, version:0, paused:false, pausedBy:null, potWolke:false,
     players: Array.from({length:playerCount}, (_,i)=>({
@@ -1123,7 +1133,7 @@ function viewFor(t, seat) {
     id:t.id, phase:t.phase, round:t.round, totalRounds:t.totalRounds, playerCount:t.playerCount,
     mode:t.mode, modeLabel:t.modeLabel, specials:t.specials, deckSize:t.deckSize,
     bidMode:bidModeOf(t), bidModeLabel:BID_MODES[bidModeOf(t)].label, plusMinus:plusMinusOf(t),
-    tournament:!!t.tournament, einfarbig:!!t.einfarbig, grossmagier:!!t.grossmagier, difficulty:t.difficulty||'schatten', difficultyLabel:t.difficultyLabel||DIFFICULTIES[t.difficulty||'schatten'].label, tutorial:!!t.tutorial, cardsThisRound:cardsThisRound(t),
+    tournament:!!t.tournament, einfarbig:!!t.einfarbig, grossmagier:!!t.grossmagier, difficulty:t.difficulty||'schatten', difficultyLabel:t.difficultyLabel||DIFFICULTIES[t.difficulty||'schatten'].label, tempo:t.tempo||'normal', tempoFactor:t.tempoFactor||1, announce:t.announce||'normal', announceFactor:t.announceFactor||1, tutorial:!!t.tutorial, cardsThisRound:cardsThisRound(t),
     dealer:t.dealer, leader:t.leader, current:t.current, trump:t.trump, trumpCard:t.trumpCard,
     pot:t.pot, version:t.version, mySeat:seat, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,
@@ -1143,6 +1153,6 @@ function viewFor(t, seat) {
     })),
   };
 }
-module.exports = { cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
+module.exports = { cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
   jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY };

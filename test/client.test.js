@@ -58,3 +58,18 @@ assert.ok(!appJs.includes('▶ START'), 'altes START-Badge noch da');
 const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
 assert.ok(css.includes('.chip.leader-chip') && css.includes('.badge.leader'), 'Ausspieler-Stil fehlt');
 console.log('OK Client: Ausspieler-Symbol am Badge und im Status');
+
+// Hauptmenü mit Banner + Untermenüs (Setup/Optionen), Intro nur beim Laden
+for (const marker of ['menu-banner', 'banner-card', 'function mainMenu', 'function setupMenu',
+  'function optionsMenu', '▶ Spiel starten', '🎓 Tutorial spielen', '📖 Regeln', '⚙ Optionen',
+  '📱 App installieren', 'Zurück zum Hauptmenü', 'Spiel einrichten', 'Standard-Schwierigkeit',
+  'Tempo (Pausen', 'Ansagen-Dauer', 'Animationen reduzieren', 'wiz-tempo', 'wiz-announce',
+  'wiz-reduce-motion', 'reduce-motion', 'getOptions'])
+  assert.ok(appJs.includes(marker), `Hauptmenü-Marker fehlt: ${marker}`);
+assert.strictEqual((appJs.match(/showIntro\(\)/g) || []).length, 2,
+  'showIntro nur Definition + erster Ladevorgang, nicht beim Beenden');
+assert.ok(!appJs.includes('home(); showIntro()') || appJs.includes('Intro nur beim ersten Laden'),
+  'Beenden darf nicht ins Intro führen');
+assert.ok(css.includes('.menu-banner') && css.includes('.main-btn') && css.includes('body.reduce-motion'),
+  'Hauptmenü-Stil fehlt');
+console.log('OK Client: Hauptmenü mit Banner, Setup/Optionen, Intro nur beim Laden');
