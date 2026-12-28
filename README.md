@@ -114,6 +114,23 @@ verifizieren (Code/Link) → Login findet über die Mail exakt dasselbe
 Profil samt Fortschritt wieder. Es wird nichts migriert oder kopiert,
 die Profil-ID bleibt der Anker – jetzige Tester verlieren nichts.
 
+## Entwickler-Test-Werkzeug (Dev-Tool)
+
+Reines Prüf-Werkzeug, **kein Teil des Spiels**: Die Seite
+`public/dev-test.html` ist nur über die direkte Adresse
+`/dev-test.html` erreichbar und wird in der normalen App nirgendwo
+verlinkt oder erwähnt. Damit lässt sich jede Karte gezielt prüfen:
+Alle 14 Sonderkarten plus Magier/Gaukler sind wählbar, ein Testspiel
+(`POST /api/dev/start`, Kartenliste `GET /api/dev/cards`) teilt über
+die echte Engine gesteuert aus – die gewählte Karte landet sicher auf
+der Hand von Sitz 0, der Trumpf kann vorgegeben werden (Farbe, keiner
+oder Zufall), gespielt wird gegen einfache Bots. Dev-Tische tragen
+`t.dev`: Sie werden **nie gewertet** (keine Rangliste/Liga/EP/
+Erfolge), tauchen in keiner Lobby-/Online-Liste auf, werden nicht in
+die Tisch-Sicherung geschrieben und laufen ohne die Lese-Pausen des
+echten Spiels. Nach jeder Testrunde lässt sich direkt die nächste
+Karte starten.
+
 ## Technik
 - `engine.js` – komplette Spiel-Logik (Regeln, Bots), ohne Abhängigkeiten.
 - `server.js` – Node-Server fast nur mit Standardbibliothek (+ optional

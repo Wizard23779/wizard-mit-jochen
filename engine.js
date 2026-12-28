@@ -156,7 +156,7 @@ function createTable(opts = {}) {
   const trumpFirstRound = opts.trumpFirstRound === true && !tutorial && !daily;
   const t = {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
-    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, trumpFirstRound, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
+    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, trumpFirstRound, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, dev: opts.dev === true, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], trickHistory:[], emotes:[], emoteSeq:0,
     daily, dailyDate: daily ? String(opts.dailyDate || '') : null, seed: opts.seed ? String(opts.seed) : null, rngState: opts.seed ? seedFromString(opts.seed) : null,
@@ -748,7 +748,10 @@ function unseenCards(t, seat) {
 }
 // Erwartete Stiche einer Hand (Karten-IDs) bei gegebenem Trumpf.
 // seen = Set bekannter Karten-IDs (eigene Hand + gespielte + Trumpfkarte).
-function estimateHand(t, hand, trump, seen) {
+// estimateHandParts liefert zusätzlich die Gewinn-Wahrscheinlichkeit jeder
+// einzelnen Karte – daraus baut der Bannkreis-Meister eine echte
+// Stich-Verteilung (Poisson-Binomial) statt nur mit dem Mittelwert zu rechnen.
+function estimateHandParts(t, hand, trump, seen) {
   const n = t.playerCount;
   const seenSet = seen || new Set(hand);
   const unseen = buildDeck(t.specials).filter(c => !seenSet.has(c.id));
@@ -762,47 +765,113 @@ function estimateHand(t, hand, trump, seen) {
     if (c.kind==='narr') narrCount++;
   }
   const voids = SUITS.filter(s => s!==trump && !suitCount[s]).length;
-  let est = 0;
+  const probs = [];
   for (const id of hand) {
     const c = CARDS[id];
-    if (c.special==='drache') est += t.grossmagier ? 0.8 : (unseenSpecial('fee') ? 0.93 : 0.98);
-    else if (c.kind==='zauberer') est += (t.grossmagier ? 0.97 : 0.92) - 0.04*Math.min(3, unseenKind('zauberer'));
-    else if (c.special==='gestaltenwandler') est += 0.85;
-    else if (c.special==='bannkreis') est += trump ? 0.5 : 0.4;
-    else if (c.special==='dieb') est += trump ? 0.58 : 0.45;
-    else if (c.special==='bluttrinker') est += trump ? 0.68 : 0.55;
-    else if (c.special==='fluchweberin') est += 0.3;
-    else if (c.special==='wolke') est += 0.55;
-    else if (c.special==='jongleur') est += 0.42;
+    let p = 0;
+    if (c.special==='drache') p = t.grossmagier ? 0.8 : (unseenSpecial('fee') ? 0.93 : 0.98);
+    else if (c.kind==='zauberer') p = (t.grossmagier ? 0.97 : 0.92) - 0.04*Math.min(3, unseenKind('zauberer'));
+    else if (c.special==='gestaltenwandler') p = 0.82;
+    else if (c.special==='bannkreis') p = trump ? 0.5 : 0.4;
+    else if (c.special==='dieb') p = trump ? 0.58 : 0.45;
+    else if (c.special==='bluttrinker') p = trump ? 0.68 : 0.55;
+    else if (c.special==='fluchweberin') p = 0.3;
+    else if (c.special==='wolke') p = 0.55;
+    else if (c.special==='jongleur') p = 0.42;
     else if (c.special==='farbwechsel') {
       // Wert: stärkste eigene Farbe wird Trumpf (grobe Näherung)
       const best = Math.max(0, ...SUITS.map(s => hand.filter(h=>{const hc=CARDS[h];return hc.kind==='suit'&&hc.suit===s&&hc.value>=9;}).length));
-      est += 0.15 + 0.18*best;
+      p = 0.15 + 0.18*best;
     }
-    else if (c.special==='umkehr') est += narrCount ? 0.45 : 0.05;
+    else if (c.special==='umkehr') p = narrCount ? 0.45 : 0.05;
     else if (c.kind==='suit' && c.suit===trump) {
       const higher = higherUnseen(c.suit, c.value);
       // Höhere Trumpf + Magier/Drache/Bannkreis können stechen
-      est += Math.max(0.03, 0.97 - 0.16*higher - 0.05*Math.min(2, unseenKind('zauberer')));
-      if (trumpCount >= 3 && c.value >= 6) est += 0.06; // lange Trumpffarbe
+      p = Math.max(0.03, 0.97 - 0.16*higher - 0.05*Math.min(2, unseenKind('zauberer')));
+      if (trumpCount >= 3 && c.value >= 6) p += 0.06; // lange Trumpffarbe
     }
     else if (c.kind==='suit') {
-      const higher = higherUnseen(c.suit, c.value);
-      let pWin = Math.max(0.01, 0.9 - 0.22*higher);
-      // Trumpf-Gefahr: je mehr Spieler/Karten, desto eher sticht wer
-      pWin *= Math.max(0.35, 1 - 0.09*(n-1) - 0.012*trumpUnseen);
-      if ((suitCount[c.suit]||0) >= 3 && c.value >= 10) pWin += 0.08; // Farbe lang = Trumpf draußen
-      if (t.einfarbig) pWin = Math.max(0.02, 0.95 - 0.13*higherUnseen(c.suit, c.value) - 0.06*unseen.filter(u=>u.kind==='suit'&&u.value>c.value).length/4);
-      est += pWin;
+      if (t.einfarbig) {
+        // Einfarben-Fluch: JEDE höhere Zahlenkarte schlägt, Farbe egal.
+        const higherAll = unseen.filter(u => u.kind==='suit' && u.value > c.value).length;
+        p = Math.max(0.02, Math.min(0.95, 0.95 - 0.045*higherAll - 0.04*Math.min(3, unseenKind('zauberer'))));
+      } else {
+        const higher = higherUnseen(c.suit, c.value);
+        p = Math.max(0.01, 0.9 - 0.22*higher);
+        // Trumpf-Gefahr: je mehr Spieler/Karten, desto eher sticht wer
+        p *= Math.max(0.35, 1 - 0.09*(n-1) - 0.012*trumpUnseen);
+        if ((suitCount[c.suit]||0) >= 3 && c.value >= 10) p += 0.08; // Farbe lang = Trumpf draußen
+        // Farb-Erschöpfung: Sind von der Farbe kaum noch Karten draußen,
+        // sind Gegner eher fehlfarbig und stechen mit Trumpf ein.
+        const suitLeft = unseen.filter(u => u.kind==='suit' && u.suit===c.suit).length;
+        p *= 0.8 + 0.2*Math.min(1, suitLeft/10);
+      }
     }
     // narr, fee, bombe, nebel, werwolf: kein eigener Stich (Verteidigung)
+    probs.push(Math.max(0, Math.min(0.98, p)));
   }
-  // Fehlfarben + Trumpf auf der Hand = Einstech-Chancen
-  if (trump && trumpCount) est += Math.min(0.5, 0.14*voids*Math.min(3,trumpCount));
+  // Fehlfarben + Trumpf auf der Hand = Einstech-Chancen (Bonus, wird
+  // anteilig auf die Trumpfkarten verteilt, damit die Verteilung stimmt)
+  let bonus = 0;
+  if (trump && trumpCount) bonus = Math.min(0.5, 0.14*voids*Math.min(3,trumpCount));
   // Kalibrierung nach Spielerzahl (Simulation): bei 3 Spielern gewinnt
   // jede Karte öfter, bei 6 Spielern seltener als die Rohschätzung sagt.
-  est *= Math.pow(4 / n, 0.38);
-  return Math.min(hand.length, est);
+  const scale = Math.pow(4 / n, 0.38);
+  const sum = probs.reduce((s,x)=>s+x,0);
+  const total = Math.min(hand.length, (sum + bonus) * scale);
+  // Wahrscheinlichkeiten so nachskalieren, dass ihre Summe (plus Bonus-
+  // Anteil) genau die kalibrierte Gesamt-Erwartung ergibt.
+  const scaled = probs.map(x => x * scale);
+  const bonusScaled = bonus * scale;
+  if (bonusScaled > 0) {
+    const weights = sum > 0 ? probs : hand.map(id => (CARDS[id].kind==='suit' && CARDS[id].suit===trump) ? 1 : 0);
+    const wSum = weights.reduce((s,x)=>s+x,0) || 1;
+    for (let i = 0; i < scaled.length; i++) scaled[i] += bonusScaled * (weights[i] / wSum);
+  }
+  return { probs: scaled.map(x => Math.max(0, Math.min(0.98, x))), bonus: bonusScaled, total };
+}
+function estimateHand(t, hand, trump, seen) {
+  return estimateHandParts(t, hand, trump, seen).total;
+}
+// Poisson-Binomial-Verteilung: Wahrscheinlichkeit für genau k Stiche,
+// wenn jede Karte unabhängig mit ihrer eigenen Wahrscheinlichkeit gewinnt.
+// (Unabhängigkeit ist eine Näherung – Stiche konkurrieren –, aber deutlich
+// besser als die Normal-Näherung um den Mittelwert.)
+function poissonBinomial(probs) {
+  let dist = [1];
+  for (const p of probs) {
+    const next = new Array(dist.length + 1).fill(0);
+    for (let k = 0; k < dist.length; k++) {
+      next[k] += dist[k] * (1 - p);
+      next[k + 1] += dist[k] * p;
+    }
+    dist = next;
+  }
+  return dist;
+}
+function roundScore(total, bid) {
+  return total === bid ? 20 + 10 * total : -10 * Math.abs(total - bid);
+}
+// Erwarteter Runden-Punktwert aus einer Stich-Verteilung.
+function expectedScoreFromDist(dist, currentTricks, bid) {
+  let ev = 0;
+  for (let k = 0; k < dist.length; k++) ev += dist[k] * roundScore(currentTricks + k, bid);
+  return ev;
+}
+// Wahrscheinlichkeit, dass ein Gegner mit `draws` unbekannten Karten
+// mindestens eine von `good` Schlagkarten aus `total` unbekannten Karten
+// auf der Hand hat (hypergeometrisch – berücksichtigt, dass ein Teil des
+// Decks gar nicht ausgeteilt ist).
+function probAtLeastOne(total, good, draws) {
+  if (good <= 0 || draws <= 0) return 0;
+  if (good >= total) return 1;
+  let pNone = 1;
+  const bad = total - good;
+  for (let i = 0; i < draws; i++) {
+    if (bad - i <= 0) { pNone = 0; break; }
+    pNone *= (bad - i) / (total - i);
+  }
+  return 1 - pNone;
 }
 // Erwarteter Punktwert einer Ansage n bei erwarteten Stichen mu (Normal-Näherung)
 function bidUtility(mu, n, tricksLeft) {
@@ -912,6 +981,45 @@ function botBid(t, seat, rng, level) {
     }
     return round1WinProb(t, seat) < 0.10 ? 0 : 1;
   }
+  if (level === 'bannkreis') {
+    // Meister-Ansage: echte Stich-Verteilung statt Mittelwert. Jede Karte
+    // trägt ihre Gewinn-Wahrscheinlichkeit bei; die Ansage mit dem besten
+    // erwarteten Punktwert gewinnt. Dazu kommen Tisch-Kontext: bekannte
+    // Konkurrenz-Ansagen (nur bei offener Ansage lesbar) und die
+    // Spielstand-Lage in späten Runden.
+    const parts = estimateHandParts(t, p.hand, t.trump, seenCards(t, seat));
+    const dist = poissonBinomial(parts.probs);
+    const cards = cardsThisRound(t);
+    const forbidden = forbiddenBid(t);
+    const openBids = bidModeOf(t) === 'offen'
+      ? t.players.filter(x => x.seat !== seat && x.bid !== null).map(x => x.bid) : [];
+    const bidSum = openBids.reduce((s,x)=>s+x,0);
+    const flex = p.hand.filter(id => ['narr','zauberer'].includes(CARDS[id].kind)
+      || CARDS[id].special === 'gestaltenwandler').length;
+    const scores = t.players.map(x => x.score);
+    const late = t.round >= Math.max(3, t.totalRounds - 2);
+    const leading = late && p.score >= Math.max(...scores);
+    const trailing = late && p.score <= Math.min(...scores) && Math.max(...scores) - p.score >= 40;
+    const mean = parts.total;
+    let bestN = 0, bestEV = -Infinity;
+    for (let n = 0; n <= cards; n++) {
+      if (n === forbidden) continue;
+      let ev = expectedScoreFromDist(dist, 0, n);
+      // Überbotener Tisch: Viele Stiche sind schon versprochen – wer dann
+      // noch hoch ansagt, muss sie sich erkämpfen; leicht abschlagen.
+      if (openBids.length && bidSum + n > cards) ev -= 1.6 * (bidSum + n - cards);
+      // Unterbotener Tisch ohne Flex-Karten: Die übrigen Stiche muss
+      // irgendwer nehmen – ohne Gaukler/Magier landet man schnell drüber.
+      if (openBids.length && bidSum + n < cards && flex === 0) ev -= 0.7 * (cards - bidSum - n);
+      // Spielstand: Führender spielt späte Runden sicher, Rückstand darf
+      // über der Erwartung ansagen (Varianz suchen).
+      if (leading) ev -= 1.3 * Math.max(0, n - Math.round(mean));
+      if (trailing) ev += 0.9 * Math.max(0, n - Math.round(mean));
+      ev += rng() * 0.4;
+      if (ev > bestEV) { bestEV = ev; bestN = n; }
+    }
+    return bestN;
+  }
   let est;
   {
     est = estimateHand(t, p.hand, t.trump, seenCards(t, seat));
@@ -946,41 +1054,78 @@ function botBid(t, seat, rng, level) {
   }
   return best;
 }
-// Kann diese (unbekannte) Karte unseren Zug schlagen? Grobe Prüfung.
+// Kann diese (unbekannte) Karte unseren Zug schlagen? Für Zahlenkarten
+// analytisch, für Sonderkarten/Magier/Gaukler exakt über die Stichwertung
+// simuliert (inkl. Großmagier, Irrlicht-gegen-Urwyrm, Bannkreis-Zerstörung,
+// Doppelgänger-Wahl und Fluchweberin-Umkehr). Berstkugel/Nebel gelten als
+// „Schlagen“ im Sinne von: Sie verderben uns den Stich.
 function couldBeat(t, cand, myPlay, trump) {
   const c = cand;
-  if (c.special==='bombe' || c.special==='nebel' || c.special==='bannkreis') return true; // Stich kaputt/zerstört
   const mine = CARDS[myPlay.cardId];
-  if (mine.special==='drache') return c.special==='fee';
-  if (c.special==='drache') return true;
-  if (c.kind==='zauberer' || c.special==='gestaltenwandler') return !(mine.kind==='zauberer');
-  if (mine.kind==='zauberer') return false;
-  const ctx = { trump, einfarbig: !!t.einfarbig, trick: [...(t.trick || []), myPlay] };
-  const led = ledSuit(t) || effectiveSuit(ctx, myPlay);
-  // Bannkreis/Dieb/Bluttrinker ohne Trumpf zählen in der aufgespielten
-  // Farbe; als erste Karte noch ohne Farbe, Wert zählt dagegen.
-  let mySuit = effectiveSuit(ctx, myPlay);
-  if (!mySuit && ['bannkreis','dieb','bluttrinker'].includes(mine.special)) mySuit = led || 'ohne-farbe';
-  const myVal = mine.value || 0;
-  // Einfarben-Fluch: Jede höhere Zahlenkarte schlägt unsere Zahlenkarte,
-  // egal welche Farbe sie hat (gleiche Wertung wie trickResult).
-  if (t.einfarbig && c.kind==='suit' && (mine.kind==='suit' || ['jongleur','wolke','bannkreis','dieb','bluttrinker'].includes(mine.special)))
-    return c.value > myVal;
-  if (c.kind==='suit' && trump && c.suit===trump)
-    return !(mySuit===trump && myVal>c.value);
-  if (c.kind==='suit' && led && c.suit===led)
-    return mySuit!==trump && !(mySuit===led && myVal>c.value);
-  if (c.kind==='suit' && mySuit==='ohne-farbe') return c.value > myVal;
-  if (c.special==='jongleur' || c.special==='wolke') {
-    const v = c.value;
-    return !(mySuit===trump && myVal>v) && !(mySuit===led && myVal>v);
+  const plays = [...(t.trick || []), myPlay];
+  const bannInTrick = plays.some(p => CARDS[p.cardId].special === 'bannkreis');
+  if (c.special==='bombe' || c.special==='nebel') return !bannInTrick; // im Bannkreis zerstört
+  // Fluchweberin liegt: niedrigste Zahlenkarte gewinnt, außer Magier/Urwyrm.
+  if (!bannInTrick && plays.some(p => CARDS[p.cardId].special === 'fluchweberin')) {
+    const strong = plays.some(p => { const pc = CARDS[p.cardId];
+      return pc.kind==='zauberer' || pc.special==='drache' || (pc.special==='gestaltenwandler' && p.choice==='zauberer'); });
+    if (!strong) {
+      if (c.kind==='zauberer' || c.special==='drache' || c.special==='gestaltenwandler') return true;
+      const numbered = plays.filter(p => { const pc = CARDS[p.cardId];
+        return pc.kind==='suit' || ['jongleur','wolke','bannkreis','dieb','bluttrinker'].includes(pc.special); });
+      const isNum = c.kind==='suit' || ['jongleur','wolke','bannkreis','dieb','bluttrinker'].includes(c.special);
+      return isNum && numbered.length > 0 && c.value < Math.min(...numbered.map(p => CARDS[p.cardId].value));
+    }
   }
-  if (c.special==='dieb' || c.special==='bluttrinker') {
-    const v = c.value; // 7 bzw. 8 in Trumpf, ohne Trumpf in aufgespielter Farbe
-    if (trump) return !(mySuit===trump && myVal>v);
-    return !(mySuit && mySuit===led && myVal>v);
+  if (c.kind === 'suit') {
+    const ctx = { trump, einfarbig: !!t.einfarbig, trick: plays };
+    // Einfarben-Fluch: Jede höhere Zahlenkarte schlägt unsere Zahlenkarte,
+    // egal welche Farbe sie hat (gleiche Wertung wie trickResult).
+    if (t.einfarbig) {
+      const mineNum = mine.kind==='suit' || ['jongleur','wolke','bannkreis','dieb','bluttrinker'].includes(mine.special);
+      return mineNum && c.value > (mine.value || 0);
+    }
+    // Magier (auch als Doppelgänger) und Urwyrm schlägt keine Zahlenkarte.
+    if (mine.kind === 'zauberer' || (mine.special === 'gestaltenwandler' && myPlay.choice === 'zauberer')
+        || mine.special === 'drache') return false;
+    let mySuit = effectiveSuit(ctx, myPlay);
+    const led = ledSuit(ctx) || mySuit;
+    if (!mySuit && ['bannkreis','dieb','bluttrinker'].includes(mine.special)) mySuit = led || 'ohne-farbe';
+    const myVal = mine.value || 0;
+    if (trump && c.suit === trump) {
+      if (mine.kind === 'zauberer' || mine.special === 'drache') return false; // Magier/Urwyrm schlägt Trumpf (Großmagier: nur Magier – der ist hier schon abgefangen, weil ein gegnerischer Magier kein Zahlenkarten-Pfad ist)
+      return !(mySuit === trump && myVal > c.value);
+    }
+    if (led && c.suit === led)
+      return mySuit !== trump && !(mySuit === led && myVal > c.value);
+    if (mySuit === 'ohne-farbe') return c.value > myVal;
+    return false;
+  }
+  if (c.kind === 'zauberer') {
+    // Magier schlägt alles – außer ein früherer Magier/Doppelgänger-Magier
+    // liegt schon, oder ein Bannkreis im Stich zerstört ihn.
+    if (bannInTrick || c.special === 'bannkreis') return false;
+    return !(mine.kind === 'zauberer' || (mine.special === 'gestaltenwandler' && myPlay.choice === 'zauberer'));
+  }
+  // Rest (Sonderkarten, Gaukler): exakte Simulation mit bester Wahl.
+  const ledNow = ledSuit({ trump, einfarbig: !!t.einfarbig, trick: plays });
+  const choices = c.special === 'jongleur' || c.special === 'wolke' ? SUITS
+    : c.special === 'gestaltenwandler' ? ['zauberer','narr']
+    : c.special === 'farbwechsel' ? SUITS.filter(s => s !== trump)
+    : (c.special === 'bannkreis' && !trump && !ledNow) ? SUITS
+    : [null];
+  for (const choice of choices) {
+    const sim = { ...t, trump: c.special === 'farbwechsel' ? choice : trump,
+      trick: [...plays, { seat: -99, cardId: c.id, choice }] };
+    if (trickResult(sim).winner === -99) return true;
   }
   return false;
+}
+// Ist die Schlagkarte „billig“ (normale Zahlenkarte / Wert-Sonderkarte)
+// oder ein Premium-Einsatz (Magier, Urwyrm, Doppelgänger)? Wer seine
+// Ansage schon erfüllt hat, sticht fast nur noch billig zu.
+function isCheapBeater(c) {
+  return c.kind === 'suit' || ['jongleur','wolke','dieb','bluttrinker','bannkreis'].includes(c.special);
 }
 function botPlay(t, seat, rng, level) {
   level = level || t.difficulty || 'schatten';
@@ -993,6 +1138,11 @@ function botPlay(t, seat, rng, level) {
   const seen = seenCards(t, seat);
   const unseen = unseenCards(t, seat);
   const remainingAfter = t.playerCount - t.trick.length - 1;
+  // Wer den Stich bis jetzt (ohne unseren Zug) gewinnen würde – wichtig
+  // für Berstkugel/Nebel: Einen Gegner, der den Stich noch braucht, zu
+  // sprengen ist stark; einem erfüllten Gegner den Stich wegzunehmen,
+  // hilft dagegen ihm.
+  const preWinner = t.trick.length ? trickResult(t).winner : null;
   // Alle Zugvarianten inkl. Farb-/Gestaltwahl
   const moves = [];
   for (const id of legal) {
@@ -1020,33 +1170,85 @@ function botPlay(t, seat, rng, level) {
     const res = trickResult(sim);
     const iWinNow = res.winner === seat;
     const nobodyWins = res.winner === null;
-    // Gewinnwahrscheinlichkeit unter Berücksichtigung der Spieler hinter uns
+    // Gewinnwahrscheinlichkeit unter Berücksichtigung der Spieler hinter
+    // uns: hypergeometrisch aus dem unbekannten Kartenpool (gegnerische
+    // Hände + nicht ausgeteilte Karten), getrennt nach billigen und
+    // Premium-Schlagkarten – wer seine Ansage erfüllt hat, verballert
+    // keinen Magier, sticht aber mit einer billigen höheren Karte zu.
     let pWin = 0;
     if (iWinNow) {
       pWin = 1;
       if (remainingAfter > 0 && unseen.length) {
-        const beaters = unseen.filter(u => couldBeat(t, u, move, trumpAfter)).length;
-        const frac = beaters / unseen.length;
+        const beaters = unseen.filter(u => couldBeat(t, u, move, trumpAfter));
+        const cheap = beaters.filter(isCheapBeater);
+        const U = unseen.length;
+        const ledNow = ledSuit(t) || effectiveSuit({ trump: trumpAfter, einfarbig: !!t.einfarbig, trick: [...t.trick, move] }, move);
         for (let i = 1; i <= remainingAfter; i++) {
           const opp = t.players[(seat+i)%t.playerCount];
           const oppNeed = level === 'lehrling' ? 1 : estimatedNeed(t, seat, opp.seat);
-          // Wer keine Stiche mehr braucht, sticht seltener zu (außer Bombe etc.)
-          const willing = oppNeed > 0 ? 0.9 : 0.25;
-          let has = 1 - Math.pow(1-frac, Math.max(1, opp.hand.length));
+          const draws = Math.max(1, opp.hand.length);
+          let pool = beaters, poolCheap = cheap;
           if (profi) {
-            const ledNow = ledSuit(t);
             const voids = (t.voidSuits && t.voidSuits[opp.seat]) || [];
-            if (ledNow && voids.includes(ledNow) && oppNeed > 0) has = Math.min(0.95, has + 0.25); // Fehlfarbe: sticht eher mit Trumpf zu
-            if (oppNeed <= 0) has *= 0.55; // will keinen Stich mehr: sticht selten zu
+            if (ledNow && SUITS.includes(ledNow) && voids.includes(ledNow)) {
+              // Fehlfarbe bekannt: keine Bedien-Karten möglich – nur
+              // Trumpf-/Sonder-Schlagkarten zählen.
+              pool = beaters.filter(u => !(u.kind === 'suit' && u.suit === ledNow));
+              poolCheap = pool.filter(isCheapBeater);
+            }
           }
-          pWin *= 1 - willing*has;
+          const pAny = probAtLeastOne(U, pool.length, draws);
+          const pCheap = probAtLeastOne(U, poolCheap.length, draws);
+          // Braucht der Gegner den Stich, nutzt er fast jede Schlagkarte;
+          // ist er erfüllt, fast nur billige – Premium spart er sich.
+          let has = oppNeed > 0 ? pAny * 0.94 : pCheap * 0.5 + (pAny - pCheap) * 0.15;
+          if (profi && oppNeed <= 0) has *= 0.8; // Meister rechnet erfüllte Gegner noch ruhiger
+          pWin *= 1 - has;
         }
       }
     }
     // Zukunft: erwartete Stiche aus der Resthand (Runde 1: keine Hand-Info)
-    const future = cardsThisRound(t)===1 ? 0 : estimateHand(t, restHand, trumpAfter, new Set([...seen, move.cardId]));
-    const projected = p.tricks + pWin*potValue + Math.min(future, Math.max(0,tricksLeft-1));
-    let u = bidUtility(projected, p.bid, Math.max(1,tricksLeft)) * 1.6;
+    const parts = cardsThisRound(t)===1 ? { probs: [], bonus: 0, total: 0 }
+      : estimateHandParts(t, restHand, trumpAfter, new Set([...seen, move.cardId]));
+    const future = parts.total;
+    let u;
+    if (profi) {
+      // Meister rechnet mit der vollen Verteilung: aktueller Stich als
+      // Bernoulli (pWin, Pott-Wert), Resthand als Poisson-Binomial.
+      // Bluttrinker-Sonderfall: Gewinnt ein anderer den Stich, saugt der
+      // Bluttrinker trotzdem einen Stich ab (außer Bannkreis im Stich).
+      const dist = poissonBinomial(parts.probs);
+      const bannInTrick = [...t.trick, move].some(x => CARDS[x.cardId].special === 'bannkreis');
+      const drainGain = (c.special === 'bluttrinker' && !nobodyWins && !bannInTrick) ? 1 : 0;
+      // Sturmwirbel im Stich: Gewinnen wir ihn, dürfen wir unsere Ansage
+      // selbst um 1 korrigieren – das zählt in der Gewinn-Variante mit.
+      const wolkeInTrick = [...t.trick, move].some(x => CARDS[x.cardId].special === 'wolke') && !bannInTrick;
+      let ev = 0;
+      for (let k = 0; k < dist.length; k++) {
+        if (!dist[k]) continue;
+        const winTotal = p.tricks + potValue + k;
+        let winScore = roundScore(winTotal, p.bid);
+        if (wolkeInTrick) {
+          for (const d of [-1, 1]) {
+            const nb = p.bid + d;
+            if (nb >= 0 && nb <= cardsThisRound(t)) winScore = Math.max(winScore, roundScore(winTotal, nb));
+          }
+        }
+        ev += dist[k] * (pWin * winScore + (1 - pWin) * roundScore(p.tricks + drainGain + k, p.bid));
+      }
+      u = ev * 1.6;
+      // Muss-alles-gewinnen / darf-nichts-mehr: Verteilung kennt den
+      // Punktwert, aber die Richtung zusätzlich schärfen.
+      if (need === tricksLeft && need > 0) u += pWin * 3;
+      if (need === 0) u -= pWin * 2;
+      // Gefährliche Karte loswerden, wenn wir nichts mehr brauchen;
+      // Gewinnkarten sparen, wenn wir noch Stiche brauchen.
+      const cardProb = estimateHandParts(t, [move.cardId], trumpAfter, seen).total;
+      u += need <= 0 ? cardProb * 0.9 : -cardProb * 0.25;
+    } else {
+      const projected = p.tricks + pWin*potValue + Math.min(future, Math.max(0,tricksLeft-1));
+      u = bidUtility(projected, p.bid, Math.max(1,tricksLeft)) * 1.6;
+    }
     // Stich-Gewinner-Identität: Gegner zum Überstechen zwingen ist gut,
     // Gegner seinen benötigten Stich schenken ist schlecht.
     if (!iWinNow && !nobodyWins && res.winner !== null) {
@@ -1064,6 +1266,26 @@ function botPlay(t, seat, rng, level) {
         u += future >= 1 ? 1.2 : -1.5;
       }
       if (c.special==='bombe' && t.pot && need <= 0) u += 2;
+      // Verweigerung gegen den bisherigen Stichführer: Braucht er den
+      // Stich noch (oder führt er im Spiel), ist Sprengen/Einnebeln stark.
+      // Ist er schon erfüllt, hilft ihm die Verweigerung eher – Abzug.
+      if (preWinner !== null && preWinner !== seat) {
+        const pwNeed = estimatedNeed(t, seat, preWinner);
+        const pw = t.players[preWinner];
+        const scoreLead = Math.max(...t.players.map(x => x.score));
+        if (pwNeed > 0) u += profi && pw.score >= scoreLead ? 3.4 : 2.2;
+        else u -= 1.4;
+        // Nebel: Der bisherige Führer spielt den nächsten Stich aus und
+        // der Pott bleibt – gut für uns nur mit starker Resthand.
+        if (c.special === 'nebel' && pwNeed > 0 && future < 1) u -= 1.2;
+      }
+    }
+    // Bluttrinker ohne Stichgewinn: Er saugt dem Gewinner einen Stich ab
+    // (für Aufsteiger/Lehrling hier pauschal, Meister rechnet es oben in
+    // der Verteilung exakt mit).
+    if (!profi && c.special==='bluttrinker' && !iWinNow && !nobodyWins && res.winner !== null && res.winner !== seat
+        && ![...t.trick].some(x => CARDS[x.cardId].special === 'bannkreis')) {
+      u += need > 0 ? 2.4 : 0.8;
     }
     // Sonderkarten-Sinn
     if (c.special==='dieb' && restHand.length) u += need>0 ? 1.6 : 0.4; // Tausch bringt bessere Karte
@@ -1137,9 +1359,23 @@ function botPlay(t, seat, rng, level) {
   }
   return best;
 }
-function botTrumpChoice(t, seat, rng) {
+function botTrumpChoice(t, seat, rng, level) {
   const p = t.players[seat];
   const seen = seenCards(t, seat);
+  if (level === 'bannkreis') {
+    // Meister: Farbe nach bestem erreichbaren Runden-Ergebnis wählen
+    // (Verteilung + optimale Ansage je Farbe), nicht nur nach Mittelwert.
+    const bestEvFor = trump => {
+      const dist = poissonBinomial(estimateHandParts(t, p.hand, trump, seen).probs);
+      let ev = -Infinity;
+      for (let n = 0; n <= p.hand.length; n++) ev = Math.max(ev, expectedScoreFromDist(dist, 0, n));
+      return ev;
+    };
+    let bestSuit = SUITS[0], bestEV = -Infinity;
+    for (const s of SUITS) { const ev = bestEvFor(s); if (ev > bestEV) { bestEV = ev; bestSuit = s; } }
+    if (t.pending.reason === 'werwolf' && bestEvFor(null) >= bestEV - 2) return 'none';
+    return bestSuit;
+  }
   let bestSuit = SUITS[0], bestEst = -Infinity;
   for (const s of SUITS) {
     const est = estimateHand(t, p.hand, s, seen)
@@ -1153,8 +1389,15 @@ function botTrumpChoice(t, seat, rng) {
   }
   return bestSuit;
 }
-function botWolkeDelta(t, seat) {
+function botWolkeDelta(t, seat, level) {
   const p = t.players[seat];
+  if (level === 'bannkreis') {
+    // Meister: Korrektur-Richtung aus der Stich-Verteilung der Resthand.
+    const dist = poissonBinomial(estimateHandParts(t, p.hand, t.trump, seenCards(t, seat)).probs);
+    const up = p.bid+1 <= cardsThisRound(t) ? expectedScoreFromDist(dist, p.tricks, p.bid+1) : -Infinity;
+    const down = p.bid-1 >= 0 ? expectedScoreFromDist(dist, p.tricks, p.bid-1) : -Infinity;
+    return up >= down ? 1 : -1;
+  }
   const rest = p.hand.length;
   const future = estimateHand(t, p.hand, t.trump, seenCards(t, seat));
   const projected = p.tricks + Math.min(future, rest);
@@ -1162,23 +1405,31 @@ function botWolkeDelta(t, seat) {
   const down = p.bid-1>=0 ? bidUtility(projected, p.bid-1, Math.max(1,rest)) : -Infinity;
   return up >= down ? 1 : -1;
 }
-// Karte zum Abgeben (Jongleur/Dieb): schwache loswerden, aber dem Gegner
-// keine Bombe in Form eines Magiers schenken.
-function botGiveCard(t, seat) {
+// Karte zum Abgeben (Klingentänzer/Dieb): die Karte, deren Verlust uns am
+// wenigsten wehtut – NICHT die stärkste. (Die alte Logik wählte faktisch
+// die wertvollste Karte und verschenkte Magier/Urwyrm/13er.)
+// Wer nichts mehr braucht (need<=0), wird dagegen gezielt gefährliche
+// Gewinnkarten los, auch wenn der Empfänger davon profitiert.
+function botGiveCard(t, seat, level) {
   const p = t.players[seat];
   const need = p.bid - p.tricks;
-  let best = p.hand[0], bestScore = Infinity;
+  const seen = seenCards(t, seat);
+  let best = p.hand[0], bestScore = -Infinity;
   for (const id of p.hand) {
-    const c = CARDS[id];
-    const rest = p.hand.filter(x=>x!==id);
-    const future = estimateHand(t, rest, t.trump, seenCards(t, seat));
-    const gift = c.kind==='zauberer'||c.special==='drache' ? 1.2
-      : c.kind==='suit' ? c.value/22 + (c.suit===t.trump?0.35:0)
-      : c.kind==='narr'||c.special==='fee' ? 0 : 0.35;
-    // Wer verlieren muss, gibt auch gefährliche hohe Karten ab (trotz Geschenk)
-    const danger = need<=0 ? (c.kind==='suit' ? c.value/14 + (c.suit===t.trump?0.6:0) : (c.kind==='zauberer'?1:0)) : 0;
-    const score = future + gift*0.55 - danger*0.8;
-    if (score < bestScore) { bestScore = score; best = id; }
+    const rest = p.hand.filter(x => x !== id);
+    // Eigenständiger Wert der Karte = Geschenk-Wert für den Empfänger.
+    const giftValue = estimateHandParts(t, [id], t.trump, seen).total;
+    let score;
+    if (level === 'bannkreis') {
+      const dist = poissonBinomial(estimateHandParts(t, rest, t.trump, seen).probs);
+      score = expectedScoreFromDist(dist, p.tricks, p.bid) - 5.5 * giftValue;
+    } else if (need <= 0) {
+      // Resthand soll möglichst wenige Zwangsstiche behalten.
+      score = -estimateHand(t, rest, t.trump, seen) - 0.3 * giftValue;
+    } else {
+      score = estimateHand(t, rest, t.trump, seen) - 0.8 * giftValue;
+    }
+    if (score > bestScore) { bestScore = score; best = id; }
   }
   return best;
 }
@@ -1191,7 +1442,7 @@ function botStep(t, rng) { rng = resolveRng(t, rng);
       const p=t.players[seat]; const counts={};
       for (const h of p.hand){const c=CARDS[h]; if(c.kind==='suit')counts[c.suit]=(counts[c.suit]||0)+1;}
       chooseTrump(t, seat, SUITS.reduce((b,s)=>(counts[s]||0)>(counts[b]||0)?s:b,SUITS[0]), rng);
-    } else chooseTrump(t, seat, botTrumpChoice(t, seat, rng), rng);
+    } else chooseTrump(t, seat, botTrumpChoice(t, seat, rng, styleOf(seat)), rng);
     return true;
   }
   if (t.phase==='bidding') {
@@ -1219,10 +1470,12 @@ function botStep(t, rng) { rng = resolveRng(t, rng);
       target=targets[Math.floor(rng()*targets.length)];
       give=p.hand[Math.floor(rng()*p.hand.length)];
     } else {
-      // Ziel: wer viel angesagt hat / stark wirkt, hat eher gute Karten
+      // Ziel: wer viel angesagt hat / stark wirkt, hat eher gute Karten.
+      // Meister stiehlt zusätzlich bevorzugt beim Spielstand-Führenden.
+      const scoreBonus = x => styleOf(seat) === 'bannkreis' ? x.score * 0.02 : 0;
       target = targets.slice().sort((a,b)=>
-        (estimatedNeed(t,seat,b.seat)+b.hand.length*0.15) - (estimatedNeed(t,seat,a.seat)+a.hand.length*0.15))[0];
-      give = botGiveCard(t, seat);
+        (estimatedNeed(t,seat,b.seat)+b.hand.length*0.15+scoreBonus(b)) - (estimatedNeed(t,seat,a.seat)+a.hand.length*0.15+scoreBonus(a)))[0];
+      give = botGiveCard(t, seat, styleOf(seat));
     }
     diebSwap(t,seat,target.seat,give,rng); return true;
   }
@@ -1230,7 +1483,7 @@ function botStep(t, rng) { rng = resolveRng(t, rng);
     const seat=t.pending.seat, p=t.players[seat];
     const delta = styleOf(seat)==='old'
       ? (p.bid>=cardsThisRound(t)?-1 : p.bid<=0?1 : p.tricks>=p.bid?1:-1)
-      : botWolkeDelta(t, seat);
+      : botWolkeDelta(t, seat, styleOf(seat));
     wolkeAdjust(t,seat,delta,rng); return true;
   }
   if (t.phase==='jongleurPass') {
@@ -1238,7 +1491,9 @@ function botStep(t, rng) { rng = resolveRng(t, rng);
     if (bot) {
       const give = styleOf(bot.seat)==='old'
         ? bot.hand.slice().sort((a,b)=>(CARDS[a].value||0)-(CARDS[b].value||0))[0]
-        : botGiveCard(t, bot.seat);
+        : (styleOf(bot.seat)==='lehrling' && rng() < 0.45)
+          ? bot.hand[Math.floor(rng()*bot.hand.length)] // Lehrling gibt planlos ab
+          : botGiveCard(t, bot.seat, styleOf(bot.seat));
       jongleurPass(t,bot.seat,give); return true;
     }
   }
@@ -1277,7 +1532,7 @@ function viewFor(t, seat) {
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,
       choices: t.pending.choices ? Object.keys(t.pending.choices).map(Number) : undefined } : null,
     trick: t.trick, lastTrick:t.lastTrick, trickHistory:t.trickHistory || [], emotes:t.emotes || [],
-    daily:!!t.daily, dailyDate:t.dailyDate || null, rematchId:t.rematchId || null, series:t.series || null,
+    daily:!!t.daily, dailyDate:t.dailyDate || null, dev:!!t.dev, rematchId:t.rematchId || null, series:t.series || null,
     rankingAward: t.rankingAward || null, achievementAward:t.achievementAward || null, dailyAward:t.dailyAward || null, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
     legal: seat!==null ? legalCards(t,seat) : [],
     players: t.players.map(p=>({

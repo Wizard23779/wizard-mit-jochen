@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SHADOWTRICK Dev-Test (Entwickler-Werkzeug)</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:#14100c; color:#e8e3d5; }
+  header { padding:14px 16px 8px; }
+  h1 { font-size:22px; margin:0 0 4px; color:#e6c877; }
+  .sub { color:#b8a888; font-size:14px; max-width:720px; }
+  .warn { display:inline-block; margin-top:8px; padding:4px 10px; border:1px solid #e6c877;
+    border-radius:999px; color:#e6c877; font-size:13px; }
+  main { padding:8px 16px 40px; max-width:980px; margin:0 auto; }
+  h2 { font-size:17px; color:#e6c877; margin:20px 0 8px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(104px,1fr)); gap:10px; }
+  .pick { background:#1e1811; border:2px solid #3a2f1e; border-radius:10px; padding:6px;
+    cursor:pointer; text-align:center; color:#e8e3d5; font:inherit; }
+  .pick img { width:100%; border-radius:6px; display:block; }
+  .pick span { display:block; font-size:13px; margin-top:5px; }
+  .pick.sel { border-color:#e6c877; box-shadow:0 0 0 2px #e6c87755; }
+  .row { display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin:12px 0; }
+  label { font-size:14px; color:#b8a888; display:block; }
+  select, button.act { font:inherit; font-size:16px; padding:9px 12px; border-radius:8px;
+    background:#241c11; color:#e8e3d5; border:1px solid #57471f; }
+  button.act { cursor:pointer; background:#3a2c10; border-color:#e6c877; color:#ffe9a8; font-weight:600; }
+  button.act:disabled { opacity:.45; cursor:default; }
+  button.ghost { background:#241c11; border-color:#57471f; color:#e8e3d5; font-weight:400; }
+  .hint { font-size:13px; color:#b8a888; }
+  #err { color:#ff9c8a; min-height:20px; font-size:14px; }
+  /* Spielansicht */
+  #game { display:none; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; background:#1e1811;
+    border:1px solid #3a2f1e; border-radius:10px; padding:10px 12px; font-size:15px; }
+  .bar b { color:#e6c877; }
+  .players { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:8px; margin:12px 0; }
+  .pl { background:#1e1811; border:2px solid #3a2f1e; border-radius:10px; padding:8px 10px; font-size:14px; }
+  .pl.turn { border-color:#e6c877; }
+  .pl.me { background:#26200f; }
+  .pl .nm { font-weight:700; font-size:15px; }
+  .badge { font-size:11px; background:#57471f; border-radius:4px; padding:1px 5px; margin-left:4px; }
+  .trick { display:flex; gap:10px; flex-wrap:wrap; min-height:96px; background:#191410;
+    border:1px dashed #3a2f1e; border-radius:10px; padding:10px; align-items:flex-start; }
+  .slot { text-align:center; font-size:12px; color:#b8a888; width:72px; }
+  .slot img, .hand img { width:72px; border-radius:6px; display:block; }
+  .slot.win img { outline:3px solid #e6c877; }
+  .hand { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .hand button { background:none; border:none; padding:0; cursor:pointer; }
+  .hand button img { width:76px; }
+  .hand button.legal img { outline:3px solid #7fae5a; }
+  .hand button.dim { opacity:.45; cursor:default; }
+  .hand button.selc img { outline:3px solid #e6c877; }
+  .choices { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
+  .choices button { font:inherit; font-size:16px; padding:10px 14px; border-radius:8px; cursor:pointer;
+    background:#241c11; color:#e8e3d5; border:1px solid #57471f; }
+  .choices button:hover { border-color:#e6c877; }
+  .bidrow button { min-width:48px; }
+  .bidrow button:disabled { opacity:.35; cursor:default; }
+  #log { list-style:none; margin:8px 0; padding:0; font-size:14px; }
+  #log li { padding:5px 8px; border-bottom:1px solid #2a2115; }
+  #log li.big { color:#ffe9a8; font-weight:600; }
+  table.scores { border-collapse:collapse; font-size:15px; }
+  table.scores td, table.scores th { border:1px solid #3a2f1e; padding:5px 10px; text-align:left; }
+  a { color:#7a9cc6; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛠 SHADOWTRICK Dev-Test</h1>
+  <div class="sub">Entwickler-Werkzeug zum Prüfen einzelner Karten – nicht Teil des Spiels,
+    kein Menüpunkt in der App. Jede Testrunde läuft über die echte Engine, aber das Austeilen
+    ist gesteuert: Die gewählte Karte landet sicher auf deiner Hand, der Trumpf ist vorgebbar.
+    Gespielt wird gegen einfache Bots.</div>
+  <span class="warn">⚠ Dev-Spiele werden nicht gewertet – keine Rangliste, keine Liga, keine EP, keine Erfolge.</span>
+</header>
+<main>
+  <!-- Auswahl -->
+  <section id="setup">
+    <h2>1. Karte wählen</h2>
+    <div class="grid" id="picker"></div>
+    <h2>2. Test einstellen</h2>
+    <div class="row">
+      <div><label for="sel-trump">Trumpf-Vorgabe</label>
+        <select id="sel-trump">
+          <option value="zufall">Zufall (wie aufgedeckt)</option>
+          <option value="rot">Rot</option>
+          <option value="blau">Blau</option>
+          <option value="gruen">Grün</option>
+          <option value="gelb">Gelb</option>
+          <option value="keiner">Kein Trumpf</option>
+        </select></div>
+      <div><label for="sel-cards">Karten pro Spieler</label>
+        <select id="sel-cards">
+          <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
+          <option selected>6</option><option>7</option><option>8</option><option>9</option>
+          <option>10</option><option>11</option><option>12</option>
+        </select></div>
+      <div><label for="sel-players">Spielerzahl (mit Bots)</label>
+        <select id="sel-players">
+          <option>3</option><option selected>4</option><option>5</option><option>6</option>
+        </select></div>
+      <div><label for="sel-diff">Bot-Stärke</label>
+        <select id="sel-diff">
+          <option value="lehrling" selected>Lehrling (einfach)</option>
+          <option value="schatten">Aufsteiger</option>
+          <option value="bannkreis">Bannkreis-Meister</option>
+        </select></div>
+      <button class="act" id="btn-start">▶ Test starten</button>
+    </div>
+    <div class="hint" id="setup-hint"></div>
+    <div id="err"></div>
+  </section>
+
+  <!-- Laufendes Testspiel -->
+  <section id="game">
+    <div class="row" style="margin-top:0">
+      <div><label for="quick-card">Nächste Karte</label><select id="quick-card"></select></div>
+      <button class="act" id="btn-quick">↻ Neue Testrunde starten</button>
+      <button class="act ghost" id="btn-back">← Zur Auswahl</button>
+    </div>
+    <div class="bar" id="statusbar"></div>
+    <div class="players" id="players"></div>
+    <h2>Stich</h2>
+    <div class="trick" id="trick"></div>
+    <div class="choices" id="choices"></div>
+    <h2>Deine Hand <span class="hint" id="hand-hint"></span></h2>
+    <div class="hand" id="hand"></div>
+    <h2>Ansagen</h2>
+    <ul id="log"></ul>
+    <div id="result"></div>
+  </section>
+  <p class="hint" style="margin-top:28px"><a href="/">Zum echten Spiel</a> (diese Seite ist nur das Prüf-Werkzeug)</p>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const SUIT_LABEL = { rot:'Rot', blau:'Blau', gruen:'Grün', gelb:'Gelb' };
+const CARD_IMG_RENAMED = { 'sonder-drache':'sonder-drache-v2', 'sonder-fee':'sonder-fee-v2',
+  'sonder-bombe':'sonder-bombe-v2', 'sonder-werwolf':'sonder-werwolf-v2',
+  'sonder-jongleur':'sonder-jongleur-v2', 'sonder-wolke':'sonder-wolke-v2',
+  'sonder-gestaltenwandler':'sonder-gestaltenwandler-v3',
+  'sonder-bluttrinker':'sonder-bluttrinker-v2', 'sonder-fluchweberin':'sonder-fluchweberin-v2' };
+const cardImg = id => `/cards/${CARD_IMG_RENAMED[id] || id.replace(/-narr$/,'-gaukler').replace(/-zauberer$/,'-magier')}.webp`;
+let CARDS = {}, TEST_CARDS = [];
+let game = null;           // { tableId, token }
+let state = null;          // letzte Server-Ansicht (Sitz 0)
+let lastEventId = 0;
+let pollTimer = null;
+let pendingPlay = null;    // Karte, für die noch eine Auswahl (Farbe/Form) offen ist
+let diebTarget = null;     // gewähltes Dieb-Ziel, Karte zum Abgeben folgt per Hand-Klick
+
+function cardLabel(id) {
+  const c = CARDS[id]; if (!c) return id;
+  if (c.kind === 'suit') return `${SUIT_LABEL[c.suit]} ${c.value} (${c.name})`;
+  return c.name;
+}
+function err(msg) { $('err').textContent = msg || ''; const g = $('game-err'); if (g) g.textContent = msg || ''; }
+async function api(path, body) {
+  const r = await fetch(path, body ? { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) }
+    : undefined);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+async function act(type, extra = {}) {
+  try {
+    state = await api(`/api/tables/${game.tableId}/action`, { token: game.token, type, ...extra });
+    render();
+  } catch (e) { showGameErr(e.message); }
+}
+function showGameErr(msg) {
+  let el = $('game-err');
+  if (!el) { el = document.createElement('div'); el.id = 'game-err'; el.style.cssText = 'color:#ff9c8a;min-height:20px;font-size:14px;margin-top:8px'; $('game').appendChild(el); }
+  el.textContent = msg || '';
+}
+
+// --- Auswahl ---
+function settings() {
+  return {
+    cardId: (TEST_CARDS.find(c => c.sel) || {}).id || 'sonder-drache',
+    trump: $('sel-trump').value, cards: +$('sel-cards').value,
+    playerCount: +$('sel-players').value, difficulty: $('sel-diff').value,
+  };
+}
+function renderPicker() {
+  $('picker').innerHTML = TEST_CARDS.map((c, i) =>
+    `<button class="pick ${c.sel ? 'sel' : ''}" data-i="${i}"><img src="${cardImg(c.id)}" alt=""><span>${c.label}</span></button>`).join('');
+  $('picker').querySelectorAll('.pick').forEach(b => b.onclick = () => {
+    TEST_CARDS.forEach(c => c.sel = false);
+    TEST_CARDS[+b.dataset.i].sel = true;
+    renderPicker(); renderQuick(); updateSetupHint();
+  });
+  renderQuick(); updateSetupHint();
+}
+function renderQuick() {
+  $('quick-card').innerHTML = TEST_CARDS.map(c =>
+    `<option value="${c.id}" ${c.sel ? 'selected' : ''}>${c.label}</option>`).join('');
+}
+function updateSetupHint() {
+  const s = settings();
+  $('setup-hint').textContent = s.cardId === 'sonder-werwolf'
+    ? 'Mondbestie: Du bekommst sie auf die Hand, tauschst mit der Trumpfkarte und bestimmst den Trumpf selbst – die Trumpf-Vorgabe gilt dann nicht.'
+    : '';
+}
+async function startTest(cardId) {
+  const s = settings();
+  if (cardId) s.cardId = cardId;
+  try {
+    game = await api('/api/dev/start', s);
+    lastEventId = 0; pendingPlay = null; diebTarget = null;
+    $('log').innerHTML = ''; $('result').innerHTML = '';
+    $('setup').style.display = 'none'; $('game').style.display = 'block';
+    showGameErr('');
+    await poll();
+    clearInterval(pollTimer);
+    pollTimer = setInterval(poll, 500);
+  } catch (e) { err(e.message); }
+}
+async function poll() {
+  if (!game) return;
+  try {
+    state = await api('/api/tables/' + game.tableId + '?token=' + game.token);
+    render();
+  } catch (e) {
+    clearInterval(pollTimer);
+    showGameErr('Testspiel nicht mehr da – einfach eine neue Testrunde starten.');
+  }
+}
+
+// --- Spielansicht ---
+function playerName(seat) { const p = state.players[seat]; return p ? p.name : ('Sitz ' + seat); }
+function render() {
+  if (!state) return;
+  const me = state.players[0];
+  const trumpText = state.trump ? SUIT_LABEL[state.trump]
+    : (state.trumpCard ? 'kein Trumpf' : '–');
+  const bidSum = state.players.reduce((s, p) => s + (p.bid || 0), 0);
+  $('statusbar').innerHTML =
+    `<span>Karte: <b>${cardLabel((TEST_CARDS.find(c => c.sel) || {}).id || '')}</b></span>` +
+    `<span>Trumpf: <b>${trumpText}</b>${state.trumpCard ? ` <img src="${cardImg(state.trumpCard)}" style="width:26px;vertical-align:middle;border-radius:3px" alt="">` : ''}</span>` +
+    `<span>Phase: <b>${state.phase}</b></span>` +
+    `<span>Ansagen: <b>${bidSum}</b> von ${state.cardsThisRound}</span>` +
+    `<span>Deine Punkte: <b>${me.score}</b></span>`;
+  $('players').innerHTML = state.players.map(p => {
+    const badges = [
+      p.seat === state.dealer ? '<span class="badge">GEBER</span>' : '',
+      p.seat === state.leader ? '<span class="badge">START</span>' : '',
+      p.isBot ? '<span class="badge">BOT</span>' : '',
+    ].join('');
+    return `<div class="pl ${p.seat === state.current && state.phase !== 'gameEnd' ? 'turn' : ''} ${p.seat === 0 ? 'me' : ''}">
+      <div class="nm">${p.name}${badges}</div>
+      <div>Ansage: ${p.bid === null ? '–' : p.bid} · Stiche: ${p.tricks} · Punkte: ${p.score}</div>
+      <div class="hint">${p.handCount} Karten</div></div>`;
+  }).join('');
+  const winner = state.lastTrick && state.phase !== 'playing' ? state.lastTrick.winner : null;
+  $('trick').innerHTML = state.trick.length
+    ? state.trick.map(pl => `<div class="slot ${winner === pl.seat ? 'win' : ''}">
+        <img src="${cardImg(pl.cardId)}" alt="">${playerName(pl.seat)}<br>${cardLabel(pl.cardId)}${pl.choice && SUIT_LABEL[pl.choice] ? ' · ' + SUIT_LABEL[pl.choice] : ''}${pl.choice === 'zauberer' ? ' · Magier' : ''}${pl.choice === 'narr' ? ' · Gaukler' : ''}</div>`).join('')
+    : '<span class="hint">Noch keine Karte im Stich.</span>';
+  // Ansagen-Log
+  const fresh = (state.events || []).filter(ev => ev.id > lastEventId);
+  for (const ev of fresh) {
+    lastEventId = Math.max(lastEventId, ev.id);
+    const li = document.createElement('li');
+    if (ev.big) li.className = 'big';
+    li.textContent = ev.text;
+    $('log').prepend(li);
+  }
+  while ($('log').children.length > 40) $('log').lastChild.remove();
+  renderHand(); renderChoices(); renderResult();
+}
+function renderHand() {
+  const me = state.players[0];
+  const myTurnPlay = state.phase === 'playing' && state.current === 0;
+  $('hand-hint').textContent = state.phase === 'diebChoice' && state.pending.seat === 0
+    ? '– Dieb: erst Ziel wählen, dann die Karte antippen, die du abgibst'
+    : state.phase === 'jongleurPass' ? '– Klingentänzer: Karte antippen zum Weitergeben' : '';
+  $('hand').innerHTML = (me.hand || []).map(id => {
+    const legal = state.legal.includes(id);
+    const cls = myTurnPlay ? (legal ? 'legal' : 'dim') : '';
+    const sel = pendingPlay === id ? 'selc' : '';
+    return `<button class="${cls} ${sel}" data-card="${id}" title="${cardLabel(id)}"><img src="${cardImg(id)}" alt="${cardLabel(id)}"></button>`;
+  }).join('');
+  $('hand').querySelectorAll('button').forEach(b => b.onclick = () => onHandCard(b.dataset.card));
+}
+function onHandCard(cardId) {
+  if (state.phase === 'diebChoice' && state.pending.seat === 0) {
+    if (diebTarget === null) { showGameErr('Erst ein Tausch-Ziel wählen, dann die Karte zum Abgeben antippen.'); return; }
+    showGameErr(''); act('dieb', { target: diebTarget, giveCardId: cardId }); diebTarget = null; return;
+  }
+  if (state.phase === 'jongleurPass') {
+    if ((state.pending.choices || []).includes(0)) return;
+    act('jongleur', { cardId }); return;
+  }
+  if (state.phase !== 'playing' || state.current !== 0) return;
+  if (!state.legal.includes(cardId)) { showGameErr('Diese Karte geht gerade nicht (Farbe bekennen).'); return; }
+  showGameErr('');
+  const c = CARDS[cardId];
+  if (c.special === 'gestaltenwandler') { pendingPlay = cardId; renderHand(); renderChoices(); return; }
+  if (c.special === 'jongleur' || c.special === 'wolke' || c.special === 'farbwechsel'
+      || (c.special === 'bannkreis' && !state.trump)) { pendingPlay = cardId; renderHand(); renderChoices(); return; }
+  act('play', { cardId });
+}
+function suitButtons(exclude) {
+  return Object.keys(SUIT_LABEL).filter(s => s !== exclude)
+    .map(s => `<button data-suit="${s}">${SUIT_LABEL[s]}</button>`).join('');
+}
+function renderChoices() {
+  const box = $('choices'); box.innerHTML = '';
+  const p = state.pending;
+  if (pendingPlay) {
+    const c = CARDS[pendingPlay];
+    if (c.special === 'gestaltenwandler') {
+      box.innerHTML = `<span>Doppelgänger spielen als:</span>
+        <button data-form="zauberer">Magier</button><button data-form="narr">Gaukler</button>
+        <button data-cancel="1">Abbrechen</button>`;
+      box.querySelectorAll('[data-form]').forEach(b => b.onclick = () => { const id = pendingPlay; pendingPlay = null; act('play', { cardId: id, choice: b.dataset.form }); });
+    } else {
+      box.innerHTML = `<span>Farbe für ${c.name} wählen:</span>` +
+        suitButtons(c.special === 'farbwechsel' ? state.trump : null) +
+        `<button data-cancel="1">Abbrechen</button>`;
+      box.querySelectorAll('[data-suit]').forEach(b => b.onclick = () => { const id = pendingPlay; pendingPlay = null; act('play', { cardId: id, choice: b.dataset.suit }); });
+    }
+    box.querySelector('[data-cancel]').onclick = () => { pendingPlay = null; renderHand(); renderChoices(); };
+    return;
+  }
+  if (state.phase === 'trumpChoice' && p && p.seat === 0) {
+    box.innerHTML = `<span>Trumpf bestimmen:</span>` + suitButtons(null) +
+      (p.reason === 'werwolf' ? `<button data-suit="none">Kein Trumpf</button>` : '');
+    box.querySelectorAll('[data-suit]').forEach(b => b.onclick = () => act('chooseTrump', { suit: b.dataset.suit }));
+    return;
+  }
+  if (state.phase === 'bidding' && state.current === 0 && state.players[0].bid === null) {
+    let btns = '';
+    for (let n = 0; n <= state.cardsThisRound; n++)
+      btns += `<button data-bid="${n}" ${n === state.forbiddenBid ? 'disabled title="Geht nicht: Ansagen dürfen nicht genau aufgehen"' : ''}>${n}</button>`;
+    box.innerHTML = `<span>Deine Ansage:</span><span class="bidrow" style="display:flex;gap:8px;flex-wrap:wrap">${btns}</span>`;
+    box.querySelectorAll('[data-bid]').forEach(b => b.onclick = () => act('bid', { n: +b.dataset.bid }));
+    return;
+  }
+  if (state.phase === 'diebChoice' && p && p.seat === 0) {
+    box.innerHTML = `<span>Dieb – Tausch-Ziel wählen:</span>` + state.players
+      .filter(x => x.seat !== 0 && x.handCount > 0)
+      .map(x => `<button data-target="${x.seat}" ${diebTarget === x.seat ? 'style="border-color:#e6c877"' : ''}>${x.name}</button>`).join('');
+    box.querySelectorAll('[data-target]').forEach(b => b.onclick = () => { diebTarget = +b.dataset.target; renderChoices(); });
+    return;
+  }
+  if (state.phase === 'wolkeChoice' && p && p.seat === 0) {
+    box.innerHTML = `<span>Sturmwirbel – deine Ansage ändern:</span>
+      <button data-delta="1">+1</button><button data-delta="-1">−1</button>`;
+    box.querySelectorAll('[data-delta]').forEach(b => b.onclick = () => act('wolke', { delta: +b.dataset.delta }));
+    return;
+  }
+  if (state.phase === 'trickEnd') {
+    box.innerHTML = `<button data-collect="1">Stich einsammeln</button>`;
+    box.querySelector('[data-collect]').onclick = () => act('collect');
+    return;
+  }
+  if (state.phase === 'jongleurPass') {
+    const done = (p && p.choices) || [];
+    box.innerHTML = `<span class="hint">Klingentänzer: Weitergeben läuft – schon abgegeben: ${done.map(s => playerName(s)).join(', ') || 'niemand'}.</span>`;
+    return;
+  }
+}
+function renderResult() {
+  const box = $('result');
+  if (state.phase !== 'gameEnd') { box.innerHTML = ''; return; }
+  const rows = state.players.map(p => `<tr><td>${p.name}</td><td>${p.bid}</td><td>${p.tricks}</td><td>${p.score}</td></tr>`).join('');
+  const idx = TEST_CARDS.findIndex(c => c.sel);
+  const next = TEST_CARDS[(idx + 1) % TEST_CARDS.length];
+  box.innerHTML = `<h2>Testrunde fertig</h2>
+    <table class="scores"><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Punkte</th></tr>${rows}</table>
+    <div class="row">
+      <button class="act" id="btn-again">🔁 Gleiche Karte nochmal</button>
+      <button class="act" id="btn-next">🎴 Nächste Karte: ${next.label}</button>
+      <button class="act ghost" id="btn-tosetup">← Zur Auswahl</button>
+    </div>`;
+  $('btn-again').onclick = () => startTest();
+  $('btn-next').onclick = () => {
+    TEST_CARDS.forEach(c => c.sel = false); next.sel = true;
+    renderPicker(); startTest(next.id);
+  };
+  $('btn-tosetup').onclick = backToSetup;
+}
+function backToSetup() {
+  clearInterval(pollTimer); game = null; state = null;
+  $('game').style.display = 'none'; $('setup').style.display = 'block';
+}
+$('btn-start').onclick = () => startTest();
+$('btn-quick').onclick = () => startTest($('quick-card').value);
+$('quick-card').onchange = () => {
+  TEST_CARDS.forEach(c => c.sel = c.id === $('quick-card').value);
+  renderPicker();
+};
+$('btn-back').onclick = backToSetup;
+$('sel-trump').onchange = updateSetupHint;
+
+(async () => {
+  try {
+    CARDS = await api('/cards.json');
+    const list = await api('/api/dev/cards');
+    TEST_CARDS = list.cards.map(c => ({ ...c, sel: c.id === 'sonder-drache' }));
+    renderPicker();
+  } catch (e) { err('Laden fehlgeschlagen: ' + e.message); }
+})();
+</script>
+</body>
+</html>

@@ -21,7 +21,8 @@ function rng(seed) { let s = seed; return () => (s = (s * 1103515245 + 12345) % 
     } else if (t.phase === 'playing') {
       const legal = E.legalCards(t, t.current);
       const id = legal[0], c = E.CARDS[id];
-      const choice = ['jongleur','wolke','farbwechsel'].includes(c.special) ? 'blau'
+      const choice = c.special === 'farbwechsel' ? (['rot','gruen','gelb','blau'].find(s => s !== t.trump) || 'rot')
+        : ['jongleur','wolke'].includes(c.special) ? 'blau'
         : c.special === 'gestaltenwandler' ? 'zauberer' : null;
       E.playCard(t, t.current, id, choice, r);
     } else if (t.phase === 'diebChoice') {
@@ -487,6 +488,42 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(fw.cardId,'sonder-farbwechsel'); assert.strictEqual(fw.choice,'blau','Farbwechsel auf eigene Stärke');
   console.log('OK Bot-Entscheidungen: ducken, billig gewinnen, Bannkreis, Bombe, Farbwechsel');
 }
+{ // Bots verbessert (Deal): Abgabe verschenkt keine Premium-Karten mehr,
+  // Bluttrinker-Absaugen und Großmagier-Wertung werden ausgenutzt.
+  function passScen(hand, bid, tricks, difficulty) {
+    const t = E.createTable({ playerCount: 3, hostToken: 'h', difficulty });
+    t.phase='jongleurPass'; t.round=5; t.trump='gruen'; t.pending={type:'jongleur',choices:{}};
+    t.players.forEach((p,i)=>{ p.claimed=true; p.isBot=true; p.bid=bid; p.tricks=tricks;
+      p.hand = i===0 ? [...hand] : ['rot-02','blau-03','gelb-04']; });
+    const before = [...t.players[0].hand];
+    for (let k=0;k<3;k++) E.botStep(t, rng(3));
+    return before.find(id => !t.players[0].hand.includes(id));
+  }
+  // Ansage offen: Magier/Urwyrm/13er bleiben, wertlose Karte geht raus
+  assert.strictEqual(passScen(['rot-zauberer','blau-02','gelb-03'], 1, 0, 'bannkreis'), 'blau-02', 'Meister verschenkt keinen Magier');
+  assert.strictEqual(passScen(['sonder-drache','blau-02','gelb-03'], 1, 0, 'bannkreis'), 'blau-02', 'Meister verschenkt keinen Urwyrm');
+  assert.strictEqual(passScen(['rot-13','blau-02','gelb-03'], 1, 0, 'schatten'), 'blau-02', 'Aufsteiger verschenkt keine 13');
+  // Ansage 0 schon erfüllt: gefährliche Gewinnkarte gezielt loswerden
+  assert.strictEqual(passScen(['rot-zauberer','blau-02','gelb-03'], 0, 0, 'bannkreis'), 'rot-zauberer', 'Meister wird Zwangsgewinner bei Ansage 0 los');
+  // Bluttrinker: Stich geht an Gegner, aber der abgesaugte Stich zählt –
+  // wer noch einen Stich braucht, spielt ihn statt einer wertlosen Karte.
+  function playScen(hands, trick, bids, tricks, trump, opts={}) {
+    const t = E.createTable({ playerCount: hands.length, hostToken: 'h', ...opts });
+    t.phase='playing'; t.round=5; t.trump=trump; t.current=hands.length-1; t.leader=0;
+    t.players.forEach((p,i)=>{ p.claimed=true; p.isBot=true; p.hand=[...hands[i]]; p.bid=bids[i]; p.tricks=tricks[i]; });
+    t.trick=trick; t.playedCards=trick.map(x=>x.cardId);
+    return t;
+  }
+  let bt = playScen([['blau-02'],['blau-03'],['sonder-bluttrinker','blau-04']],
+    [{seat:0,cardId:'rot-13'},{seat:1,cardId:'gruen-13'}], [1,1,1], [0,0,0], 'gruen', { difficulty:'bannkreis' });
+  assert.strictEqual(E.botPlay(bt, 2, rng(1), 'bannkreis').cardId, 'sonder-bluttrinker', 'Bluttrinker saugt Stich ab statt wertlos abzuwerfen');
+  // Großmagier: Magier schlägt den Urwyrm – Meister nutzt das, wenn der
+  // Stich gebraucht wird (normal wäre der Magier hier verschwendet).
+  let gm = playScen([['blau-02'],['blau-03'],['rot-zauberer','rot-02']],
+    [{seat:0,cardId:'sonder-drache'},{seat:1,cardId:'rot-03'}], [1,0,1], [0,0,0], 'gruen', { difficulty:'bannkreis', grossmagier:true });
+  assert.strictEqual(E.botPlay(gm, 2, rng(1), 'bannkreis').cardId, 'rot-zauberer', 'Großmagier: Magier gegen Urwyrm');
+  console.log('OK Bot-Verbesserungen: Abgabe, Bluttrinker-Absaugen, Großmagier');
+}
 { // Bot-Ansage Runde 1 (Stirn-Karten, Hauskonvention Dennis): standardmäßig 1,
   // außer sichtbar gute Karten an anderen Stirnen oder +1/−1 verbietet die 1.
   function bidScen(hands, seat, bids = [null,null,null,null], leader = 0) {
@@ -936,18 +973,22 @@ function scenario(hands, plays, trump='rot') {
   const compare = (a,b,games) => {
     const agg={}, n={};
     for (let g=0; g<games; g++) {
-      const levels = g%2 ? [a,b,a,b] : [b,a,b,a];
+      // Sitzrotation: Jede Stufe sitzt gleich oft auf jedem Platz – ohne
+      // Rotation korreliert die feste Sitzfolge mit dem Seed-Strom und
+      // verzerrt den Vergleich (gemessen bis zu ±10 Punkte Schein-Differenz).
+      const base = [a,b,a,b];
+      const levels = base.map((_,i) => base[(i+g)%4]);
       for (const res of playSim(levels, 1000+g*17)) { agg[res.level]=(agg[res.level]||0)+res.score; n[res.level]=(n[res.level]||0)+1; }
     }
     return [agg[a]/n[a], agg[b]/n[b]];
   };
-  const [profi, schatten] = compare('bannkreis','schatten',60);
-  const [schatten2, lehrling] = compare('schatten','lehrling',60);
-  console.log(`OK Schwierigkeit: Bannkreis-Meister Ø ${profi.toFixed(1)} vs Aufsteiger Ø ${schatten.toFixed(1)}; Aufsteiger Ø ${schatten2.toFixed(1)} vs Lehrling Ø ${lehrling.toFixed(1)} (je 60 Spiele)`);
-  // Marge neu kalibriert: Seit der Farbwechsel den aktuellen Trumpf nicht
-  // mehr erneut wählen darf (Dennis-Regel), ist die Karte für alle Bots
-  // schwächer und der Profi-Vorsprung kleiner – er muss aber vorn bleiben.
-  assert.ok(profi > schatten, 'Bannkreis-Meister muss stärker sein');
+  const [profi, schatten] = compare('bannkreis','schatten',80);
+  const [schatten2, lehrling] = compare('schatten','lehrling',80);
+  console.log(`OK Schwierigkeit: Bannkreis-Meister Ø ${profi.toFixed(1)} vs Aufsteiger Ø ${schatten.toFixed(1)}; Aufsteiger Ø ${schatten2.toFixed(1)} vs Lehrling Ø ${lehrling.toFixed(1)} (je 80 Spiele)`);
+  // Marge kalibriert aus größeren Läufen mit Sitzrotation (150 Spiele,
+  // vier unabhängige Seed-Basen): Meister +8 bis +12 vor Aufsteiger,
+  // Aufsteiger ~+35 vor Lehrling. Test-Marge bewusst darunter angesetzt.
+  assert.ok(profi > schatten + 4, 'Bannkreis-Meister muss deutlich stärker sein');
   assert.ok(schatten2 > lehrling + 8, 'Lehrling muss messbar schwächer sein');
   console.log('OK Tutorial + Schwierigkeitsgrade');
 }

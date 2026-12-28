@@ -48,7 +48,7 @@ let saveTimer = null;
 function saveStateNow() {
   if (!STATE_FILE) return;
   try {
-    const data = [...tables.values()].map(t => {
+    const data = [...tables.values()].filter(t => !t.dev).map(t => {
       const copy = { ...t };
       delete copy._timer; delete copy._timerKind; delete copy._botErrors;
       return copy;
@@ -326,7 +326,7 @@ function lobbyPayload(profileId = '', opts = {}) {
   // Schritte aktualisieren lastSeen nicht, ein verlassenes Bot-Spiel
   // verschwindet also nach 90 s aus der Online-Zahl.
   const activeTables = [...tables.values()]
-    .filter(t => t.phase !== 'gameEnd'
+    .filter(t => !t.dev && t.phase !== 'gameEnd'
       && now - (t.lastSeen || 0) < GAME_ONLINE_TTL_MS
       && (t.players || []).some(p => p.claimed && !p.isBot));
   const data = R.lobbyData(ranking, profileId, now);
@@ -389,6 +389,9 @@ function recordSeries(t) {
   }
 }
 function maybeRecordRanking(t) {
+  // Entwickler-Testspiele (Dev-Tool) werden NIE gewertet: keine
+  // Rangliste, keine Liga-Punkte, keine EP, keine Erfolge.
+  if (t.dev) return null;
   recordSeries(t);
   const award = R.recordGame(ranking, t);
   if (award) {
@@ -434,6 +437,9 @@ const TRICK_PAUSE_MS = +process.env.SHADOWTRICK_TRICK_PAUSE_MS || (FAST ? BOT_MS
 // Schwierigkeit steuert auch das Tempo: Lehrling (und Tutorial)
 // deutlich gemütlicher, Bannkreis-Meister einen Tick flotter.
 function pace(t) {
+  // Dev-Testspiele laufen flott durch: Karten sollen schnell nacheinander
+  // prüfbar sein, ohne die langen Lese-Pausen des echten Spiels.
+  if (t.dev) return { card: 150, trick: 250, collect: 500, announce: 0.08, delayFactor: 0.08 };
   if (FAST) return { card: CARD_PAUSE_MS, trick: TRICK_PAUSE_MS, collect: BOT_MS, announce: 1, delayFactor: 1 };
   let base;
   if (t.difficulty === 'lehrling' || t.tutorial)
@@ -498,6 +504,7 @@ function announceWait(t, beforeSeq) {
   return Math.max(BOT_MS, sum + Object.values(groups).reduce((a,b)=>a+b,0));
 }
 function holdForAnnouncements(t, beforeSeq) {
+  if (t.dev) return 0; // Dev-Test: Ansagen nicht abwarten, Bots ziehen sofort weiter
   const wait = announceWait(t, beforeSeq);
   if (!FAST && t.eventSeq > beforeSeq) t._holdUntil = Date.now() + wait;
   return wait;
@@ -560,7 +567,8 @@ function schedule(t) {
   };
   // Erster Schritt: bei laufender Stichende-Pause genau bis zu deren Ende
   // warten (wichtig nach Pause/Weiter), sonst ruhiger Anlauf.
-  const firstDelay = t.phase === 'trickPause' && t._trickPauseUntil
+  const firstDelay = t.dev ? 80
+    : t.phase === 'trickPause' && t._trickPauseUntil
     ? Math.max(30, t._trickPauseUntil - Date.now())
     : (FAST ? BOT_MS : 900);
   arm(step, firstDelay, 'step');
@@ -570,7 +578,7 @@ function schedule(t) {
 function openGamesList() {
   const now = Date.now();
   return [...tables.values()]
-    .filter(t => t.phase === 'lobby' && now - (t.lastSeen || 0) < 30 * 60e3
+    .filter(t => !t.dev && t.phase === 'lobby' && now - (t.lastSeen || 0) < 30 * 60e3
       && (t.players || []).some(p => p.claimed && !p.isBot))
     .map(t => {
       const host = (t.players || [])[0] || {};
@@ -604,6 +612,88 @@ function pruneInvites() {
   if (ranking.invites.length !== before) saveRanking();
   return ranking.invites;
 }
+// --- Entwickler-Testspiele (nur über die separate Seite /dev-test.html) ---
+// Reines Prüf-Werkzeug, kein Teil des echten Spiels: Ein Testspiel läuft
+// über die echte Engine, aber das Austeilen ist gesteuert – die gewählte
+// Karte landet sicher auf der Hand von Sitz 0 (Dennis), der Trumpf kann
+// vorgegeben werden. Dev-Tische sind mit t.dev markiert: Sie werden nie
+// gewertet (siehe maybeRecordRanking), tauchen in keiner Lobby-/Online-
+// Liste auf, werden nicht in die Tisch-Sicherung geschrieben und die
+// Bots ziehen ohne die langen Lese-Pausen des echten Spiels.
+// Fisher-Yates rückwärts: rng-Werte berechnen, die aus der Stapel-
+// Reihenfolge von buildDeck exakt die gewünschte Reihenfolge machen.
+function rngForDeckOrder(initial, target) {
+  const cur = initial.slice();
+  const seq = [];
+  for (let i = cur.length - 1; i > 0; i--) {
+    const m = cur.indexOf(target[i]);
+    seq.push((m + 0.5) / (i + 1));
+    [cur[i], cur[m]] = [cur[m], cur[i]];
+  }
+  let k = 0;
+  return () => (k < seq.length ? seq[k++] : Math.random());
+}
+// Farblose Karten als „Trumpfkarte“ = kein Trumpf (keine Geber-Wahl wie
+// bei Sturmwirbel/Klingentänzer, kein Tausch wie bei der Mondbestie).
+const DEV_NO_TRUMP_CARDS = ['sonder-bombe','sonder-umkehr','sonder-fee','sonder-drache',
+  'sonder-gestaltenwandler','sonder-bannkreis','sonder-nebel','sonder-dieb',
+  'sonder-fluchweberin','sonder-bluttrinker'];
+function createDevGame(b = {}) {
+  const cardId = String(b.cardId || '');
+  const full = E.buildDeck(E.SPECIALS);
+  const target = full.find(c => c.id === cardId);
+  if (!target || !['special', 'zauberer', 'narr'].includes(target.kind))
+    throw new Error('Bitte eine Sonderkarte, einen Magier oder einen Gaukler wählen.');
+  const trumpOpt = ['rot', 'blau', 'gruen', 'gelb', 'keiner', 'zufall'].includes(b.trump) ? b.trump : 'zufall';
+  const playerCount = Math.min(6, Math.max(3, parseInt(b.playerCount, 10) || 4));
+  const maxCards = Math.min(12, Math.floor((full.length - 1) / playerCount));
+  const cards = Math.min(maxCards, Math.max(1, parseInt(b.cards, 10) || 6));
+  const difficulty = ['lehrling', 'schatten', 'bannkreis'].includes(b.difficulty) ? b.difficulty : 'lehrling';
+  // Trumpfkarte festlegen (wird nach dem Austeilen aufgedeckt).
+  let trumpCardId;
+  if (E.SUITS.includes(trumpOpt)) trumpCardId = trumpOpt + '-01';
+  else if (trumpOpt === 'keiner') trumpCardId = DEV_NO_TRUMP_CARDS.find(id => id !== cardId);
+  else { // Zufall: irgendeine übrige Karte, nur nicht die Mondbestie
+    const rest = full.map(c => c.id).filter(id => id !== cardId && id !== 'sonder-werwolf');
+    trumpCardId = rest[Math.floor(Math.random() * rest.length)];
+  }
+  // Austeilen planen: Die Engine teilt vom Stapelende aus (pop), reihum
+  // ab Sitz 0. popOrder[s] ist die Karte, die als s-te vom Stapel geht.
+  const pool = full.map(c => c.id).filter(id => id !== cardId && id !== trumpCardId);
+  let werwolfAside = false;
+  if (cardId !== 'sonder-werwolf') {
+    // Mondbestie bleibt im Reststapel: Sonst tauscht ein Bot mit ihr und
+    // bestimmt den Trumpf – der Test wäre nicht mehr kontrolliert. Nur
+    // wenn sie selbst die Zielkarte ist, bekommt Dennis sie (echter
+    // Mondbestie-Ablauf mit seiner Trumpfwahl).
+    const wi = pool.indexOf('sonder-werwolf');
+    if (wi >= 0) { pool.splice(wi, 1); werwolfAside = true; }
+  }
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  const slots = playerCount * cards;
+  const popOrder = [cardId, ...pool.slice(0, slots - 1), trumpCardId];
+  const leftover = pool.slice(slots - 1);
+  if (werwolfAside) leftover.push('sonder-werwolf');
+  const deckOrder = [...leftover, ...popOrder.slice().reverse()];
+  const rng = rngForDeckOrder(full.map(c => c.id), deckOrder);
+  const hostToken = token();
+  const t = E.createTable({ hostName: 'Dennis (Dev)', hostToken, playerCount,
+    totalRounds: cards, mode: 'custom', specials: E.SPECIALS, difficulty,
+    trumpFirstRound: true, dev: true });
+  // Bots füllen wie in startGame, dann die Runde direkt auf die
+  // gewünschte Kartenzahl setzen (Runde = Kartenzahl pro Spieler).
+  let bi = 0;
+  for (const p of t.players) if (!p.claimed) {
+    const bp = E.BOT_PROFILES[bi++] || { name: `Bot ${p.seat}`, avatar: 'sonder-nebel', title: 'Schattenbot', color: '#b8a888' };
+    p.isBot = true; p.isGuest = false; p.claimed = true; p.name = bp.name;
+    p.avatar = bp.avatar; p.title = bp.title; p.color = bp.color; p.profileId = null;
+  }
+  t.round = cards - 1; t.dealer = -1; t.lastTrick = null;
+  E.nextRound(t, rng);
+  tables.set(t.id, t); touch(t);
+  return { tableId: t.id, token: hostToken, seat: 0 };
+}
+
 function touch(t) {
   t.lastSeen = Date.now();
   saveSoon();
@@ -634,6 +724,19 @@ const server = http.createServer(async (req, res) => {
           seriesGames: b.seriesGames });
         tables.set(t.id, t); touch(t);
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
+      }
+      // Entwickler-Testspiele (nur Dev-Seite /dev-test.html, kein Einstieg
+      // in der normalen App): Kartenliste + gesteuertes Testspiel starten.
+      if (req.method === 'GET' && parts[1] === 'dev' && parts[2] === 'cards' && parts.length === 3) {
+        const cards = E.buildDeck(E.SPECIALS)
+          .filter(c => ['special', 'zauberer', 'narr'].includes(c.kind))
+          .map(c => ({ id: c.id, kind: c.kind, special: c.special || null, suit: c.suit || null,
+            label: c.kind === 'special' ? c.name : `${c.name} ${E.SUIT_LABEL[c.suit]}` }));
+        return json(res, 200, { cards });
+      }
+      if (req.method === 'POST' && parts[1] === 'dev' && parts[2] === 'start' && parts.length === 3) {
+        const b = await readBody(req);
+        return json(res, 200, createDevGame(b));
       }
       if (req.method === 'GET' && parts[1] === 'ranking' && parts.length === 2)
         return json(res, 200, R.leaderboard(ranking, url.searchParams.get('profileId') || ''));
