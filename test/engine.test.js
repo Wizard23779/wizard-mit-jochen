@@ -774,4 +774,81 @@ function scenario(hands, plays, trump='rot') {
   console.log('OK Letzter Stich rundenübergreifend (Runde 1 -> Ansage Runde 2)');
 }
 
+
+// Dieb/Bannkreis/Bluttrinker ohne Trumpf (Dennis, 28.12.): Sie zählen in
+// der aufgespielten Farbe, nicht als farbloser Wert unter der Anspielfarbe.
+{
+  function diebTrick(trump, hands, plays) {
+    const t = E.createTable({ playerCount: hands.length, hostToken: 'h' });
+    t.phase = 'playing'; t.round = 2; t.trump = trump;
+    t.leader = plays[0][0]; t.current = plays[0][0];
+    t.players.forEach((pl, i) => { pl.claimed = true; pl.bid = 0; pl.hand = [...hands[i]]; });
+    for (const [seat, cardId] of plays) {
+      t.current = seat; E.playCard(t, seat, cardId, null, rng(3));
+      if (t.phase === 'diebChoice') {
+        // Mit dem Ausspieler tauschen (hat schon gespielt, Hand ist bekannt).
+        const target = plays[0][0] === seat ? (seat + 1) % hands.length : plays[0][0];
+        E.diebSwap(t, seat, target, t.players[seat].hand[0], rng(3));
+      }
+    }
+    if (t.phase === 'trickPause') E.finishTrick(t);
+    return t;
+  }
+  // Genau Dennis' Lage: Kein Trumpf, Jochen Blau 5, Kalle Dieb, Uwe Grün 1,
+  // Dennis Rot 4 -> Dieb zählt als Blau 7 und gewinnt.
+  const dennis = diebTrick(null,
+    [['blau-05','rot-02'], ['sonder-dieb','gelb-02'], ['gruen-01','gelb-03'], ['rot-04','gelb-04']],
+    [[0,'blau-05'], [1,'sonder-dieb'], [2,'gruen-01'], [3,'rot-04']]);
+  assert.strictEqual(dennis.lastTrick.winner, 1, 'Dieb gewinnt als 7 in der aufgespielten Farbe Blau');
+  assert.ok(dennis.events.some(ev => /7 in der aufgespielten Farbe \(Blau\)/.test(ev.text)),
+    'Ansage nennt aufgespielte Farbe: ' + dennis.events.map(ev=>ev.text).join(' | '));
+
+  // Bannkreis ohne Trumpf: 3 in aufgespielter Farbe schlägt Blau 2 und
+  // fremde hohe Karten, verliert aber gegen Blau 5.
+  const bannWin = scenario([['blau-02'],['sonder-bannkreis'],['gruen-13'],['rot-04']],
+    [[0,'blau-02'],[1,'sonder-bannkreis'],[2,'gruen-13'],[3,'rot-04']], null);
+  assert.strictEqual(bannWin.lastTrick.winner, 1, 'Bannkreis gewinnt als Blau 3');
+  assert.ok(bannWin.events.some(ev => /3 in der aufgespielten Farbe \(Blau\)/.test(ev.text)), 'Bannkreis-Ansage');
+  const bannLose = scenario([['blau-02'],['sonder-bannkreis'],['blau-05'],['rot-04']],
+    [[0,'blau-02'],[1,'sonder-bannkreis'],[2,'blau-05'],[3,'rot-04']], null);
+  assert.strictEqual(bannLose.lastTrick.winner, 2, 'Blau 5 schlägt Bannkreis (Blau 3)');
+
+  // Dieb als Ausspieler ohne Trumpf: 7 ohne Farbe, nächste Zahlenkarte
+  // bestimmt die Farbe; Dieb gewinnt nur ohne höhere Karte dieser Farbe.
+  const diebLead = diebTrick(null,
+    [['sonder-dieb','gelb-02'], ['blau-05','rot-02'], ['gruen-01','gelb-03'], ['rot-04','gelb-04']],
+    [[0,'sonder-dieb'], [1,'blau-05'], [2,'gruen-01'], [3,'rot-04']]);
+  assert.strictEqual(diebLead.lastTrick.winner, 0, 'Dieb-Ausspieler: 7 schlägt Blau 5');
+  assert.ok(diebLead.events.some(ev => /7 ohne Farbe/.test(ev.text)), 'Dieb-Ausspieler-Ansage ohne Farbe');
+  const diebLeadLose = diebTrick(null,
+    [['sonder-dieb','gelb-02'], ['blau-08','rot-02'], ['gruen-01','gelb-03'], ['rot-04','gelb-04']],
+    [[0,'sonder-dieb'], [1,'blau-08'], [2,'gruen-01'], [3,'rot-04']]);
+  assert.strictEqual(diebLeadLose.lastTrick.winner, 1, 'Blau 8 schlägt Dieb-Ausspieler (7 ohne Farbe)');
+  // Farbzwang nach Dieb-Anspiel: erst die nächste Zahlenkarte setzt die Farbe.
+  const follow = E.createTable({ playerCount: 3, hostToken: 'h' });
+  follow.phase = 'playing'; follow.round = 2; follow.trump = null; follow.leader = 0; follow.current = 0;
+  follow.players.forEach((pl, i) => { pl.claimed = true; pl.bid = 0;
+    pl.hand = [['sonder-dieb','gelb-02'], ['blau-05','rot-02'], ['gruen-13','blau-03']][i]; });
+  E.playCard(follow, 0, 'sonder-dieb', null, rng(3));
+  E.diebSwap(follow, 0, 1, 'gelb-02', rng(3));
+  assert.deepStrictEqual(E.legalCards(follow, 1).sort(), ['blau-05','rot-02','gelb-02'].filter(id => follow.players[1].hand.includes(id)).sort(),
+    'nach Dieb-Anspiel ohne Trumpf noch keine Farbe gesetzt');
+  E.playCard(follow, 1, 'blau-05', null, rng(3));
+  assert.deepStrictEqual(E.legalCards(follow, 2), ['blau-03'], 'Blau ist jetzt die Farbe, muss bedient werden');
+
+  // Dieb mit Trumpf wie bisher: 7 in Trumpffarbe schlägt Anspielfarbe.
+  const diebTrump = diebTrick('gruen',
+    [['blau-13','rot-02'], ['sonder-dieb','gelb-02'], ['gruen-02','gelb-03'], ['rot-04','gelb-04']],
+    [[0,'blau-13'], [1,'sonder-dieb'], [2,'gruen-02'], [3,'rot-04']]);
+  assert.strictEqual(diebTrump.lastTrick.winner, 1, 'Dieb gewinnt als Grün 7 (Trumpf)');
+  assert.ok(diebTrump.events.some(ev => /7 in Grün \(Trumpf\)/.test(ev.text)), 'Dieb-Ansage mit Trumpffarbe');
+
+  // Bluttrinker ohne Trumpf analog: 8 in aufgespielter Farbe.
+  const blut = scenario([['blau-05'],['sonder-bluttrinker'],['gruen-13'],['rot-04']],
+    [[0,'blau-05'],[1,'sonder-bluttrinker'],[2,'gruen-13'],[3,'rot-04']], null);
+  assert.strictEqual(blut.lastTrick.winner, 1, 'Bluttrinker gewinnt als Blau 8');
+  assert.ok(blut.events.some(ev => /8 in der aufgespielten Farbe \(Blau\)/.test(ev.text)), 'Bluttrinker-Ansage');
+  console.log('OK Dieb/Bannkreis/Bluttrinker ohne Trumpf = aufgespielte Farbe');
+}
+
 console.log('Alle Engine-Tests bestanden.');

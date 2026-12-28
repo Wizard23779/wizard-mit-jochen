@@ -70,13 +70,13 @@ const CARD_INFO = {
   jongleur:'Jongleur: Wert 7½, Farbe beim Spielen wählen. Danach gibt jeder eine Karte nach links.',
   wolke:'Wolke: Wert 9½, Farbe beim Spielen wählen. Wer den Stich mit der Wolke gewinnt, muss seine Vorhersage um 1 ändern.',
   gestaltenwandler:'Gestaltenwandler: beim Spielen als Magier oder Gaukler ansagen.',
-  bannkreis:'Bannkreis: zählt als 3 in Trumpf und zerstört Magier und Sonderkarten im Stich (außer Farbwechsel).',
+  bannkreis:'Bannkreis: zählt als 3 in Trumpf, ohne Trumpf als 3 in der aufgespielten Farbe, und zerstört Magier und Sonderkarten im Stich (außer Farbwechsel).',
   umkehr:'Umkehr: der erste Gaukler im Stich gewinnt alles.',
   farbwechsel:'Farbwechsel: neue Trumpffarbe bestimmen, gilt sofort und rückwirkend.',
   nebel:'Nebel: der Stich bleibt liegen, wer den nächsten gewinnt, bekommt beide.',
-  dieb:'Dieb: zählt als 7 in Trumpf, dazu eine Handkarte mit einem Mitspieler tauschen.',
+  dieb:'Dieb: zählt als 7 in Trumpf, ohne Trumpf als 7 in der aufgespielten Farbe, dazu eine Handkarte mit einem Mitspieler tauschen.',
   fluchweberin:'Fluchweberin: verflucht den Stich – die niedrigste Zahlenkarte gewinnt (Magier/Drache bleiben unberührt).',
-  bluttrinker:'Bluttrinker: zählt als 8 in Trumpf. Gewinnt ein anderer den Stich, saugt er ihm einen Stich ab.',
+  bluttrinker:'Bluttrinker: zählt als 8 in Trumpf, ohne Trumpf als 8 in der aufgespielten Farbe. Gewinnt ein anderer den Stich, saugt er ihm einen Stich ab.',
 };
 function cardInfo(id) {
   const c = CARDS[id]; if (!c) return '';

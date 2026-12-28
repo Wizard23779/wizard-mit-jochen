@@ -238,23 +238,48 @@ function bid(t, seat, n) {
   t.version++;
 }
 // --- Stichlogik ---
+function ledSuit(t) {
+  for (const play of (t.trick || [])) {
+    const c = CARDS[play.cardId];
+    if (c.kind === 'suit') return t.einfarbig ? (t.trump || 'einfarbig') : c.suit;
+    if (c.special === 'jongleur' || c.special === 'wolke')
+      return t.einfarbig ? (t.trump || 'einfarbig') : play.choice;
+    if (c.special === 'bannkreis' || c.special === 'dieb' || c.special === 'bluttrinker') {
+      // Mit Trumpf setzen sie die Trumpffarbe als aufgespielte Farbe.
+      // Ohne Trumpf setzen sie selbst keine Farbe: Die erste Zahlenkarte
+      // (oder Jongleur/Wolke) danach bestimmt die aufgespielte Farbe,
+      // und Bannkreis/Dieb/Bluttrinker zählen in genau dieser Farbe.
+      if (t.trump) return t.trump;
+      if (t.einfarbig) return 'einfarbig';
+    }
+  }
+  return null;
+}
 function effectiveSuit(t, play) {
   const c = CARDS[play.cardId];
   if (play.choice && SUITS.includes(play.choice)) return play.choice; // Jongleur/Wolke
-  if (c.special === 'bannkreis' || c.special === 'dieb' || c.special === 'bluttrinker') return t.trump;
+  if (c.special === 'bannkreis' || c.special === 'dieb' || c.special === 'bluttrinker') {
+    // Hausregel (Dennis): 3/7/8 in Trumpffarbe; gibt es keinen Trumpf,
+    // in der aufgespielten Farbe (erste Zahlenkarte im Stich). Als erste
+    // Karte ausgespielt noch ohne Farbe (null) – der Wert zählt dann
+    // gegen die danach aufgespielte Farbe (siehe playStrength).
+    if (t.trump) return t.trump;
+    if (t.einfarbig) return 'einfarbig';
+    return ledSuit(t);
+  }
   // Einfarben-Fluch: alle Zahlenkarten gelten als eine Farbe (Trumpf,
   // oder ohne Trumpf als gemeinsame Farbe) – nur der Wert zählt.
   if (t.einfarbig && c.kind === 'suit') return t.trump || 'einfarbig';
   return c.suit;
 }
-function ledSuit(t) {
-  for (const play of t.trick) {
-    const c = CARDS[play.cardId];
-    if (c.kind === 'suit') return t.einfarbig ? (t.trump || 'einfarbig') : c.suit;
-    if (c.special === 'jongleur' || c.special === 'wolke') return play.choice;
-    if (c.special === 'bannkreis' || c.special === 'dieb' || c.special === 'bluttrinker') return t.trump;
-  }
-  return null;
+// Ansagetext für Bannkreis/Dieb/Bluttrinker, z. B. „7 in Blau (Trumpf)“,
+// ohne Trumpf „7 in der aufgespielten Farbe (Blau)“ oder „7 ohne Farbe“.
+function trumpValueText(t, val) {
+  if (t.trump) return `${val} in ${SUIT_LABEL[t.trump]} (Trumpf)`;
+  const led = ledSuit(t);
+  if (led && SUITS.includes(led)) return `${val} in der aufgespielten Farbe (${SUIT_LABEL[led]})`;
+  if (t.einfarbig) return `${val} (Einfarben-Fluch)`;
+  return `${val} ohne Farbe`;
 }
 function legalCards(t, seat) {
   const p = t.players[seat];
@@ -281,7 +306,11 @@ function playStrength(t, play, idx) {
     if (suit && suit === t.trump) return 500 + val;
     if (suit && suit === ledSuit(t)) return 300 + val;
     if (suit) return 100 + val;
-    return 200 + val; // Bannkreis/Dieb ohne Trumpf
+    // Bannkreis/Dieb/Bluttrinker ohne Trumpf und noch ohne aufgespielte
+    // Farbe (selbst als erste Karte ausgespielt): Der Wert zählt gegen
+    // die aufgespielte Farbe – gewinnt nur, wenn keine höhere Karte
+    // dieser Farbe kommt.
+    return 300 + val;
   }
   if (c.special === 'umkehr') return 20;
   if (c.kind === 'narr' || (c.special==='gestaltenwandler' && play.choice==='narr')) return 10 - idx*0.01;
@@ -365,7 +394,7 @@ function playCard(t, seat, cardId, choice, rng = Math.random) {
   } else if (c.special === 'bannkreis') {
     const dead = t.trick.filter(x=>x.cardId!==cardId && (CARDS[x.cardId].kind==='special'||CARDS[x.cardId].kind==='zauberer') && CARDS[x.cardId].special!=='farbwechsel')
       .map(x=>CARDS[x.cardId].name);
-    emit(t, dead.length ? `Bannkreis! ${p.name} zerstört: ${dead.join(', ')}.` : `Bannkreis! ${p.name} spielt die 3 in Trumpf.`, cardId, false, 5400, ACTION_DELAY);
+    emit(t, dead.length ? `Bannkreis! ${p.name} zerstört: ${dead.join(', ')}.` : `Bannkreis! ${p.name} spielt die ${trumpValueText(t, 3)}.`, cardId, false, 5400, ACTION_DELAY);
   }
   else if (c.special === 'bombe') emit(t, `Bombe! ${p.name} sprengt den Stich – niemand bekommt ihn.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen – wer den nächsten gewinnt, bekommt beide.`, cardId, false, 5400, ACTION_DELAY);
@@ -374,12 +403,12 @@ function playCard(t, seat, cardId, choice, rng = Math.random) {
   else if (c.special === 'jongleur') emit(t, `Jongleur! ${p.name} spielt 7½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'wolke') emit(t, `Wolke! ${p.name} spielt 9½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'fluchweberin') emit(t, `Fluchweberin! ${p.name} verflucht den Stich – die niedrigste Zahlenkarte gewinnt.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'bluttrinker') emit(t, `Bluttrinker! ${p.name} spielt die 8 in Trumpf und saugt am Stich.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'bluttrinker') emit(t, `Bluttrinker! ${p.name} spielt die ${trumpValueText(t, 8)} und saugt am Stich.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'dieb') {
     const canSwap = p.hand.length > 0 && t.players.some(x => x.seat !== seat && x.hand.length > 0);
-    if (!canSwap) emit(t, `Dieb! ${p.name} spielt die 7 in Trumpf – zum Tauschen ist nix mehr da.`, cardId, false, 5400, ACTION_DELAY);
+    if (!canSwap) emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – zum Tauschen ist nix mehr da.`, cardId, false, 5400, ACTION_DELAY);
     else {
-      emit(t, `Dieb! ${p.name} spielt die 7 in Trumpf und tauscht eine Karte.`, cardId, false, 5400, ACTION_DELAY);
+      emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} und tauscht eine Karte.`, cardId, false, 5400, ACTION_DELAY);
       t.phase = 'diebChoice'; t.pending = { type:'dieb', seat }; t.version++; return;
     }
   }
@@ -600,9 +629,9 @@ function estimateHand(t, hand, trump, seen) {
     if (c.special==='drache') est += t.grossmagier ? 0.8 : (unseenSpecial('fee') ? 0.93 : 0.98);
     else if (c.kind==='zauberer') est += (t.grossmagier ? 0.97 : 0.92) - 0.04*Math.min(3, unseenKind('zauberer'));
     else if (c.special==='gestaltenwandler') est += 0.85;
-    else if (c.special==='bannkreis') est += trump ? 0.5 : 0.3;
-    else if (c.special==='dieb') est += trump ? 0.58 : 0.35;
-    else if (c.special==='bluttrinker') est += trump ? 0.68 : 0.45;
+    else if (c.special==='bannkreis') est += trump ? 0.5 : 0.4;
+    else if (c.special==='dieb') est += trump ? 0.58 : 0.45;
+    else if (c.special==='bluttrinker') est += trump ? 0.68 : 0.55;
     else if (c.special==='fluchweberin') est += 0.3;
     else if (c.special==='wolke') est += 0.55;
     else if (c.special==='jongleur') est += 0.42;
@@ -775,9 +804,12 @@ function couldBeat(t, cand, myPlay, trump) {
   if (c.special==='drache') return true;
   if (c.kind==='zauberer' || c.special==='gestaltenwandler') return !(mine.kind==='zauberer');
   if (mine.kind==='zauberer') return false;
-  const ctx = { trump, einfarbig: !!t.einfarbig };
+  const ctx = { trump, einfarbig: !!t.einfarbig, trick: [...(t.trick || []), myPlay] };
   const led = ledSuit(t) || effectiveSuit(ctx, myPlay);
-  const mySuit = effectiveSuit(ctx, myPlay);
+  // Bannkreis/Dieb/Bluttrinker ohne Trumpf zählen in der aufgespielten
+  // Farbe; als erste Karte noch ohne Farbe, Wert zählt dagegen.
+  let mySuit = effectiveSuit(ctx, myPlay);
+  if (!mySuit && ['bannkreis','dieb','bluttrinker'].includes(mine.special)) mySuit = led || 'ohne-farbe';
   const myVal = mine.value || 0;
   // Einfarben-Fluch: Jede höhere Zahlenkarte schlägt unsere Zahlenkarte,
   // egal welche Farbe sie hat (gleiche Wertung wie trickResult).
@@ -787,11 +819,16 @@ function couldBeat(t, cand, myPlay, trump) {
     return !(mySuit===trump && myVal>c.value);
   if (c.kind==='suit' && led && c.suit===led)
     return mySuit!==trump && !(mySuit===led && myVal>c.value);
+  if (c.kind==='suit' && mySuit==='ohne-farbe') return c.value > myVal;
   if (c.special==='jongleur' || c.special==='wolke') {
     const v = c.value;
     return !(mySuit===trump && myVal>v) && !(mySuit===led && myVal>v);
   }
-  if (c.special==='dieb') return trump ? !(mySuit===trump && myVal>7) : myVal<=7;
+  if (c.special==='dieb' || c.special==='bluttrinker') {
+    const v = c.value; // 7 bzw. 8 in Trumpf, ohne Trumpf in aufgespielter Farbe
+    if (trump) return !(mySuit===trump && myVal>v);
+    return !(mySuit && mySuit===led && myVal>v);
+  }
   return false;
 }
 function botPlay(t, seat, rng) {
