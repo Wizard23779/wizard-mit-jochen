@@ -19,6 +19,15 @@ const MODES = {
   dennis: { label:'Großes Deck', specials: GROSSES_DECK },
   custom: { label:'Eigene Auswahl', specials: null },
 };
+const DIFFICULTIES = {
+  lehrling: { label:'Gaukler-Lehrling', desc:'Einsteiger: Bots machen Fehler, Pausen sind länger' },
+  schatten: { label:'Schatten-Spieler', desc:'Aufsteiger: solide Bots, normales Tempo' },
+  bannkreis: { label:'Bannkreis-Meister', desc:'Profi: Bots zählen Karten und setzen dich unter Druck' },
+};
+function normalizeDifficulty(opts = {}) {
+  const difficulty = DIFFICULTIES[opts.difficulty] ? opts.difficulty : 'schatten';
+  return { difficulty, difficultyLabel: DIFFICULTIES[difficulty].label };
+}
 const BID_MODES = {
   offen: { label:'Offene Ansage' },
   verdeckt: { label:'Nebel-Ansage' },
@@ -65,16 +74,18 @@ function shuffle(a, rng) { for (let i=a.length-1;i>0;i--){ const j=Math.floor(rn
 
 let tableSeq = 0;
 function createTable(opts = {}) {
-  const playerCount = Math.min(6, Math.max(3, opts.playerCount || 4));
+  const tutorial = opts.tutorial === true;
+  const playerCount = tutorial ? 4 : Math.min(6, Math.max(3, opts.playerCount || 4));
   const { mode, modeLabel, specials, deckSize } = normalizeMode(opts);
   const { bidMode, bidModeLabel, plusMinus } = normalizeBidMode(opts);
+  const { difficulty, difficultyLabel } = normalizeDifficulty(tutorial ? { difficulty:'lehrling' } : opts);
   // Runden (Dennis): Standard nach Spielerzahl (3:20, 4:15, 5:12, 6:10),
   // schnell 5/8, Schatten-Turnier 10 Runden mit höherer Kartenzahl.
   // Nie mehr, als das Deck hergibt.
   const fullRounds = Math.floor(deckSize / playerCount);
   const standardRounds = Math.min({3:20,4:15,5:12,6:10}[playerCount], fullRounds);
   const tournament = opts.rounds === 'turnier' || opts.tournament === true;
-  const wanted = tournament ? 10 : ([5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
+  const wanted = tutorial ? 3 : tournament ? 10 : ([5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
   const totalRounds = Math.min(wanted, fullRounds);
   // Schatten-Turnier: 2,3,…,11 Karten; wenn das Deck zu sechst nicht reicht
   // (Basis 60), Staffel 1,…,10.
@@ -83,7 +94,7 @@ function createTable(opts = {}) {
   const grossmagier = opts.grossmagier === true;   // Großmagier-Modus
   const t = {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
-    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
+    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, difficulty, difficultyLabel, tutorial, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], pending:null, version:0, paused:false, pausedBy:null, potWolke:false,
     players: Array.from({length:playerCount}, (_,i)=>({
@@ -135,7 +146,7 @@ function nextRound(t, rng = Math.random) {
   // lastTrick NICHT zurücksetzen: Der letzte Stich der Vorrunde bleibt in
   // der Letzter-Stich-Ansicht sichtbar, bis in dieser Runde einer gespielt ist.
   t.trick = []; t.pot = 0; t.werwolfDone = false; t.pending = null; t.trumpViaFarbwechsel = false;
-  t.playedCards = []; // öffentliche Info dieser Runde (für Bot-Kartenzählen)
+  t.playedCards = []; t.voidSuits = {}; // öffentliche Info: gespielte Karten + abgeleitete Fehlfarben
   const deck = shuffle(buildDeck(t.specials).map(c=>c.id), rng);
   for (const p of t.players) { p.hand = []; p.bid = null; p.tricks = 0; p.newCardId = null; }
   for (let i=0;i<cardsThisRound(t);i++) for (const p of t.players) p.hand.push(deck.pop());
@@ -383,6 +394,13 @@ function playCard(t, seat, cardId, choice, rng = Math.random) {
     throw new Error('Bitte eine Farbe wählen.');
   if (c.special==='gestaltenwandler' && !['zauberer','narr'].includes(choice))
     throw new Error('Bitte Magier oder Gaukler wählen.');
+  // Fehlfarbe ableiten (öffentlich): Wer eine andere Zahlenfarbe spielt,
+  // obwohl eine Farbe aufgespielt ist, hat diese Farbe nicht mehr.
+  const ledBefore = ledSuit(t);
+  if (ledBefore && SUITS.includes(ledBefore) && c.kind === 'suit' && c.suit !== ledBefore && !t.einfarbig) {
+    (t.voidSuits || (t.voidSuits = {}));
+    (t.voidSuits[seat] || (t.voidSuits[seat] = [])).push(ledBefore);
+  }
   p.hand = p.hand.filter(id => id !== cardId);
   p.newCardId = null;
   (t.playedCards || (t.playedCards = [])).push(cardId);
@@ -738,7 +756,8 @@ function estimatedNeed(t, viewerSeat, targetSeat) {
   if (b !== null && b !== undefined) return b - p.tricks;
   return cardsThisRound(t) / t.playerCount - p.tricks; // fairer Anteil als Schätzung
 }
-function botBid(t, seat, rng) {
+function botBid(t, seat, rng, level) {
+  level = level || t.difficulty || 'schatten';
   const p = t.players[seat];
   if (cardsThisRound(t) === 1) {
     // Hauskonvention (Dennis): In Runde 1 sagt man standardmäßig 1 an –
@@ -760,6 +779,7 @@ function botBid(t, seat, rng) {
     const visible = t.players.filter(o => o.seat !== seat && o.hand.length).map(o => CARDS[o.hand[0]]);
     const strongVisible = visible.some(c => c.kind === 'zauberer' || c.special === 'drache' || c.special === 'gestaltenwandler');
     const highCount = visible.filter(c => c.kind === 'suit' && c.value >= 12).length;
+    if (level === 'lehrling' && rng() < 0.3) return forbidden === 0 ? 1 : 0; // Lehrling verschätzt sich
     if (strongVisible || highCount >= 2) return 0;
     if (seat !== t.leader) {
       const lead = t.players[t.leader] && t.players[t.leader].hand.length
@@ -785,12 +805,22 @@ function botBid(t, seat, rng) {
       est *= Math.max(0.8, Math.min(1.18, 1 - 0.1*(avg-fair)));
     }
     // Position: Letzter Ansager kennt alle Ansagen (+1/-1 beachten unten)
-    est += (rng()-0.5)*0.15;
+    if (level === 'bannkreis') {
+      // Taktik: konservativ ansagen (lieber unter- als überbieten),
+      // als Führender noch vorsichtiger, als Rückstand etwas mutiger.
+      est -= 0.1;
+      const scores = t.players.map(x=>x.score);
+      if (p.score >= Math.max(...scores) && t.round > 2) est -= 0.12;
+      else if (p.score <= Math.min(...scores) && t.round > 2) est += 0.12;
+      // Flexibilität: Gaukler/Magier schützen die Hand vor Zwangslagen
+      est += 0.05 * p.hand.filter(id=>['narr','zauberer'].includes(CARDS[id].kind)).length;
+    }
+    est += (rng()-0.5) * (level === 'lehrling' ? 2.2 : level === 'schatten' ? 0.45 : 0.15);
   }
   let best = 0, bestU = -Infinity;
   for (let n = 0; n <= cardsThisRound(t); n++) {
     if (n === forbiddenBid(t)) continue;
-    const u = bidUtility(est, n, cardsThisRound(t)) + rng()*0.4;
+    const u = bidUtility(est, n, cardsThisRound(t)) + rng()*(level==='lehrling'?22:level==='schatten'?3.5:0.4);
     if (u > bestU) { bestU = u; best = n; }
   }
   return best;
@@ -831,7 +861,9 @@ function couldBeat(t, cand, myPlay, trump) {
   }
   return false;
 }
-function botPlay(t, seat, rng) {
+function botPlay(t, seat, rng, level) {
+  level = level || t.difficulty || 'schatten';
+  const profi = level === 'bannkreis';
   const p = t.players[seat];
   const legal = legalCards(t, seat);
   const need = p.bid - p.tricks;
@@ -849,6 +881,7 @@ function botPlay(t, seat, rng) {
     else if (c.special==='gestaltenwandler') { moves.push({cardId:id,choice:'zauberer'}); moves.push({cardId:id,choice:'narr'}); }
     else moves.push({ cardId:id, choice:null });
   }
+  if (level === 'lehrling' && rng() < 0.35) return moves[Math.floor(rng()*moves.length)];
   let best = moves[0], bestU = -Infinity;
   for (const move of moves) {
     const c = CARDS[move.cardId];
@@ -868,10 +901,16 @@ function botPlay(t, seat, rng) {
         const frac = beaters / unseen.length;
         for (let i = 1; i <= remainingAfter; i++) {
           const opp = t.players[(seat+i)%t.playerCount];
-          const oppNeed = estimatedNeed(t, seat, opp.seat);
+          const oppNeed = level === 'lehrling' ? 1 : estimatedNeed(t, seat, opp.seat);
           // Wer keine Stiche mehr braucht, sticht seltener zu (außer Bombe etc.)
           const willing = oppNeed > 0 ? 0.9 : 0.25;
-          const has = 1 - Math.pow(1-frac, Math.max(1, opp.hand.length));
+          let has = 1 - Math.pow(1-frac, Math.max(1, opp.hand.length));
+          if (profi) {
+            const ledNow = ledSuit(t);
+            const voids = (t.voidSuits && t.voidSuits[opp.seat]) || [];
+            if (ledNow && voids.includes(ledNow) && oppNeed > 0) has = Math.min(0.95, has + 0.25); // Fehlfarbe: sticht eher mit Trumpf zu
+            if (oppNeed <= 0) has *= 0.55; // will keinen Stich mehr: sticht selten zu
+          }
           pWin *= 1 - willing*has;
         }
       }
@@ -916,6 +955,42 @@ function botPlay(t, seat, rng) {
       // kleiner Bonus, wenn es den laufenden Stich dreht.
       if (iWinNow && need>0) u += 1.5;
     }
+    if (profi) {
+      const totalBids = t.players.reduce((sum,x)=>sum+(knownBid(t,seat,x.seat) ?? cardsThisRound(t)/t.playerCount),0);
+      const underbid = totalBids < cardsThisRound(t) - 0.5;
+      // Aktueller Stichführer unter Druck: Wer seinen Stich noch braucht
+      // (besonders der Gesamtführende), dem den Stich wegnehmen.
+      if (t.trick.length && !iWinNow && !nobodyWins && res.winner !== null && res.winner !== seat) {
+        const w = t.players[res.winner];
+        const wNeed = estimatedNeed(t, seat, w.seat);
+        const leaderScore = Math.max(...t.players.map(x=>x.score));
+        if (wNeed > 0 && w.score >= leaderScore && t.round > 2) u -= 2.5; // Führenden nicht ans Ziel lassen
+        if (wNeed > 0 && c.kind === 'zauberer') u += 1.8; // Magier gegen fremden hohen Trumpf
+      }
+      if (iWinNow && need > 0) {
+        // Letzter, der noch einen Stich will: billiger Gewinn reicht
+        const behindWant = t.players.filter(x=>x.seat!==seat && estimatedNeed(t,seat,x.seat)>0).length;
+        if (!behindWant) u += 1.2;
+      }
+      if (!t.trick.length) {
+        // Hohe Nicht-Trumpf früh ausspielen, solange alle bedienen müssen
+        if (need > 0 && c.kind === 'suit' && c.suit !== t.trump && c.value >= 12 && tricksLeft > 2) u += 1.6;
+        // Niedriger Trumpf als Anspiel zieht hohe Trümpfe heraus
+        if (need > 0 && c.kind === 'suit' && c.suit === t.trump && c.value <= 5 && tricksLeft > 3
+            && p.hand.some(id=>{const hc=CARDS[id];return hc.kind==='suit'&&hc.suit===t.trump&&hc.value>=11;})) u += 1.1;
+        // Fehlfarbe früh schaffen: einzige Karte einer Farbe loswerden
+        if (need <= 0 && c.kind === 'suit' && c.suit !== t.trump
+            && p.hand.filter(id=>CARDS[id].kind==='suit'&&CARDS[id].suit===c.suit).length === 1) u += 1.0;
+        // Magier/Gaukler nicht ohne Not anspielen (Gegner werfen Problemkarten ab)
+        if (tricksLeft > 2 && (c.kind === 'zauberer')) u -= 1.6;
+      }
+      // Unterbiet-Runde: früh keine Stiche nehmen, andere zuerst ans Ziel lassen
+      if (underbid && need <= 0 && iWinNow) u -= 2.0;
+      // Endspiel: Magier+Gaukler als Versicherung für den letzten Stich sparen
+      if (tricksLeft <= 3 && need === 1 && (c.kind === 'zauberer' || c.kind === 'narr')) u -= 1.4;
+      if (tricksLeft === 1 && need === 1 && iWinNow) u += 3;
+      if (tricksLeft === 1 && need <= 0 && !iWinNow) u += 3;
+    }
     // Kartenkosten: Bei gleichem Ausgang die billigere Karte spielen,
     // Magier/Drache nicht für wertlose Stiche verballern.
     const cost = c.kind==='zauberer'||c.special==='drache' ? 6
@@ -929,7 +1004,7 @@ function botPlay(t, seat, rng) {
       if (need<=0 && (c.kind==='narr'||c.special==='fee')) u += 2;
       if (need>0 && c.kind==='suit' && c.value>=12) u += 0.8;
     }
-    u += rng()*0.35;
+    u += rng()*(level==='lehrling' ? 16 : profi ? 0.12 : 1.7);
     if (u > bestU) { bestU = u; best = move; }
   }
   return best;
@@ -981,7 +1056,7 @@ function botGiveCard(t, seat) {
 }
 function botStep(t, rng = Math.random) {
   // Führt genau einen Bot-Schritt aus, wenn ein Bot dran ist. Rückgabe true, wenn getan.
-  const styleOf = seat => t.players[seat].botStyle === 'old' ? 'old' : 'new';
+  const styleOf = seat => t.players[seat].botStyle === 'old' ? 'old' : (t.players[seat].botDifficulty || t.difficulty || 'schatten');
   if (t.phase==='trumpChoice' && t.players[t.pending.seat].isBot) {
     const seat = t.pending.seat;
     if (styleOf(seat)==='old') {
@@ -997,12 +1072,12 @@ function botStep(t, rng = Math.random) {
       ? (t.players[t.current].isBot ? t.players[t.current] : null)
       : t.players.find(p => p.isBot && p.bid === null);
     if (bot) {
-      bid(t, bot.seat, styleOf(bot.seat)==='old' ? botBidOld(t,bot.seat,rng) : botBid(t,bot.seat,rng));
+      bid(t, bot.seat, styleOf(bot.seat)==='old' ? botBidOld(t,bot.seat,rng) : botBid(t,bot.seat,rng,styleOf(bot.seat)));
       return true;
     }
   }
   if (t.phase==='playing' && t.players[t.current].isBot) {
-    const m = styleOf(t.current)==='old' ? botPlayOld(t,t.current,rng) : botPlay(t,t.current,rng);
+    const m = styleOf(t.current)==='old' ? botPlayOld(t,t.current,rng) : botPlay(t,t.current,rng,styleOf(t.current));
     playCard(t,t.current,m.cardId,m.choice,rng); return true;
   }
   if (t.phase==='diebChoice' && t.players[t.pending.seat].isBot) {
@@ -1012,6 +1087,9 @@ function botStep(t, rng = Math.random) {
     if (styleOf(seat)==='old') {
       target=targets[Math.floor(rng()*targets.length)];
       give=p.hand.slice().sort((a,b)=>(CARDS[a].value||0)-(CARDS[b].value||0))[0];
+    } else if (styleOf(seat)==='lehrling' && rng() < 0.5) {
+      target=targets[Math.floor(rng()*targets.length)];
+      give=p.hand[Math.floor(rng()*p.hand.length)];
     } else {
       // Ziel: wer viel angesagt hat / stark wirkt, hat eher gute Karten
       target = targets.slice().sort((a,b)=>
@@ -1045,7 +1123,7 @@ function viewFor(t, seat) {
     id:t.id, phase:t.phase, round:t.round, totalRounds:t.totalRounds, playerCount:t.playerCount,
     mode:t.mode, modeLabel:t.modeLabel, specials:t.specials, deckSize:t.deckSize,
     bidMode:bidModeOf(t), bidModeLabel:BID_MODES[bidModeOf(t)].label, plusMinus:plusMinusOf(t),
-    tournament:!!t.tournament, einfarbig:!!t.einfarbig, grossmagier:!!t.grossmagier, cardsThisRound:cardsThisRound(t),
+    tournament:!!t.tournament, einfarbig:!!t.einfarbig, grossmagier:!!t.grossmagier, difficulty:t.difficulty||'schatten', difficultyLabel:t.difficultyLabel||DIFFICULTIES[t.difficulty||'schatten'].label, tutorial:!!t.tutorial, cardsThisRound:cardsThisRound(t),
     dealer:t.dealer, leader:t.leader, current:t.current, trump:t.trump, trumpCard:t.trumpCard,
     pot:t.pot, version:t.version, mySeat:seat, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,
@@ -1065,6 +1143,6 @@ function viewFor(t, seat) {
     })),
   };
 }
-module.exports = { cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
+module.exports = { cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
   jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY };

@@ -87,12 +87,23 @@ const FAST = BOT_MS < 2600;
 // liegt der volle Stich 1,9 s, bevor Gewinner-Ansage/Einsammeln kommen.
 const CARD_PAUSE_MS = +process.env.SHADOWTRICK_CARD_PAUSE_MS || (FAST ? BOT_MS : 1400);
 const TRICK_PAUSE_MS = +process.env.SHADOWTRICK_TRICK_PAUSE_MS || (FAST ? BOT_MS : 1900);
+// Schwierigkeit steuert auch das Tempo: Gaukler-Lehrling (und Tutorial)
+// deutlich gemütlicher, Bannkreis-Meister einen Tick flotter.
+function pace(t) {
+  if (FAST) return { card: CARD_PAUSE_MS, trick: TRICK_PAUSE_MS, collect: BOT_MS, announce: 1 };
+  if (t.difficulty === 'lehrling' || t.tutorial)
+    return { card: 2400, trick: 3200, collect: 9000, announce: 1.7 };
+  if (t.difficulty === 'bannkreis')
+    return { card: 1200, trick: 1700, collect: 5500, announce: 0.9 };
+  return { card: CARD_PAUSE_MS, trick: TRICK_PAUSE_MS, collect: 6000, announce: 1 };
+}
 // Nach einer gespielten Karte Fristen setzen: nächste Karte frühestens nach
 // CARD_PAUSE_MS, Stich-Auswertung frühestens nach TRICK_PAUSE_MS.
 function noteCardPlayed(t) {
   const now = Date.now();
-  t._paceUntil = now + CARD_PAUSE_MS;
-  if (t.phase === 'trickPause' && !t._trickPauseUntil) t._trickPauseUntil = now + TRICK_PAUSE_MS;
+  const pc = pace(t);
+  t._paceUntil = now + pc.card;
+  if (t.phase === 'trickPause' && !t._trickPauseUntil) t._trickPauseUntil = now + pc.trick;
 }
 function view(t, seat) {
   const v = E.viewFor(t, seat);
@@ -110,7 +121,7 @@ function announceWait(t, beforeSeq) {
   const groups = {};
   let sum = 0;
   for (const ev of fresh) {
-    const wait = (ev.delay || 0) + (ev.duration || 5400);
+    const wait = ((ev.delay || 0) + (ev.duration || 5400)) * pace(t).announce;
     if (ev.group) groups[ev.group] = Math.max(groups[ev.group] || 0, wait);
     else sum += wait;
   }
@@ -132,7 +143,7 @@ function schedule(t) {
       // Stichende-Pause: voller Stich liegt erst TRICK_PAUSE_MS auf dem
       // Tisch, DANN erst auswerten (Gewinner-Ansage). Nicht wegklickbar.
       if (t.phase === 'trickPause') {
-        if (!t._trickPauseUntil) t._trickPauseUntil = Date.now() + TRICK_PAUSE_MS;
+        if (!t._trickPauseUntil) t._trickPauseUntil = Date.now() + pace(t).trick;
         const left = t._trickPauseUntil - Date.now();
         if (left > 30) { arm(step, left, 'trickPause'); return; }
         t._trickPauseUntil = null;
@@ -158,7 +169,7 @@ function schedule(t) {
           // Weitergeben) abwarten, bevor Bots entscheiden/weitergeben.
           holdForAnnouncements(t, beforeSeq);
           schedule(t);
-        }, FAST ? BOT_MS : 6000, 'collect');
+        }, pace(t).collect, 'collect');
         return;
       }
       const before = t.eventSeq;
@@ -170,7 +181,7 @@ function schedule(t) {
         // bevor der nächste zieht (Ansagen-Wartezeit kann länger sein).
         const played = t.trick.length > trickBefore || t.phase === 'trickPause' || t.phase === 'diebChoice';
         if (played) noteCardPlayed(t);
-        arm(step, Math.max(holdForAnnouncements(t, before), played ? CARD_PAUSE_MS : 0), 'step');
+        arm(step, Math.max(holdForAnnouncements(t, before), played ? pace(t).card : 0), 'step');
       }
     } catch (e) {
       console.error('bot', e.message);
@@ -206,7 +217,7 @@ const server = http.createServer(async (req, res) => {
         const t = E.createTable({ hostName: (b.name||'Spieler 1').slice(0,20), hostToken,
           playerCount: b.playerCount, rounds: b.rounds, mode: b.mode, specials: b.specials,
           bidMode: b.bidMode, plusMinus: b.plusMinus,
-          einfarbig: b.einfarbig, grossmagier: b.grossmagier });
+          einfarbig: b.einfarbig, grossmagier: b.grossmagier, difficulty: b.difficulty, tutorial: b.tutorial === true });
         tables.set(t.id, t); touch(t);
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
       }

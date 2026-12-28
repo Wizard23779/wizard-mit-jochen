@@ -116,7 +116,7 @@ function modeText(s) {
   const list = (s.specials || []).map(x => SPECIAL_LABEL[x]).join(', ');
   const bid = s.bidModeLabel ? ` · ${s.bidModeLabel}` : '';
   const pm = s.bidMode === 'offen' ? (s.plusMinus ? ' · Kein Gleichstand an' : ' · Kein Gleichstand aus') : '';
-  const extra = [s.tournament?'Schatten-Turnier':null, s.einfarbig?'Einfarben-Fluch':null,
+  const extra = [s.tutorial?'Tutorial':null, s.difficultyLabel||null, s.tournament?'Schatten-Turnier':null, s.einfarbig?'Einfarben-Fluch':null,
     s.grossmagier?'Großmagier-Modus':null].filter(Boolean).join(' · ');
   return `${s.modeLabel} · ${s.deckSize} Karten${list ? ' · ' + list : ' · keine Sonderkarten'}${bid}${pm}${extra?' · '+extra:''}`;
 }
@@ -197,6 +197,8 @@ function home() {
   let bidMode = localStorage.getItem('wiz-bidmode') || 'offen';
   if (!['offen','verdeckt','geheim'].includes(bidMode)) bidMode = 'offen';
   let plusMinus = localStorage.getItem('wiz-plusminus') !== '0';
+  let difficulty = localStorage.getItem('wiz-difficulty') || 'schatten';
+  if (!['lehrling','schatten','bannkreis'].includes(difficulty)) difficulty = 'schatten';
   app.innerHTML = `
     <div class="game-title"><h1>SHADOWTRICK</h1><div class="game-subtitle">Das dunkle Stichspiel</div>
     <div class="sub">Ansagen. Stiche. Sonderkarten.</div></div>
@@ -210,6 +212,12 @@ function home() {
           <select id="pcount">${[3,4,5,6].map(n=>`<option ${n===4?'selected':''}>${n}</option>`).join('')}</select></div>
         <div><label>Runden</label><select id="rounds"></select></div>
       </div>
+      <label>Schwierigkeit der Bots</label>
+      <select id="difficulty">
+        <option value="lehrling" ${difficulty==='lehrling'?'selected':''}>Gaukler-Lehrling – Einsteiger, Bots machen Fehler, gemütliches Tempo</option>
+        <option value="schatten" ${difficulty==='schatten'?'selected':''}>Schatten-Spieler – Aufsteiger, solide Bots</option>
+        <option value="bannkreis" ${difficulty==='bannkreis'?'selected':''}>Bannkreis-Meister – Profi, Bots zählen Karten und drücken</option>
+      </select>
       <label>Ansage-Modus</label>
       <select id="bidmode">
         <option value="offen" ${bidMode==='offen'?'selected':''}>Offen – nacheinander, alle hören mit</option>
@@ -237,6 +245,7 @@ function home() {
       <button class="btn" id="create">Spiel starten</button>
       <div class="err" id="err"></div>
     </div>
+    <button class="btn secondary menu-rules" id="tutorial">🎓 Tutorial spielen (3 Runden, mit Erklärungen)</button>
     <button class="btn secondary menu-rules" id="rules">Regeln angucken</button>
     <button class="btn secondary menu-rules menu-install" id="install-app">📱 App installieren</button>`;
   const deckSize = () => mode === 'custom'
@@ -285,6 +294,7 @@ function home() {
     plusMinus = $('#plusminus').checked;
     localStorage.setItem('wiz-plusminus', plusMinus ? '1' : '0');
   };
+  $('#difficulty').onchange = () => { difficulty = $('#difficulty').value; localStorage.setItem('wiz-difficulty', difficulty); };
   $('#einfarbig').onchange = e => localStorage.setItem('wiz-einfarbig', e.target.checked ? '1' : '0');
   $('#grossmagier').onchange = e => localStorage.setItem('wiz-grossmagier', e.target.checked ? '1' : '0');
   refreshRounds();
@@ -296,7 +306,7 @@ function home() {
       const specials = mode === 'custom'
         ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
       const d = await post('/api/tables', { name, playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
-        einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked });
+        einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, difficulty });
       tableId = d.tableId; token = d.token;
       saveSeat(tableId, token);
       history.pushState(null, '', '/?t=' + tableId);
@@ -304,6 +314,19 @@ function home() {
     } catch (e) { showErr(e); }
   };
   $('#rules').onclick = showRules;
+  $('#tutorial').onclick = async () => {
+    try {
+      const name = $('#name').value.trim() || 'Spieler 1';
+      localStorage.setItem('wiz-name', name);
+      const d = await post('/api/tables', { name, tutorial: true });
+      tableId = d.tableId; token = d.token;
+      saveSeat(tableId, token);
+      tutorialSeen.clear(); tutorialTableId = tableId;
+      history.pushState(null, '', '/?t=' + tableId);
+      await post(`/api/tables/${tableId}/action`, { token, type:'start' });
+      startPolling();
+    } catch (e) { showErr(e); }
+  };
   $('#install-app').onclick = installApp;
   updateInstallButton();
   checkSavedTable();
@@ -531,6 +554,53 @@ function playerBox(p) { // Lobby-Kacheln
   return `<div class="player"><div class="pname">${esc(p.name)}${p.isBot?' <span class="chip">BOT</span>':''}</div>
     <div class="pbid">${p.claimed ? (p.isBot ? 'Bot' : 'Mensch') : 'frei – Bot füllt auf'}</div></div>`;
 }
+// ---------- Tutorial-Einblendungen ----------
+// Kleine Erklärungen, jede einmal pro Tutorial, wegklickbar.
+const tutorialSeen = new Set();
+let tutorialTableId = null;
+function tutorialTip() {
+  if (!state || !state.tutorial) return null;
+  if (tutorialTableId !== state.id) { tutorialSeen.clear(); tutorialTableId = state.id; }
+  const me = state.players[state.mySeat];
+  const trickCards = (state.trick || []).map(x => CARDS[x.cardId]);
+  const tips = [
+    ['welcome', state.round === 1 && state.phase === 'bidding',
+      '🎓 Willkommen im Tutorial! 4 Spieler, 3 Runden, die Bots sind Gaukler-Lehrlinge und lassen sich Zeit. Runde 1 ist Hellsehen: Deine Karte klebt an deiner Stirn – du siehst nur die Karten der anderen.'],
+    ['bid', state.phase === 'bidding' && !me.bidDone,
+      '🎓 Ansage: Wie viele Stiche machst du diese Runde? Genau richtig gibt 20 Punkte plus 10 pro Stich, daneben kostet 10 pro Stich Abweichung.'],
+    ['plusminus', state.phase === 'bidding' && state.forbiddenBid !== null && state.forbiddenBid !== undefined,
+      '🎓 Kein Gleichstand: Die Ansagen dürfen nicht genau auf die Stichzahl aufgehen – die ausgegraute Zahl ist für dich verboten.'],
+    ['trump', state.round >= 2 && state.phase === 'bidding',
+      state.trump ? `🎓 Trumpf ist ${SUIT_LABEL[state.trump]} (Karte oben). Trumpf schlägt jede andere Farbe.`
+        : '🎓 Diese Runde gibt es keinen Trumpf – die höchste Karte der aufgespielten Farbe gewinnt.'],
+    ['follow', state.phase === 'playing' && state.current === state.mySeat && state.trick.length > 0,
+      '🎓 Farbzwang: Du musst die aufgespielte Farbe bedienen, wenn du sie hast. Magier, Gaukler und Sonderkarten darfst du immer spielen.'],
+    ['magier', trickCards.some(c => c && (c.kind === 'zauberer' || c.kind === 'narr')),
+      '🎓 Magier schlägt fast alles (erster Magier gewinnt), Gaukler verliert fast immer – außer alle spielen Gaukler, dann gewinnt der erste.'],
+    ['winner', state.phase === 'trickEnd',
+      '🎓 Stich fertig: Die Krone zeigt den Gewinner – er spielt den nächsten Stich aus (goldenes „SPIELT AUS“-Badge).'],
+    ['score', state.phase === 'roundEnd',
+      '🎓 Rundenende: Punkte gibt es für die exakte Ansage. Grün ist plus, rot ist minus. Weiter geht es mit einer Karte mehr.'],
+    ['done', state.phase === 'gameEnd',
+      '🎓 Tutorial geschafft! Jetzt kennst du Ansagen, Trumpf, Farbzwang und Punkte. Im Hauptmenü wartet das echte Spiel – viel Spaß!'],
+  ];
+  for (const [key, cond, text] of tips) {
+    if (cond && !tutorialSeen.has(key)) return { key, text };
+  }
+  return null;
+}
+function showTutorialTip() {
+  const old = $('#tutorial-tip');
+  if (old) old.remove();
+  const tip = tutorialTip();
+  if (!tip) return;
+  const el = document.createElement('div');
+  el.id = 'tutorial-tip';
+  el.innerHTML = `<div class="tutorial-text">${esc(tip.text)}</div>
+    <button type="button" class="btn slim" id="tutorial-ok">Verstanden</button>`;
+  document.body.appendChild(el);
+  $('#tutorial-ok').onclick = () => { tutorialSeen.add(tip.key); el.remove(); showTutorialTip(); };
+}
 function render() {
   if (!state) return;
   if (state.mySeat === null) return renderJoin();
@@ -547,6 +617,7 @@ function renderJoin() {
       <input id="name" value="${esc(localStorage.getItem('wiz-name') || '')}" placeholder="Name eingeben" maxlength="20">
       <button class="btn" id="join">Spiel beitreten</button>
       <div class="err" id="err"></div></div>
+    <button class="btn secondary menu-rules" id="tutorial">🎓 Tutorial spielen (3 Runden, mit Erklärungen)</button>
     <button class="btn secondary menu-rules" id="rules">Regeln angucken</button>
     <button class="btn secondary quit-btn" id="quit-home">✕ Zurück zum Hauptmenü</button>`;
   $('#rules').onclick = showRules; bindQuit();
@@ -747,6 +818,7 @@ function renderGame() {
   }
   app.innerHTML = html;
   bindGame();
+  showTutorialTip();
 }
 function scoreTable() {
   const rows = [...state.players].sort((a,b)=>b.score-a.score);

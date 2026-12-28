@@ -851,4 +851,57 @@ function scenario(hands, plays, trump='rot') {
   console.log('OK Dieb/Bannkreis/Bluttrinker ohne Trumpf = aufgespielte Farbe');
 }
 
+{ // Schwierigkeitsgrade + Tutorial
+  const t1 = E.createTable({ difficulty:'bannkreis' });
+  assert.strictEqual(t1.difficultyLabel, 'Bannkreis-Meister');
+  assert.strictEqual(E.createTable({ difficulty:'quatsch' }).difficulty, 'schatten');
+  const tut = E.createTable({ tutorial:true });
+  assert.strictEqual(tut.playerCount, 4); assert.strictEqual(tut.totalRounds, 3);
+  assert.strictEqual(tut.difficulty, 'lehrling'); assert.strictEqual(tut.tutorial, true);
+  // Tutorial komplett durchspielbar (Mensch = Bot-Logik als Ersatz)
+  const rngT = rng(42);
+  E.startGame(tut, rngT);
+  tut.players[0].isBot = true;
+  let guard = 0;
+  while (tut.phase !== 'gameEnd' && guard++ < 5000) {
+    if (tut.phase === 'trickPause') { E.finishTrick(tut); continue; }
+    if (tut.phase === 'trickEnd') { E.collectTrick(tut, rngT); continue; }
+    if (tut.phase === 'roundEnd') { E.nextRound(tut, rngT); continue; }
+    assert.ok(E.botStep(tut, rngT), 'Tutorial hängt in Phase ' + tut.phase);
+  }
+  assert.strictEqual(tut.phase, 'gameEnd');
+  assert.strictEqual(tut.history.length, 3, 'Tutorial hat 3 Runden');
+  assert.strictEqual(E.viewFor(tut, 0).tutorial, true);
+  // Simulation: Profi > Aufsteiger > Einsteiger (gemischt, Sitzrotation)
+  const mulberry = seed => () => { seed|=0; seed=seed+0x6D2B79F5|0; let x=Math.imul(seed^seed>>>15,1|seed); x=x+Math.imul(x^x>>>7,61|x)^x; return ((x^x>>>14)>>>0)/4294967296; };
+  const playSim = (levels, seed) => {
+    const r = mulberry(seed);
+    const t = E.createTable({ playerCount:4, rounds:8, mode:'dennis' });
+    E.startGame(t, r);
+    t.players.forEach((pl,i)=>{ pl.isBot=true; pl.botDifficulty=levels[i%levels.length]; });
+    let g = 0;
+    while (t.phase !== 'gameEnd' && g++ < 20000) {
+      if (t.phase==='trickPause') { E.finishTrick(t); continue; }
+      if (t.phase==='trickEnd') { E.collectTrick(t,r); continue; }
+      if (t.phase==='roundEnd') { E.nextRound(t,r); continue; }
+      assert.ok(E.botStep(t,r), 'Sim hängt ' + t.phase);
+    }
+    return t.players.map(pl=>({ level:pl.botDifficulty, score:pl.score }));
+  };
+  const compare = (a,b,games) => {
+    const agg={}, n={};
+    for (let g=0; g<games; g++) {
+      const levels = g%2 ? [a,b,a,b] : [b,a,b,a];
+      for (const res of playSim(levels, 1000+g*17)) { agg[res.level]=(agg[res.level]||0)+res.score; n[res.level]=(n[res.level]||0)+1; }
+    }
+    return [agg[a]/n[a], agg[b]/n[b]];
+  };
+  const [profi, schatten] = compare('bannkreis','schatten',60);
+  const [schatten2, lehrling] = compare('schatten','lehrling',60);
+  console.log(`OK Schwierigkeit: Bannkreis-Meister Ø ${profi.toFixed(1)} vs Schatten-Spieler Ø ${schatten.toFixed(1)}; Schatten Ø ${schatten2.toFixed(1)} vs Gaukler-Lehrling Ø ${lehrling.toFixed(1)} (je 60 Spiele)`);
+  assert.ok(profi > schatten + 3, 'Profi muss messbar stärker sein');
+  assert.ok(schatten2 > lehrling + 8, 'Einsteiger muss messbar schwächer sein');
+  console.log('OK Tutorial + Schwierigkeitsgrade');
+}
+
 console.log('Alle Engine-Tests bestanden.');
