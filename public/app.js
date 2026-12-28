@@ -1946,13 +1946,14 @@ async function friendsMenu(query='') {
   $('#friend-q').onkeydown=e=>{ if(e.key==='Enter') load(e.target.value); };
   load(query);
 }
-// Kurzer Übergang nur im Startbutton: Er geht in echten
-// Flammen auf (CSS transform/opacity), dann Setup.
+// Kurzer Übergang nur in den Portal-Buttons (Spiel starten und
+// Spiel beitreten, optisch identisch): Der Button geht in echten
+// Flammen auf (CSS transform/opacity), dann folgt die Aktion.
 // Kein Vollbild-Overlay und keine zusätzliche Setup-Animation.
 let portalTransitionBusy = false;
-function portalToSetup(btn) {
+function portalBurn(btn, next) {
   if (portalTransitionBusy) return;
-  if (motionReduced() || !btn) { setupMenu(); return; }
+  if (motionReduced() || !btn) { next(); return; }
   portalTransitionBusy = true;
   // Nicht disabled setzen: .btn:disabled macht den ganzen Button inkl.
   // Flammen auf 45 % blass – das Feuer war dadurch kaum zu sehen.
@@ -1963,10 +1964,12 @@ function portalToSetup(btn) {
   btn.classList.add('burning');
   setTimeout(() => {
     skipNextScreenAnimation = true;
-    try { setupMenu(); }
+    try { next(); }
     finally { portalTransitionBusy = false; }
   }, 900);
 }
+function portalToSetup(btn) { portalBurn(btn, setupMenu); }
+function portalToJoin(btn) { portalBurn(btn, openGamesMenu); }
 // „Spiel beitreten“: Liste offener, wartender Lobbys (Server-Endpunkt
 // /api/open-games). Beitreten führt direkt in die Lobby des Spiels.
 async function openGamesMenu() {
@@ -2018,7 +2021,7 @@ function mainMenu() {
       <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
       <div class="hint hidden" id="rejoin-hint"></div>
       <button class="btn main-btn primary portal-play" id="menu-play"><span class="portal-play-label">▶ Spiel starten</span></button>
-      <button class="btn main-btn portal-join" id="menu-join">🚪 Spiel beitreten</button>
+      <button class="btn main-btn primary portal-play" id="menu-join"><span class="portal-play-label">🚪 Spiel beitreten</span></button>
       <div class="menu-grid">
         <button class="btn main-btn" id="menu-profile">👤 Profil</button>
         <button class="btn main-btn" id="menu-ranking">🏆 Rangliste & Liga</button>
@@ -2032,7 +2035,7 @@ function mainMenu() {
       </div>
     </div>`;
   $('#menu-play').onclick = e => portalToSetup(e.currentTarget);
-  $('#menu-join').onclick = openGamesMenu;
+  $('#menu-join').onclick = e => portalToJoin(e.currentTarget);
   $('#menu-chat').onclick = () => openLobby('chat');
   $('#menu-players').onclick = () => openLobby('online');
   $('#menu-friends-online').onclick = () => openFriendsOnline();

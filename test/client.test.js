@@ -180,8 +180,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v79'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=79') && swJs.includes('/style.css?v=79'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v80'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=80') && swJs.includes('/style.css?v=80'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -1046,6 +1046,34 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   console.log('OK Client: Lobby zeigt nur Paketname, Aufzählung nur bei Eigener Mischung');
 }
 
+// Hauptmenü: „Spiel beitreten“ ist optisch vollständig an „Spiel
+// starten“ angeglichen – gleiche Stil-Klassen (Portal-Design in
+// dunklem Gold), gleiches Label-Element, gleicher Flammen-Übergang,
+// kein Blau und keine eigene Button-Animation mehr.
+{
+  const menuAt = appJs.indexOf('function mainMenu()');
+  const menuSrc = appJs.slice(menuAt, appJs.indexOf('function profileMenu()', menuAt));
+  const playBtn = menuSrc.match(/<button class="([^"]+)" id="menu-play">/);
+  const joinBtn = menuSrc.match(/<button class="([^"]+)" id="menu-join">/);
+  assert.ok(playBtn && joinBtn, 'Start-/Beitreten-Button im Hauptmenü fehlt');
+  assert.strictEqual(joinBtn[1], playBtn[1],
+    'Beitreten-Button nutzt nicht dieselben Stil-Klassen wie der Start-Button');
+  assert.ok(joinBtn[1].split(' ').includes('portal-play'),
+    'Beitreten-Button ohne Portal-Stil-Klasse');
+  assert.ok(menuSrc.includes('<span class="portal-play-label">🚪 Spiel beitreten</span>'),
+    'Beitreten-Button ohne Portal-Label wie beim Start-Button');
+  assert.ok(appJs.includes("$('#menu-join').onclick = e => portalToJoin(e.currentTarget)"),
+    'Beitreten-Button ohne Flammen-Übergang (portalToJoin)');
+  assert.ok(appJs.includes('function portalToJoin(btn) { portalBurn(btn, openGamesMenu); }'),
+    'portalToJoin reicht nicht an openGamesMenu weiter');
+  assert.ok(!appJs.includes('portal-join') && !css.includes('portal-join'),
+    'Alter Beitreten-Sonderstil (portal-join) noch vorhanden');
+  assert.ok(!css.includes('joinPulse'), 'Blaue Puls-Animation des Beitreten-Buttons noch im CSS');
+  for (const blau of ['#dff3ff', '#0a1424', 'rgba(140,190,255', 'rgba(74,144,217', 'rgba(64,140,220'])
+    assert.ok(!css.includes(blau), `Blaue Button-Farbe noch im CSS: ${blau}`);
+  console.log('OK Client: Beitreten-Button = Start-Button-Stil (Portal/Gold), kein Blau im Hauptmenü');
+}
+
 // Freundeslisten-Layout: Name mit Mindestbreite, Buttons umbrechen statt
 // den Namen zeichenweise senkrecht zu zerlegen.
 for (const marker of ['.friend-name{flex:1 1 150px;min-width:150px', 'flex-wrap:wrap',
@@ -1059,14 +1087,14 @@ for (const marker of ['function friendButtons', 'function bindFriendButtons', 'f
   'data-friend-add', 'data-friend-accept', 'data-friend-decline', 'data-friend-remove', 'data-friend-join',
   'Freundschaftsanfragen', 'Anfrage gesendet',
   'function updateDmNotice', 'function showDmToast', 'dm-toast', 'Neue Nachricht von', 'clearDmUnreadLocal',
-  'id="menu-join"', 'function openGamesMenu', '/api/open-games', 'portal-join', 'data-open-join',
+  'id="menu-join"', 'function openGamesMenu', '/api/open-games', 'portalToJoin', 'data-open-join',
   'function loadLobbyInviteFriends', 'data-lobby2-invite', 'Freunde einladen',
   'give-selected', 'give-badge', 'id="give-confirm"', 'id="dieb-confirm"', 'let giveSelection',
   'function suitChoiceBadge', 'suit-choice-badge', 'function choiceSuffix', 'data-zoom-choice',
   'function bannkreisNeedsChoice', 'excludeSuit', 'Aktueller Trumpf ist'])
   assert.ok(appJs.includes(marker), `Neuer Client-Marker fehlt: ${marker}`);
 for (const marker of ['.hcard.give-selected{', '.suit-choice-badge.suit-rot{', '.dm-badge{', '.dm-toast{',
-  '.btn.main-btn.portal-join{', '@keyframes joinPulse', '.open-game-row{'])
+  '.open-game-row{'])
   assert.ok(css.includes(marker), `Neues Client-CSS fehlt: ${marker}`);
 // Weitergabe-Schritte dürfen keinen Zoom öffnen: handTap behandelt
 // jongleurPass/diebChoice VOR dem cardZoom-Fallthrough und markiert nur.

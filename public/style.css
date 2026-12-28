@@ -740,16 +740,9 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 .suit-choice-badge.suit-gruen{border-color:#57b24a}.suit-choice-badge.suit-gruen i{background:#57b24a}
 .suit-choice-badge.suit-gelb{border-color:#e8c33a}.suit-choice-badge.suit-gelb i{background:#e8c33a}
 
-/* --- Hauptmenü: großer „Spiel beitreten“-Button, animiert --- */
-.btn.main-btn.portal-join{position:relative;width:92%;max-width:100%;margin:2px auto 10px;min-height:64px;padding:12px;
-  font-size:19px;letter-spacing:1.2px;color:#dff3ff;background:linear-gradient(180deg,rgba(8,20,38,.25),rgba(4,10,24,.72)),
-  radial-gradient(ellipse 70% 90% at 50% 110%,rgba(64,140,220,.5),transparent 70%),#0a1424;
-  border:1.5px solid rgba(140,190,255,.8);border-radius:16px;box-shadow:0 8px 24px rgba(0,0,0,.7),0 0 16px rgba(74,144,217,.35);
-  animation:joinPulse 2.6s ease-in-out infinite}
-@keyframes joinPulse{0%,100%{box-shadow:0 8px 24px rgba(0,0,0,.7),0 0 10px rgba(74,144,217,.25)}
-  50%{box-shadow:0 8px 24px rgba(0,0,0,.7),0 0 26px rgba(74,144,217,.6)}}
-body.reduce-motion .btn.main-btn.portal-join{animation:none}
-@media (prefers-reduced-motion:reduce){.btn.main-btn.portal-join{animation:none}}
+/* --- Hauptmenü: „Spiel beitreten“ nutzt exakt den Portal-Stil des
+   Start-Buttons (.primary.portal-play inkl. Flammen-Übergang) –
+   kein eigenes Blau, keine eigene Animation. --- */
 .open-game-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;background:rgba(36,27,13,.75);border:1px solid #55431f;border-radius:12px;padding:9px;margin:7px 0;font-size:16px;text-align:left}
 .open-game-row .friend-name{flex:1 1 150px;min-width:150px}
 
