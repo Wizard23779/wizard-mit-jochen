@@ -129,8 +129,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v62'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=62') && swJs.includes('/style.css?v=62'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v63'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=63') && swJs.includes('/style.css?v=63'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -198,14 +198,47 @@ console.log('OK Client: QR-Scanner, Install-Button nur im Browser');
 for (const marker of ['👤 Profil', '🏆 Rangliste', 'id="menu-profile"', 'id="menu-ranking"',
   'function profileMenu', 'function rankingMenu', 'function getProfile', 'function saveProfile',
   'function avatarHtml', 'avatar-grid', 'data-avatar', 'prof-name', 'prof-title', 'data-color',
-  'ranking-tabs', 'data-ranking-tab', 'Online gegen Menschen', 'Bots · Gaukler-Lehrling',
-  'Bots · Schatten-Spieler', 'Bots · Bannkreis-Meister', 'own-row', 'menu-grid',
+  'ranking-tabs', 'data-ranking-tab', 'Online gegen Menschen', 'Bots · Lehrling',
+  'Bots · Aufsteiger', 'Bots · Bannkreis-Meister', 'own-row', 'menu-grid',
   "enterScreen('profile')", "enterScreen('ranking')", '/api/ranking', '/api/profile',
   'profile: ident.profile', 'wiz-profile-id', 'wiz-avatar', 'Rangliste ('])
   assert.ok(appJs.includes(marker), `Profil/Rangliste-Marker fehlt: ${marker}`);
 for (const marker of ['.avatar{', '.avatar.big', '.avatar.small', '.avatar-grid', '.ranking-tabs', '.menu-grid', 'tr.own-row'])
   assert.ok(css.includes(marker), `Profil/Rangliste-Stil fehlt: ${marker}`);
 console.log('OK Client: Profil + Rangliste im Hauptmenü mit Avataren');
+
+// Schwierigkeitsstufen heißen nur noch Lehrling, Aufsteiger und
+// Bannkreis-Meister – in Setup, Optionen, Lobby/Rangliste und Anleitung.
+// Die internen Keys (lehrling/schatten/bannkreis) bleiben unverändert.
+{
+  const engineJs = fs.readFileSync(path.join(__dirname, '..', 'engine.js'), 'utf8');
+  const rankingJs = fs.readFileSync(path.join(__dirname, '..', 'ranking.js'), 'utf8');
+  const anleitungHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'anleitung.html'), 'utf8');
+  for (const marker of ['>Lehrling</option>', '>Aufsteiger</option>', '>Bannkreis-Meister</option>',
+    '🤖 Bots · Lehrling', '🤖 Bots · Aufsteiger', '🤖 Bots · Bannkreis-Meister',
+    'Aufsteiger-Bots', 'Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100)',
+    'die Bots spielen auf der Stufe Lehrling'])
+    assert.ok(appJs.includes(marker), `Schwierigkeits-Name fehlt in app.js: ${marker}`);
+  for (const marker of ["label:'Lehrling'", "label:'Aufsteiger'", "label:'Bannkreis-Meister'",
+    "lehrling: { label:'Lehrling'", "schatten: { label:'Aufsteiger'", "bannkreis: { label:'Bannkreis-Meister'"])
+    assert.ok(engineJs.includes(marker), `Schwierigkeits-Name fehlt in engine.js: ${marker}`);
+  for (const marker of ['Gegen Bots · Lehrling', 'Gegen Bots · Aufsteiger', 'Gegen Bots · Bannkreis-Meister'])
+    assert.ok(rankingJs.includes(marker), `Schwierigkeits-Name fehlt in ranking.js: ${marker}`);
+  for (const marker of ['(Lehrling, Aufsteiger, Bannkreis-Meister)', '<strong>Lehrling</strong>',
+    '<strong>Aufsteiger</strong>', '<strong>Bannkreis-Meister</strong>',
+    'Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100)'])
+    assert.ok(anleitungHtml.includes(marker), `Schwierigkeits-Name fehlt in der Anleitung: ${marker}`);
+  const displaySources = appJs + serverJs + engineJs + rankingJs + anleitungHtml;
+  for (const gone of ['Gaukler-Lehrling', 'Schatten-Spieler', 'Gaukler-Lehrlinge',
+    'Gaukler-Lehrling – Einsteiger', 'Schatten-Spieler – Aufsteiger', 'Bannkreis-Meister – Profi',
+    'Einsteiger: Bots machen Fehler', 'Aufsteiger: solide Bots', 'Profi: Bots zählen',
+    '(Einsteiger – Bots machen Fehler', '(Aufsteiger – solide Bots', '(Profi – Bots zählen',
+    'Schatten 50', 'Bannkreis 100)'])
+    assert.ok(!displaySources.includes(gone), `alte Schwierigkeits-Anzeige noch da: ${gone}`);
+  for (const key of ['value="lehrling"', 'value="schatten"', 'value="bannkreis"'])
+    assert.ok(appJs.includes(key), `interner Schwierigkeits-Key fehlt: ${key}`);
+  console.log('OK Client: Schwierigkeitsstufen nur Lehrling, Aufsteiger, Bannkreis-Meister');
+}
 
 // Profil-Ansicht, Selfie, Install-Erkennung alter APKs
 for (const marker of ['function profileEditMenu', 'function loadProfileStats', 'Profil bearbeiten',

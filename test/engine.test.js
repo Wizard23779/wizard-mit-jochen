@@ -854,6 +854,8 @@ function scenario(hands, plays, trump='rot') {
 { // Schwierigkeitsgrade + Tutorial
   const t1 = E.createTable({ difficulty:'bannkreis' });
   assert.strictEqual(t1.difficultyLabel, 'Bannkreis-Meister');
+  assert.strictEqual(E.createTable({ difficulty:'lehrling' }).difficultyLabel, 'Lehrling');
+  assert.strictEqual(E.createTable({ difficulty:'schatten' }).difficultyLabel, 'Aufsteiger');
   assert.strictEqual(E.createTable({ difficulty:'quatsch' }).difficulty, 'schatten');
   const tut = E.createTable({ tutorial:true });
   assert.strictEqual(tut.playerCount, 4); assert.strictEqual(tut.totalRounds, 3);
@@ -872,7 +874,7 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(tut.phase, 'gameEnd');
   assert.strictEqual(tut.history.length, 3, 'Tutorial hat 3 Runden');
   assert.strictEqual(E.viewFor(tut, 0).tutorial, true);
-  // Simulation: Profi > Aufsteiger > Einsteiger (gemischt, Sitzrotation)
+  // Simulation: Bannkreis-Meister > Aufsteiger > Lehrling (gemischt, Sitzrotation)
   const mulberry = seed => () => { seed|=0; seed=seed+0x6D2B79F5|0; let x=Math.imul(seed^seed>>>15,1|seed); x=x+Math.imul(x^x>>>7,61|x)^x; return ((x^x>>>14)>>>0)/4294967296; };
   const playSim = (levels, seed) => {
     const r = mulberry(seed);
@@ -898,9 +900,9 @@ function scenario(hands, plays, trump='rot') {
   };
   const [profi, schatten] = compare('bannkreis','schatten',60);
   const [schatten2, lehrling] = compare('schatten','lehrling',60);
-  console.log(`OK Schwierigkeit: Bannkreis-Meister Ø ${profi.toFixed(1)} vs Schatten-Spieler Ø ${schatten.toFixed(1)}; Schatten Ø ${schatten2.toFixed(1)} vs Gaukler-Lehrling Ø ${lehrling.toFixed(1)} (je 60 Spiele)`);
-  assert.ok(profi > schatten + 3, 'Profi muss messbar stärker sein');
-  assert.ok(schatten2 > lehrling + 8, 'Einsteiger muss messbar schwächer sein');
+  console.log(`OK Schwierigkeit: Bannkreis-Meister Ø ${profi.toFixed(1)} vs Aufsteiger Ø ${schatten.toFixed(1)}; Aufsteiger Ø ${schatten2.toFixed(1)} vs Lehrling Ø ${lehrling.toFixed(1)} (je 60 Spiele)`);
+  assert.ok(profi > schatten + 3, 'Bannkreis-Meister muss messbar stärker sein');
+  assert.ok(schatten2 > lehrling + 8, 'Lehrling muss messbar schwächer sein');
   console.log('OK Tutorial + Schwierigkeitsgrade');
 }
 

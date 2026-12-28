@@ -5,8 +5,8 @@
 // Profil. Tutorial zählt nicht, jedes Spiel nur einmal.
 const CATEGORIES = {
   online: 'Online-Siege gegen Menschen',
-  'bots-lehrling': 'Gegen Bots · Gaukler-Lehrling',
-  'bots-schatten': 'Gegen Bots · Schatten-Spieler',
+  'bots-lehrling': 'Gegen Bots · Lehrling',
+  'bots-schatten': 'Gegen Bots · Aufsteiger',
   'bots-bannkreis': 'Gegen Bots · Bannkreis-Meister',
 };
 const DIFFICULTY_BONUS = { lehrling: 0, schatten: 50, bannkreis: 100 };
@@ -248,7 +248,7 @@ function categoryOf(t) {
 }
 // Punkteformel für den Sieg (Platz 1, Gleichstand = alle Sieger):
 // 100 Basis + 20 je Spieler über 3 + 5 je Runde + Schwierigkeits-Bonus
-// (Lehrling 0 / Schatten 50 / Bannkreis 100, online 75) + Vorsprung-Bonus
+// (Lehrling 0 / Aufsteiger 50 / Bannkreis-Meister 100, online 75) + Vorsprung-Bonus
 // (Punkteabstand zum Zweiten, gedeckelt auf 50).
 function winPoints(t, winnerScore, secondScore) {
   const cat = categoryOf(t);

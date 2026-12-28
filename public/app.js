@@ -1478,7 +1478,7 @@ async function achievementsMenu() {
 async function dailyMenu() {
   const prof = getProfile();
   menuShell('📅 Tägliche Herausforderung', `
-    <p>Jeden Tag dasselbe Spiel für alle: 4 Spieler, Großes Deck, 8 Runden, Schatten-Spieler-Bots, gleiche Kartenverteilung (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung).</p>
+    <p>Jeden Tag dasselbe Spiel für alle: 4 Spieler, Großes Deck, 8 Runden, Aufsteiger-Bots, gleiche Kartenverteilung (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung).</p>
     <button class="btn primary" id="daily-start">▶ Tages-Challenge spielen</button>
     <h3 class="menu-subheading">🏆 Tages-Rangliste</h3><div id="daily-list"><div class="hint">Lade …</div></div>
     <div class="err" id="err"></div>`);
@@ -2026,8 +2026,8 @@ async function leaguesMenu() {
 }
 const RANKING_TABS = [
   ['ladder','⚔️ Ladder · Online gegen Menschen'],
-  ['bots-lehrling','🤖 Bots · Gaukler-Lehrling'],
-  ['bots-schatten','🤖 Bots · Schatten-Spieler'],
+  ['bots-lehrling','🤖 Bots · Lehrling'],
+  ['bots-schatten','🤖 Bots · Aufsteiger'],
   ['bots-bannkreis','🤖 Bots · Bannkreis-Meister'],
 ];
 async function rankingMenu(tab) {
@@ -2046,7 +2046,7 @@ async function rankingMenu(tab) {
       <div id="ranking-list"><div class="hint">Lade Rangliste …</div></div>
       <div class="hint">${tab === 'ladder'
         ? 'Die Punktewertung startet bei 50 Punkten in Bronze 3 und zählt nur gegen andere Spieler: Sieg +10 bis +16, 2. Platz 0 bis +6, Vorletzter 0 bis −6, Letzter −10 bis −16 (je nach Spielerzahl, Gleichstand gemittelt). Ligen aufsteigend: 🥉 Bronze, 🥈 Silber, 🥇 Gold, 💎 Diamant, 🌑 Obsidian – je Liga Staffel 1 (unterste) bis 3 (oberste), jede Staffel nur 25 Punkte, ein Aufstieg geht also in wenigen Spielen. Obsidian 3 gibt es ab 350 Punkten. Alle Stufen, Grenzen und deine Puffer siehst du im Liga-Menü. EP und Level stehen hinter dem Namen.'
-        : 'Bot-Punkte gibt es für gewonnene Spiele (Platz 1): 100 Basis + 20 je Spieler über 3 + 5 je Runde + Bonus (Lehrling 0, Schatten 50, Bannkreis 100) + Vorsprung-Bonus bis 50.'}
+        : 'Bot-Punkte gibt es für gewonnene Spiele (Platz 1): 100 Basis + 20 je Spieler über 3 + 5 je Runde + Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100) + Vorsprung-Bonus bis 50.'}
         Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.</div>
     </div>
     <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
@@ -2087,9 +2087,9 @@ function optionsMenu() {
       ${identityFieldHtml()}
       <label>Standard-Schwierigkeit der Bots</label>
       <select id="opt-difficulty">
-        <option value="lehrling" ${o.difficulty==='lehrling'?'selected':''}>Gaukler-Lehrling – Einsteiger</option>
-        <option value="schatten" ${o.difficulty==='schatten'?'selected':''}>Schatten-Spieler – Aufsteiger</option>
-        <option value="bannkreis" ${o.difficulty==='bannkreis'?'selected':''}>Bannkreis-Meister – Profi</option>
+        <option value="lehrling" ${o.difficulty==='lehrling'?'selected':''}>Lehrling</option>
+        <option value="schatten" ${o.difficulty==='schatten'?'selected':''}>Aufsteiger</option>
+        <option value="bannkreis" ${o.difficulty==='bannkreis'?'selected':''}>Bannkreis-Meister</option>
       </select>
       <label>Tempo (Pausen zwischen den Karten)</label>
       <select id="opt-tempo">
@@ -2180,9 +2180,9 @@ function setupMenu() {
       </div>
       <label>Schwierigkeit der Bots</label>
       <select id="difficulty">
-        <option value="lehrling" ${difficulty==='lehrling'?'selected':''}>Gaukler-Lehrling – Einsteiger, Bots machen Fehler, gemütliches Tempo</option>
-        <option value="schatten" ${difficulty==='schatten'?'selected':''}>Schatten-Spieler – Aufsteiger, solide Bots</option>
-        <option value="bannkreis" ${difficulty==='bannkreis'?'selected':''}>Bannkreis-Meister – Profi, Bots zählen Karten und drücken</option>
+        <option value="lehrling" ${difficulty==='lehrling'?'selected':''}>Lehrling</option>
+        <option value="schatten" ${difficulty==='schatten'?'selected':''}>Aufsteiger</option>
+        <option value="bannkreis" ${difficulty==='bannkreis'?'selected':''}>Bannkreis-Meister</option>
       </select>
       <label>Turnierserie (mehrere Spiele, Punkte zählen zusammen)</label>
       <select id="series-games">
@@ -2545,7 +2545,7 @@ function tutorialTip() {
   const trickCards = (state.trick || []).map(x => CARDS[x.cardId]);
   const tips = [
     ['welcome', state.round === 1 && state.phase === 'bidding',
-      '🎓 Willkommen im Tutorial! 4 Spieler, 3 Runden, die Bots sind Gaukler-Lehrlinge und lassen sich Zeit. Runde 1 ist Hellsehen: Deine Karte klebt an deiner Stirn – du siehst nur die Karten der anderen.'],
+      '🎓 Willkommen im Tutorial! 4 Spieler, 3 Runden, die Bots spielen auf der Stufe Lehrling und lassen sich Zeit. Runde 1 ist Hellsehen: Deine Karte klebt an deiner Stirn – du siehst nur die Karten der anderen.'],
     ['bid', state.phase === 'bidding' && !me.bidDone,
       '🎓 Ansage: Wie viele Stiche machst du diese Runde? Genau richtig gibt 20 Punkte plus 10 pro Stich, daneben kostet 10 pro Stich Abweichung.'],
     ['plusminus', state.phase === 'bidding' && state.forbiddenBid !== null && state.forbiddenBid !== undefined,

@@ -58,9 +58,9 @@ const MODES = {
   custom: { label:'Eigene Auswahl', specials: null },
 };
 const DIFFICULTIES = {
-  lehrling: { label:'Gaukler-Lehrling', desc:'Einsteiger: Bots machen Fehler, Pausen sind länger' },
-  schatten: { label:'Schatten-Spieler', desc:'Aufsteiger: solide Bots, normales Tempo' },
-  bannkreis: { label:'Bannkreis-Meister', desc:'Profi: Bots zählen Karten und setzen dich unter Druck' },
+  lehrling: { label:'Lehrling', desc:'Bots machen Fehler, Pausen sind länger' },
+  schatten: { label:'Aufsteiger', desc:'Solide Bots, normales Tempo' },
+  bannkreis: { label:'Bannkreis-Meister', desc:'Bots zählen Karten und setzen dich unter Druck' },
 };
 function normalizeDifficulty(opts = {}) {
   const difficulty = DIFFICULTIES[opts.difficulty] ? opts.difficulty : 'schatten';

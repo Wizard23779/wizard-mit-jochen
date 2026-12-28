@@ -314,7 +314,7 @@ const FAST = BOT_MS < 2600;
 // liegt der volle Stich 1,9 s, bevor Gewinner-Ansage/Einsammeln kommen.
 const CARD_PAUSE_MS = +process.env.SHADOWTRICK_CARD_PAUSE_MS || (FAST ? BOT_MS : 1400);
 const TRICK_PAUSE_MS = +process.env.SHADOWTRICK_TRICK_PAUSE_MS || (FAST ? BOT_MS : 1900);
-// Schwierigkeit steuert auch das Tempo: Gaukler-Lehrling (und Tutorial)
+// Schwierigkeit steuert auch das Tempo: Lehrling (und Tutorial)
 // deutlich gemütlicher, Bannkreis-Meister einen Tick flotter.
 function pace(t) {
   if (FAST) return { card: CARD_PAUSE_MS, trick: TRICK_PAUSE_MS, collect: BOT_MS, announce: 1, delayFactor: 1 };
