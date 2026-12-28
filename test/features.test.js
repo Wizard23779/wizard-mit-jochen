@@ -484,3 +484,49 @@ console.log('features.test.js OK');
   assert.strictEqual(R.dmThread(store, 'p-dm-1', 'p-dm-2').messages.length, 2);
   console.log('features.test.js Private Nachrichten OK');
 }
+// DM-Benachrichtigung bei JEDER weiteren Nachricht (Dennis/Sophia:
+// „die ersten kamen super schnell mit Zeichen, danach nicht mehr“):
+// Nach dem Lesen muss die nächste Nachricht wieder als ungelesen mit
+// neuer latest.id auftauchen – mehrfach hintereinander und auch von
+// einem zweiten Freund parallel.
+{
+  const store = R.emptyStore();
+  R.upsertProfile(store, { id:'n1', name:'Dennis' });
+  R.upsertProfile(store, { id:'n2', name:'Sophia' });
+  R.upsertProfile(store, { id:'n3', name:'Kalle' });
+  R.setFriend(store, 'n1', 'n2', true); R.respondFriendRequest(store, 'n2', 'n1', true);
+  R.setFriend(store, 'n1', 'n3', true); R.respondFriendRequest(store, 'n3', 'n1', true);
+  let lastToastId = 0, toasts = 0;
+  const poll = () => { // simuliert den Client-Heartbeat wie updateDmNotice
+    const u = R.unreadDm(store, 'n1');
+    if (u.latest && u.latest.id > lastToastId) { lastToastId = u.latest.id; toasts++; }
+    return u;
+  };
+  R.sendDm(store, { id:'n2', name:'Sophia' }, 'n1', 'Eins', 200000);
+  let u = poll();
+  assert.strictEqual(u.total, 1); assert.strictEqual(toasts, 1, 'erste Nachricht muss melden');
+  R.dmThread(store, 'n1', 'n2'); // Empfänger liest
+  assert.strictEqual(R.unreadDm(store, 'n1').total, 0, 'nach Lesen wieder 0');
+  R.sendDm(store, { id:'n2', name:'Sophia' }, 'n1', 'Zwei', 260000);
+  u = poll();
+  assert.strictEqual(u.total, 1, 'zweite Nachricht nach dem Lesen nicht ungelesen');
+  assert.strictEqual(toasts, 2, 'zweite Nachricht muss wieder melden');
+  R.dmThread(store, 'n1', 'n2');
+  R.sendDm(store, { id:'n2', name:'Sophia' }, 'n1', 'Drei', 320000);
+  R.sendDm(store, { id:'n3', name:'Kalle' }, 'n1', 'Von Kalle', 330000);
+  u = poll();
+  assert.strictEqual(u.total, 2, 'zwei ungelesene aus zwei Threads');
+  assert.strictEqual(u.byFriend['n2'], 1); assert.strictEqual(u.byFriend['n3'], 1);
+  assert.strictEqual(u.latest.fromId, 'n3', 'latest ist die neueste Nachricht');
+  assert.strictEqual(toasts, 3, 'auch die dritte Meldung muss kommen');
+  // Nur einen Thread lesen: der andere bleibt ungelesen stehen.
+  R.dmThread(store, 'n1', 'n2');
+  u = poll();
+  assert.strictEqual(u.total, 1, 'Kalles Nachricht bleibt ungelesen');
+  assert.strictEqual(u.latest.fromId, 'n3');
+  R.sendDm(store, { id:'n2', name:'Sophia' }, 'n1', 'Vier', 400000);
+  u = poll();
+  assert.strictEqual(toasts, 4, 'vierte Meldung (neuer latest) muss kommen');
+  assert.strictEqual(u.latest.fromId, 'n2');
+  console.log('features.test.js DM-Benachrichtigung mehrfach OK');
+}

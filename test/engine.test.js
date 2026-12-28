@@ -155,6 +155,50 @@ function scenario(hands, plays, trump='rot') {
   assert.ok(t.players[1].hand.includes('gruen-01'));
   console.log('OK Dieb-Tausch');
 }
+{ // Dieb-Tausch VERDECKT (Dennis): Dritte erfahren an keiner Stelle,
+  // welche Karte gegeben/genommen wurde – nicht im Event-Text, nicht in
+  // der Karten-ID des Events, nicht in der Ansicht (Hand/NEU/Events).
+  // Nur die beiden Beteiligten sehen privat ihre eigene neue Karte.
+  const t = scenario([['sonder-dieb','gruen-01'],['blau-09','blau-10'],['gelb-02','gelb-03']],
+    [[0,'sonder-dieb']]);
+  const evBefore = t.events.length;
+  E.diebSwap(t, 0, 1, 'gruen-01', rng(5));
+  const got = t.players[0].newCardId; // Karte, die Sitz 0 von Sitz 1 bekam
+  assert.ok(got === 'blau-09' || got === 'blau-10', 'Dieb hat eine Karte vom Ziel');
+  const newEvents = t.events.slice(evBefore);
+  // Öffentliches Event: nur der Vorgang, keine Karte (weder gegeben noch genommen)
+  const pub = newEvents.filter(ev => ev.seat === null);
+  assert.strictEqual(pub.length, 1, 'genau ein öffentliches Tausch-Event');
+  assert.ok(!pub[0].cardId, 'öffentliches Event ohne Karten-ID');
+  for (const ev of pub) for (const secret of [got, 'gruen-01'])
+    assert.ok(!ev.text.includes(E.cardLabel(E.CARDS[secret])), 'öffentlicher Text verrät keine Karte: ' + ev.text);
+  // Private Events: Dieb erfährt seine genommene, Ziel seine gegebene Karte
+  const priv0 = newEvents.filter(ev => ev.seat === 0);
+  const priv1 = newEvents.filter(ev => ev.seat === 1);
+  assert.ok(priv0.some(ev => ev.text.includes(E.cardLabel(E.CARDS[got]))), 'Dieb sieht privat seine neue Karte');
+  assert.ok(priv1.some(ev => ev.text.includes(E.cardLabel(E.CARDS['gruen-01']))), 'Ziel sieht privat seine neue Karte');
+  // Ansicht des Dritten (Sitz 2): weder Hand noch NEU noch Events verraten Karten
+  const v2 = JSON.stringify(E.viewFor(t, 2));
+  for (const secret of [got, 'gruen-01']) {
+    assert.ok(!v2.includes('"' + secret + '"') || E.viewFor(t, 2).trick.some(x => x.cardId === secret),
+      'Dritten-Ansicht enthält keine getauschte Karte');
+  }
+  const v2obj = E.viewFor(t, 2);
+  assert.deepStrictEqual(v2obj.players[0].hand, [], 'fremde Hand bleibt verdeckt');
+  assert.deepStrictEqual(v2obj.players[1].hand, [], 'fremde Hand bleibt verdeckt');
+  assert.strictEqual(v2obj.players[0].newCardId, null, 'kein NEU-Leak beim Dieb');
+  assert.strictEqual(v2obj.players[1].newCardId, null, 'kein NEU-Leak beim Ziel');
+  for (const ev of v2obj.events) for (const secret of [got, 'gruen-01'])
+    assert.ok(ev.cardId !== secret && !ev.text.includes(E.cardLabel(E.CARDS[secret])),
+      'Dritten-Events verraten keine getauschte Karte');
+  // Ansichten der Beteiligten: eigene neue Karte sichtbar, fremde nicht
+  const v0 = E.viewFor(t, 0), v1 = E.viewFor(t, 1);
+  assert.ok(v0.players[0].hand.includes(got), 'Dieb sieht eigene neue Karte');
+  assert.ok(v1.players[1].hand.includes('gruen-01'), 'Ziel sieht eigene neue Karte');
+  assert.deepStrictEqual(v0.players[1].hand, [], 'Dieb sieht Ziel-Hand nicht');
+  assert.deepStrictEqual(v1.players[0].hand, [], 'Ziel sieht Dieb-Hand nicht');
+  console.log('OK Dieb-Tausch verdeckt: Dritte sehen keine getauschte Karte');
+}
 { // Jongleur 7,5 schlägt 7, verliert gegen 8; Wolke 9,5
   const t = scenario([['rot-07'],['sonder-jongleur'],['rot-08']],
     [[0,'rot-07'],[1,'sonder-jongleur','rot'],[2,'rot-08']]);
@@ -499,10 +543,14 @@ function scenario(hands, plays, trump='rot') {
     for (let k=0;k<3;k++) E.botStep(t, rng(3));
     return before.find(id => !t.players[0].hand.includes(id));
   }
-  // Ansage offen: Magier/Urwyrm/13er bleiben, wertlose Karte geht raus
-  assert.strictEqual(passScen(['rot-zauberer','blau-02','gelb-03'], 1, 0, 'bannkreis'), 'blau-02', 'Meister verschenkt keinen Magier');
-  assert.strictEqual(passScen(['sonder-drache','blau-02','gelb-03'], 1, 0, 'bannkreis'), 'blau-02', 'Meister verschenkt keinen Urwyrm');
-  assert.strictEqual(passScen(['rot-13','blau-02','gelb-03'], 1, 0, 'schatten'), 'blau-02', 'Aufsteiger verschenkt keine 13');
+  // Ansage offen: Magier/Urwyrm/13er bleiben, eine der wertlosen Karten
+  // geht raus (welche der beiden fast gleichen, ist egal – der Meister
+  // behält mit der kalibrierten Verteilung sogar gezielt die schwächere,
+  // weil sie die exakte Ansage weniger gefährdet).
+  const wertlos = id => ['blau-02','gelb-03'].includes(id);
+  assert.ok(wertlos(passScen(['rot-zauberer','blau-02','gelb-03'], 1, 0, 'bannkreis')), 'Meister verschenkt keinen Magier');
+  assert.ok(wertlos(passScen(['sonder-drache','blau-02','gelb-03'], 1, 0, 'bannkreis')), 'Meister verschenkt keinen Urwyrm');
+  assert.ok(wertlos(passScen(['rot-13','blau-02','gelb-03'], 1, 0, 'schatten')), 'Aufsteiger verschenkt keine 13');
   // Ansage 0 schon erfüllt: gefährliche Gewinnkarte gezielt loswerden
   assert.strictEqual(passScen(['rot-zauberer','blau-02','gelb-03'], 0, 0, 'bannkreis'), 'rot-zauberer', 'Meister wird Zwangsgewinner bei Ansage 0 los');
   // Bluttrinker: Stich geht an Gegner, aber der abgesaugte Stich zählt –
@@ -519,8 +567,12 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(E.botPlay(bt, 2, rng(1), 'bannkreis').cardId, 'sonder-bluttrinker', 'Bluttrinker saugt Stich ab statt wertlos abzuwerfen');
   // Großmagier: Magier schlägt den Urwyrm – Meister nutzt das, wenn der
   // Stich gebraucht wird (normal wäre der Magier hier verschwendet).
+  // Ansage 2 bei 2 Restkarten: Beide Stiche müssen her, Abducken mit
+  // der 2 verliert die Runde sicher. (Bei Ansage 1 wäre Abducken
+  // tatsächlich besser – die 2 als letztes Anspiel gewinnt zu oft
+  // aus Versehen; das deckt die Monte-Carlo-Prüfung des Meisters auf.)
   let gm = playScen([['blau-02'],['blau-03'],['rot-zauberer','rot-02']],
-    [{seat:0,cardId:'sonder-drache'},{seat:1,cardId:'rot-03'}], [1,0,1], [0,0,0], 'gruen', { difficulty:'bannkreis', grossmagier:true });
+    [{seat:0,cardId:'sonder-drache'},{seat:1,cardId:'rot-03'}], [1,0,2], [0,0,0], 'gruen', { difficulty:'bannkreis', grossmagier:true });
   assert.strictEqual(E.botPlay(gm, 2, rng(1), 'bannkreis').cardId, 'rot-zauberer', 'Großmagier: Magier gegen Urwyrm');
   console.log('OK Bot-Verbesserungen: Abgabe, Bluttrinker-Absaugen, Großmagier');
 }
@@ -985,10 +1037,11 @@ function scenario(hands, plays, trump='rot') {
   const [profi, schatten] = compare('bannkreis','schatten',80);
   const [schatten2, lehrling] = compare('schatten','lehrling',80);
   console.log(`OK Schwierigkeit: Bannkreis-Meister Ø ${profi.toFixed(1)} vs Aufsteiger Ø ${schatten.toFixed(1)}; Aufsteiger Ø ${schatten2.toFixed(1)} vs Lehrling Ø ${lehrling.toFixed(1)} (je 80 Spiele)`);
-  // Marge kalibriert aus größeren Läufen mit Sitzrotation (150 Spiele,
-  // vier unabhängige Seed-Basen): Meister +8 bis +12 vor Aufsteiger,
-  // Aufsteiger ~+35 vor Lehrling. Test-Marge bewusst darunter angesetzt.
-  assert.ok(profi > schatten + 4, 'Bannkreis-Meister muss deutlich stärker sein');
+  // Marge kalibriert aus größeren Läufen mit Sitzrotation (120 Spiele,
+  // mehrere Seed-Basen, kalibrierte Karten-Raten + Meister-Monte-Carlo):
+  // Meister ~+22 vor Aufsteiger, Aufsteiger ~+28 bis +40 vor Lehrling,
+  // Meister ~+58 vor der alten Logik. Test-Marge bewusst darunter.
+  assert.ok(profi > schatten + 8, 'Bannkreis-Meister muss deutlich stärker sein');
   assert.ok(schatten2 > lehrling + 8, 'Lehrling muss messbar schwächer sein');
   console.log('OK Tutorial + Schwierigkeitsgrade');
 }
@@ -1003,12 +1056,38 @@ function scenario(hands, plays, trump='rot') {
   console.log('OK Optionen: Tempo/Ansagen-Dauer normalisiert');
 }
 
+{ // Bot-Namen-Pool (Dennis): groß, wechselt je Spiel, keine Dopplung
+  // am Tisch, Name bleibt innerhalb eines Spiels stabil.
+  assert.ok(E.BOT_PROFILES.length >= 25, `Pool zu klein: ${E.BOT_PROFILES.length}`);
+  assert.strictEqual(new Set(E.BOT_NAMES).size, E.BOT_NAMES.length, 'Pool enthält doppelte Namen');
+  for (const bp of E.BOT_PROFILES)
+    assert.ok(bp.name && bp.avatar && bp.title && bp.color, 'Bot-Profil unvollständig: ' + JSON.stringify(bp));
+  const seenSets = new Set();
+  for (let g = 0; g < 12; g++) {
+    const t = E.createTable({ playerCount: 6, hostToken: 'h' });
+    E.startGame(t, rng(7000 + g));
+    const names = t.players.filter(p => p.isBot).map(p => p.name);
+    assert.strictEqual(names.length, 5, '5 Bots an einem 6er-Tisch');
+    assert.strictEqual(new Set(names).size, 5, 'doppelte Bot-Namen am Tisch: ' + names.join(','));
+    assert.ok(names.every(n => E.BOT_NAMES.includes(n)), 'Bot-Name nicht im Pool');
+    seenSets.add(names.join('|'));
+    // Name bleibt im Spiel stabil (nächste Runde ändert nichts)
+    const before = t.players.map(p => p.name).join('|');
+    t.phase = 'roundEnd'; E.nextRound(t, rng(7100 + g));
+    assert.strictEqual(t.players.map(p => p.name).join('|'), before, 'Bot-Namen wechseln mitten im Spiel');
+  }
+  assert.ok(seenSets.size > 1, 'Bot-Besetzung wechselt zwischen Spielen nie');
+  console.log(`OK Bot-Namen-Pool: ${E.BOT_PROFILES.length} Profile, Rotation je Spiel, keine Dopplung`);
+}
+
 { // Profil, Fantasy-Bots mit Avataren, Rangliste
   const R = require('../ranking');
   const t = E.createTable({ hostName:'Dennis', difficulty:'bannkreis', rounds:8,
     profile:{ id:'p-dennis', name:'Dennis', avatar:'sonder-drache', title:'Stichjäger', color:'#e0664f' } });
   E.startGame(t, () => 0.5);
-  assert.deepStrictEqual(t.players.slice(1).map(p=>p.name), ['Tharok','Morgana','Fenris'], 'Fantasy-Bot-Namen');
+  const botNames = t.players.slice(1).map(p=>p.name);
+  assert.ok(botNames.every(n => E.BOT_NAMES.includes(n)), 'Bot-Namen kommen aus dem Pool');
+  assert.strictEqual(new Set(botNames).size, botNames.length, 'keine doppelten Bot-Namen am Tisch');
   assert.ok(t.players.every(p=>p.avatar && p.title), 'alle Spieler mit Avatar/Titel');
   assert.strictEqual(t.players[0].profileId, 'p-dennis');
   const v = E.viewFor(t, 0);

@@ -180,8 +180,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v82'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=82') && swJs.includes('/style.css?v=82'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v83'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=83') && swJs.includes('/style.css?v=83'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -673,6 +673,108 @@ for (const marker of ['data-friend-dm', 'data-fo-dm', 'function openDm',
   'function loadDm', '/api/dm', '✉ Nachricht', 'Privat – das seht nur ihr beide'])
   assert.ok(appJs.includes(marker), `DM-Marker fehlt: ${marker}`);
 console.log('OK Client: Private Nachrichten an Freunde');
+
+// Freunde-Ansichten ohne Spieler-Liste (Dennis): Im Sozialmenü-Tab
+// „Freunde“ und im Freunde-Bildschirm stehen nur Freunde + Anfragen.
+// Spieler suchen/schicken geht über „Alle Profile“. Dazu das rote
+// Anfragen-Badge oben links am Freunde-Symbol (DM-Badge bleibt rechts).
+{
+  for (const gone of ['id="friend-candidates"', 'id="lobby-friend-candidates"',
+    '<label>Spieler suchen</label>', 'id="lobby-friend-q"', 'id="friend-q"'])
+    assert.ok(!appJs.includes(gone), `Spieler-Liste/Suche noch in Freunde-Ansicht: ${gone}`);
+  for (const marker of ['Spieler findest du im Tab „Alle Profile“',
+    'Spieler findest du im Sozialmenü im Tab „Alle Profile“',
+    'data-lobby-tab="all">👥 Alle Profile</button>'])
+    assert.ok(appJs.includes(marker), `Freunde-Hinweis/Alle-Profile-Tab fehlt: ${marker}`);
+  // Badge-Logik: eigene rote Zahl für Anfragen, per Heartbeat aktuell
+  for (const marker of ['function setReqBadge', "querySelector('.req-badge')",
+    "setReqBadge($('#menu-friends-online')", 'noteFriendRequests(out.friendRequestsIn || 0)'])
+    assert.ok(appJs.includes(marker), `Anfragen-Badge-Marker fehlt: ${marker}`);
+  assert.ok(css.includes('.req-badge{'), 'Anfragen-Badge-Stil fehlt');
+  assert.ok(css.includes('.dm-badge{'), 'DM-Badge-Stil muss bleiben');
+  // DM-Badge weiter am selben Symbol (oben rechts), Anfragen oben links
+  assert.ok(appJs.includes("setStripBadge($('#menu-friends-online'), lastUnreadDm.total || 0"),
+    'DM-Badge muss am Freunde-Symbol bleiben');
+  console.log('OK Client: Freunde-Ansicht ohne Spieler-Liste, Anfragen-Badge am Freunde-Symbol');
+}
+
+// DM-Benachrichtigung muss bei JEDER neuen Nachricht feuern, nicht nur
+// bei der ersten (Dennis/Sophia: „die ersten kamen super schnell mit
+// Zeichen, danach nicht mehr“). Ursache war das nie zurückgesetzte
+// dmFriendId nach dem Schließen des DM-Fensters. Hier wird die echte
+// updateDmNotice-Logik mit einer Nachrichten-Folge durchgespielt.
+{
+  const dmSrc = appJs.match(/function updateDmNotice\(unread\) \{[\s\S]*?\n\}/);
+  assert.ok(dmSrc, 'updateDmNotice in app.js gefunden');
+  const toasts = [], badges = [];
+  let dmListOpen = false;
+  const dctx = {
+    lastUnreadDm: { total: 0, byFriend: {} }, lastDmToastId: 0, dmFriendId: null,
+    setStripBadge: (btn, n) => badges.push(n),
+    showDmToast: latest => toasts.push(latest.id),
+    $: sel => (sel === '#dm-list' && dmListOpen) ? {} : null,
+  };
+  vm.runInNewContext(dmSrc[0] + '; this.notice = updateDmNotice;', dctx);
+  const msg = (id, fromId) => ({ total: 1, byFriend: { [fromId]: 1 },
+    latest: { id, fromId, fromName: 'Freund', text: 'hi', at: id } });
+  dctx.notice(msg(5, 'A'));
+  assert.deepStrictEqual(toasts, [5], 'erste Nachricht: Toast');
+  // DM-Fenster mit A offen -> kein Toast, Zählerstand wandert mit
+  dctx.dmFriendId = 'A'; dmListOpen = true;
+  dctx.notice(msg(6, 'A'));
+  assert.deepStrictEqual(toasts, [5], 'offenes DM-Fenster mit dem Absender: kein Toast');
+  // Fenster geschlossen (closeModal setzt dmFriendId zurück) -> Toast wieder
+  dctx.dmFriendId = null; dmListOpen = false;
+  dctx.notice(msg(7, 'A'));
+  assert.deepStrictEqual(toasts, [5, 7], 'nach Schließen: nächste Nachricht toastet wieder');
+  dctx.notice(msg(8, 'A'));
+  assert.deepStrictEqual(toasts, [5, 7, 8], 'auch die Nachricht danach toastet');
+  // Anderer Absender, während DM mit A offen ist -> Toast
+  dctx.dmFriendId = 'A'; dmListOpen = true;
+  dctx.notice(msg(9, 'B'));
+  assert.deepStrictEqual(toasts, [5, 7, 8, 9], 'Nachricht von B trotz offenem DM mit A: Toast');
+  dctx.dmFriendId = null; dmListOpen = false;
+  dctx.notice(msg(10, 'B'));
+  assert.deepStrictEqual(toasts, [5, 7, 8, 9, 10], 'Folge-Nachricht von B toastet auch');
+  assert.ok(badges.length >= 6 && badges.every(n => n === 1), 'Badge wird bei jeder Nachricht gesetzt');
+  // closeModal räumt den DM-Zustand wirklich auf
+  assert.ok(appJs.includes('stopDmPolling(); dmFriendId = null;'),
+    'closeModal muss DM-Polling stoppen und dmFriendId zurücksetzen');
+  console.log('OK Client: DM-Benachrichtigung feuert bei jeder neuen Nachricht');
+}
+
+// Portal-Animation läuft sauber aus (Dennis): Nach dem Flammen-Übergang
+// wird die Klasse „burning“ wieder entfernt und der Button ist exakt
+// normal – kein hängender roter Glow (Keyframes enden jetzt bei
+// Deckkraft 0, Button-Endzustand = Standard-Schatten).
+{
+  const burnSrc = appJs.match(/function portalBurn\(btn, next\) \{[\s\S]*?\n\}/);
+  assert.ok(burnSrc, 'portalBurn in app.js gefunden');
+  const classes = new Set(), attrs = new Set();
+  let nextCalls = 0, timeoutFn = null;
+  const bctx = {
+    portalTransitionBusy: false, skipNextScreenAnimation: false,
+    motionReduced: () => false,
+    setTimeout: fn => { timeoutFn = fn; },
+  };
+  vm.runInNewContext(burnSrc[0] + '; this.burn = portalBurn;', bctx);
+  const btn = {
+    classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) },
+    setAttribute: a => attrs.add(a), removeAttribute: a => attrs.delete(a), offsetWidth: 0,
+  };
+  bctx.burn(btn, () => { nextCalls++; });
+  assert.ok(classes.has('burning'), 'Animation startet mit Klasse burning');
+  assert.ok(timeoutFn, 'Animations-Timer gesetzt');
+  timeoutFn(); // Animation zu Ende
+  assert.strictEqual(nextCalls, 1, 'Weiter-Aktion läuft nach der Animation');
+  assert.ok(!classes.has('burning'), 'Klasse burning wird nach der Animation entfernt');
+  assert.ok(!attrs.has('aria-busy') && !attrs.has('aria-disabled'), 'Aria-Attribute werden zurückgesetzt');
+  assert.strictEqual(bctx.portalTransitionBusy, false, 'Übergang wieder frei');
+  for (const marker of ['100%{opacity:0;transform:translateY(-18%) scaleY(1.34)',
+    '100%{opacity:0;transform:translateY(-15%) scaleY(1.32)'])
+    assert.ok(css.includes(marker), `Flammen müssen am Ende ausblenden: ${marker}`);
+  console.log('OK Client: Portal-Animation setzt den Button sauber zurück');
+}
 
 // Liga-System: Anzeige mit Symbol/Farbe, Aufstieg/Abstieg am Spielende.
 for (const marker of ['LEAGUE_DEFS', 'function leagueForPoints', 'function leagueBadge',
@@ -1178,8 +1280,9 @@ for (const marker of ['.hcard.give-selected{', '.suit-choice-badge.suit-rot{', '
   assert.ok(friendsRefresh.includes('4000'), 'Freunde-Bildschirm lädt nicht alle 4 s nach');
   const modalRefresh = appJs.slice(appJs.indexOf('async function refreshLobbyModal'),
     appJs.indexOf('async function refreshLobbyModal') + 700);
-  assert.ok(modalRefresh.includes('loadLobbyFriends()')
-    && modalRefresh.includes('document.activeElement !== q'),
+  // Freunde-Tab lädt live nach – seit die Spieler-Suche aus der Ansicht
+  // geflogen ist (Dennis), ohne Fokus-Wächter direkt per loadLobbyFriends.
+  assert.ok(modalRefresh.includes('loadLobbyFriends()'),
     'Offenes Sozialmenü (Freunde-Tab) lädt nicht live nach');
   console.log('OK Client: Sozial-Updates schneller (Heartbeat 3 s, Toast, Live-Nachladen)');
 

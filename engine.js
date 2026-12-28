@@ -12,14 +12,56 @@ const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestalten
 const GROSSES_DECK = SPECIALS.slice(0, 12);
 const SPECIAL_LABEL = { drache:'Urwyrm', fee:'Irrlicht', bombe:'Berstkugel', werwolf:'Mondbestie', jongleur:'Klingentänzer', wolke:'Sturmwirbel', gestaltenwandler:'Doppelgänger', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
 // Bots mit Fantasy-Namen und eigenen Avataren (Kartenmotive).
+// Großer Pool im Dark-Fantasy-Stil (Dennis): Bei jedem Spiel werden
+// die Bot-Profile per Tisch-Zufall neu gezogen – keine doppelten
+// Namen an einem Tisch, innerhalb eines Spiels bleibt der Name fix.
 const BOT_PROFILES = [
   { name:'Tharok', avatar:'sonder-werwolf', title:'Mondjäger', color:'#7a9cc6' },
   { name:'Morgana', avatar:'sonder-fee', title:'Nebellicht', color:'#b48ce0' },
   { name:'Fenris', avatar:'rot-05', title:'Höllenhund', color:'#e0664f' },
   { name:'Lilith', avatar:'sonder-fluchweberin', title:'Fluchweberin', color:'#8fd0a8' },
   { name:'Kael', avatar:'sonder-dieb', title:'Schattenhand', color:'#e6c877' },
+  { name:'Vesper', avatar:'blau-narr', title:'Abendgaukler', color:'#7a9cc6' },
+  { name:'Morvain', avatar:'sonder-drache', title:'Urwyrmreiter', color:'#e0664f' },
+  { name:'Ravenna', avatar:'gruen-narr', title:'Rabenmutter', color:'#8fd0a8' },
+  { name:'Korvath', avatar:'sonder-bannkreis', title:'Bannwächter', color:'#b48ce0' },
+  { name:'Selene', avatar:'blau-zauberer', title:'Mondmagierin', color:'#7a9cc6' },
+  { name:'Vargrim', avatar:'gelb-05', title:'Wüstengräber', color:'#e6c877' },
+  { name:'Mirela', avatar:'sonder-nebel', title:'Nebelhexe', color:'#b48ce0' },
+  { name:'Orin', avatar:'rot-zauberer', title:'Glutmagier', color:'#e0664f' },
+  { name:'Thessa', avatar:'gruen-zauberer', title:'Waldflüsterin', color:'#8fd0a8' },
+  { name:'Alaric', avatar:'sonder-gestaltenwandler', title:'Doppelgesicht', color:'#e6c877' },
+  { name:'Nyx', avatar:'blau-13', title:'Tiefenfürstin', color:'#7a9cc6' },
+  { name:'Dorian', avatar:'sonder-umkehr', title:'Schicksalswender', color:'#b48ce0' },
+  { name:'Isolde', avatar:'gelb-zauberer', title:'Sonnenhexe', color:'#e6c877' },
+  { name:'Sylas', avatar:'sonder-jongleur', title:'Klingentänzer', color:'#e0664f' },
+  { name:'Runa', avatar:'rot-13', title:'Phönixreiterin', color:'#e0664f' },
+  { name:'Velkan', avatar:'sonder-bombe', title:'Sprengmeister', color:'#e6c877' },
+  { name:'Morrigan', avatar:'gruen-13', title:'Moorkönigin', color:'#8fd0a8' },
+  { name:'Ansgar', avatar:'gelb-13', title:'Adlerbanner', color:'#e6c877' },
+  { name:'Odric', avatar:'blau-05', title:'Kelpiebändiger', color:'#7a9cc6' },
+  { name:'Ysolde', avatar:'rot-narr', title:'Feuergauklerin', color:'#e0664f' },
+  { name:'Garrick', avatar:'sonder-farbwechsel', title:'Farbwechsler', color:'#b48ce0' },
+  { name:'Vanya', avatar:'sonder-wolke', title:'Sturmreiterin', color:'#7a9cc6' },
+  { name:'Bram', avatar:'gruen-05', title:'Keilerfreund', color:'#8fd0a8' },
+  { name:'Elowen', avatar:'gelb-narr', title:'Wüstengauklerin', color:'#e6c877' },
+  { name:'Kaspar', avatar:'sonder-bluttrinker', title:'Blutgraf', color:'#e0664f' },
+  { name:'Wulfric', avatar:'gruen-07', title:'Wurzelläufer', color:'#8fd0a8' },
+  { name:'Tamina', avatar:'blau-07', title:'Wellenzähmerin', color:'#7a9cc6' },
 ];
 const BOT_NAMES = BOT_PROFILES.map(b => b.name);
+// Zieht `count` verschiedene Bot-Profile aus dem Pool (Fisher-Yates
+// mit der übergebenen Zufallsquelle): wechselnde Besetzung je Spiel,
+// nie zweimal derselbe Name an einem Tisch.
+function pickBotProfiles(count, rng) {
+  const rand = typeof rng === 'function' ? rng : Math.random;
+  const pool = BOT_PROFILES.slice();
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, Math.max(0, count));
+}
 // Wählbare Avatare (vorhandene Kartenmotive, rund zugeschnitten) + Titel/Farben.
 const AVATARS = ['rot-zauberer','blau-zauberer','gruen-zauberer','gelb-zauberer',
   'rot-narr','blau-narr','gruen-narr','gelb-narr','sonder-drache','sonder-fee',
@@ -210,8 +252,11 @@ function joinTable(t, name, token, profile) {
 }
 function startGame(t, rng) { rng = resolveRng(t, rng);
   if (t.phase !== 'lobby') throw new Error('Spiel läuft schon.');
+  // Bot-Besetzung aus dem großen Pool ziehen (wechselt je Spiel,
+  // keine Dopplung am Tisch, Name bleibt fürs ganze Spiel fix).
+  const picks = pickBotProfiles(t.players.filter(p => !p.claimed).length, rng);
   let bi = 0;
-  for (const p of t.players) if (!p.claimed) { const bp = BOT_PROFILES[bi++] || { name:`Bot ${p.seat}`, avatar:'sonder-nebel', title:'Schattenbot', color:'#b8a888' };
+  for (const p of t.players) if (!p.claimed) { const bp = picks[bi++] || { name:`Bot ${p.seat}`, avatar:'sonder-nebel', title:'Schattenbot', color:'#b8a888' };
     p.isBot = true; p.isGuest = false; p.claimed = true; p.name = bp.name; p.avatar = bp.avatar; p.title = bp.title; p.color = bp.color; p.profileId = null; }
   t.round = 0; t.dealer = -1; t.lastTrick = null; // nur ganz am Spielanfang gibt es noch keinen Stich
   nextRound(t, rng);
@@ -553,7 +598,15 @@ function diebSwap(t, seat, targetSeat, giveCardId, rng) { rng = resolveRng(t, rn
   p.hand = p.hand.filter(id => id !== giveCardId);
   target.hand.push(giveCardId);
   p.hand.push(got); p.newCardId = got;
-  emit(t, `Dieb! ${p.name} tauscht mit ${target.name} und bekommt ${cardLabel(CARDS[got])}.`, got);
+  // Tausch ist VERDECKT (Dennis): Öffentlich ist nur der Vorgang selbst –
+  // kein Kartenname, keine Karten-ID im Event, sonst sähe jeder, welche
+  // Karte der Dieb bekommen (= das Ziel abgegeben) hat. Welche Karte die
+  // beiden Beteiligten jeweils erhalten haben, erfährt nur jeder selbst
+  // (private Ansage wie beim Klingentänzer-Weitergeben).
+  const group = 'dieb-' + (t.eventSeq + 1);
+  emit(t, `Dieb! ${p.name} tauscht eine Karte mit ${target.name}.`, null, false, 5400, 0, false, null, group);
+  emit(t, `Dieb! Du bekommst ${cardLabel(CARDS[got])} von ${target.name}.`, got, false, 5400, 0, false, seat, group);
+  emit(t, `Dieb! ${p.name} gibt dir ${cardLabel(CARDS[giveCardId])}.`, giveCardId, false, 5400, 0, false, targetSeat, group);
   t.phase = 'playing'; t.pending = null;
   advanceAfterPlay(t, rng);
 }
@@ -766,57 +819,76 @@ function estimateHandParts(t, hand, trump, seen) {
   }
   const voids = SUITS.filter(s => s!==trump && !suitCount[s]).length;
   const probs = [];
+  // Kalibrierung (Offline-Simulation, 210 Partien, 4 Spieler, Aufsteiger-
+  // Spielweise): echte Stich-Gewinnraten je Karte statt Bauchwerte.
+  // Wichtigste Korrekturen: Hohe Trümpfe gewinnen viel seltener als das
+  // alte Modell dachte (Trumpf-13: 0,58 statt 0,87 – Magier/Bannkreis/
+  // Zwangslagen), mittlere und niedrige Karten öfter (sie gewinnen spät,
+  // wenn die hohen raus sind). Doppelgänger 0,62 statt 0,82, Bannkreis
+  // 0,63 statt 0,50, Umkehr ~0 (sie krönt den ersten Gaukler eines
+  // anderen, gewinnt selbst praktisch nie).
   for (const id of hand) {
     const c = CARDS[id];
     let p = 0;
-    if (c.special==='drache') p = t.grossmagier ? 0.8 : (unseenSpecial('fee') ? 0.93 : 0.98);
-    else if (c.kind==='zauberer') p = (t.grossmagier ? 0.97 : 0.92) - 0.04*Math.min(3, unseenKind('zauberer'));
-    else if (c.special==='gestaltenwandler') p = 0.82;
-    else if (c.special==='bannkreis') p = trump ? 0.5 : 0.4;
-    else if (c.special==='dieb') p = trump ? 0.58 : 0.45;
-    else if (c.special==='bluttrinker') p = trump ? 0.68 : 0.55;
+    if (c.special==='drache') p = t.grossmagier ? 0.75 : (unseenSpecial('fee') ? 0.89 : 0.95);
+    else if (c.kind==='zauberer') p = (t.grossmagier ? 0.92 : 0.89) - 0.02*Math.min(3, unseenKind('zauberer'));
+    else if (c.special==='gestaltenwandler') p = 0.60;
+    else if (c.special==='bannkreis') p = trump ? 0.58 : 0.45;
+    else if (c.special==='dieb') p = trump ? 0.47 : 0.42;
+    else if (c.special==='bluttrinker') p = trump ? 0.62 : 0.52;
     else if (c.special==='fluchweberin') p = 0.3;
-    else if (c.special==='wolke') p = 0.55;
-    else if (c.special==='jongleur') p = 0.42;
+    else if (c.special==='wolke') p = 0.45;
+    else if (c.special==='jongleur') p = 0.35;
     else if (c.special==='farbwechsel') {
-      // Wert: stärkste eigene Farbe wird Trumpf (grobe Näherung)
+      // Direkter Stich ~0 (zählt wie Gaukler) – der Wert liegt im
+      // Trumpfwechsel für die übrige Hand, grob über die stärkste Farbe.
       const best = Math.max(0, ...SUITS.map(s => hand.filter(h=>{const hc=CARDS[h];return hc.kind==='suit'&&hc.suit===s&&hc.value>=9;}).length));
-      p = 0.15 + 0.18*best;
+      p = Math.min(0.45, 0.05 + 0.13*best);
     }
-    else if (c.special==='umkehr') p = narrCount ? 0.45 : 0.05;
+    else if (c.special==='umkehr') p = 0.03;
     else if (c.kind==='suit' && c.suit===trump) {
       const higher = higherUnseen(c.suit, c.value);
-      // Höhere Trumpf + Magier/Drache/Bannkreis können stechen
-      p = Math.max(0.03, 0.97 - 0.16*higher - 0.05*Math.min(2, unseenKind('zauberer')));
-      if (trumpCount >= 3 && c.value >= 6) p += 0.06; // lange Trumpffarbe
+      // Empirisch: 0,64 bei keinem höheren Trumpf, flacher Abfall –
+      // auch niedrige Trümpfe stechen noch in ~15 % der Fälle ein.
+      p = 0.12 + 0.52*Math.exp(-0.28*higher) - 0.02*Math.min(3, unseenKind('zauberer'));
+      if (trumpCount >= 3 && c.value >= 6) p += 0.05; // lange Trumpffarbe
     }
     else if (c.kind==='suit') {
       if (t.einfarbig) {
         // Einfarben-Fluch: JEDE höhere Zahlenkarte schlägt, Farbe egal.
         const higherAll = unseen.filter(u => u.kind==='suit' && u.value > c.value).length;
-        p = Math.max(0.02, Math.min(0.95, 0.95 - 0.045*higherAll - 0.04*Math.min(3, unseenKind('zauberer'))));
+        p = Math.max(0.02, Math.min(0.9, 0.88 - 0.038*higherAll - 0.03*Math.min(3, unseenKind('zauberer'))));
       } else {
         const higher = higherUnseen(c.suit, c.value);
-        p = Math.max(0.01, 0.9 - 0.22*higher);
-        // Trumpf-Gefahr: je mehr Spieler/Karten, desto eher sticht wer
-        p *= Math.max(0.35, 1 - 0.09*(n-1) - 0.012*trumpUnseen);
-        if ((suitCount[c.suit]||0) >= 3 && c.value >= 10) p += 0.08; // Farbe lang = Trumpf draußen
+        // Empirisch (4 Spieler): 13 → ~0,44, 10/11 → ~0,27, 7–9 → ~0,14,
+        // 1–6 → ~0,05. Exponentialkurve über die Zahl höherer Karten.
+        p = 0.46*Math.exp(-0.24*higher);
+        // Trumpf-Gefahr relativ zum Referenzpunkt (4 Spieler, ~9 Trümpfe
+        // draußen = Faktor 1): mehr Spieler/Trümpfe draußen = gefährlicher.
+        const danger = Math.max(0.6, Math.min(1.2,
+          (1 - 0.055*(n-1) - 0.008*Math.max(0, trumpUnseen-6)) / 0.811));
+        p *= danger;
+        if ((suitCount[c.suit]||0) >= 3 && c.value >= 10) p += 0.05; // Farbe lang = Trumpf draußen
         // Farb-Erschöpfung: Sind von der Farbe kaum noch Karten draußen,
         // sind Gegner eher fehlfarbig und stechen mit Trumpf ein.
         const suitLeft = unseen.filter(u => u.kind==='suit' && u.suit===c.suit).length;
-        p *= 0.8 + 0.2*Math.min(1, suitLeft/10);
+        p *= 0.85 + 0.15*Math.min(1, suitLeft/10);
       }
     }
     // narr, fee, bombe, nebel, werwolf: kein eigener Stich (Verteidigung)
     probs.push(Math.max(0, Math.min(0.98, p)));
   }
-  // Fehlfarben + Trumpf auf der Hand = Einstech-Chancen (Bonus, wird
-  // anteilig auf die Trumpfkarten verteilt, damit die Verteilung stimmt)
+  // Fehlfarben + Trumpf auf der Hand = zusätzliche Einstech-Chancen
+  // (Bonus, wird anteilig auf die Trumpfkarten verteilt, damit die
+  // Verteilung stimmt). Nur noch klein: Die kalibrierten Trumpf-Raten
+  // enthalten das durchschnittliche Einstechen bereits – ein großer
+  // Bonus würde doppelt zählen (gemessen: Gesamt sonst +5 % zu hoch).
   let bonus = 0;
-  if (trump && trumpCount) bonus = Math.min(0.5, 0.14*voids*Math.min(3,trumpCount));
+  if (trump && trumpCount) bonus = Math.min(0.3, 0.07*voids*Math.min(3,trumpCount));
   // Kalibrierung nach Spielerzahl (Simulation): bei 3 Spielern gewinnt
   // jede Karte öfter, bei 6 Spielern seltener als die Rohschätzung sagt.
-  const scale = Math.pow(4 / n, 0.38);
+  // Faktor 0,955 = gemessene Restabweichung der kalibrierten Raten.
+  const scale = 0.955 * Math.pow(4 / n, 0.38);
   const sum = probs.reduce((s,x)=>s+x,0);
   const total = Math.min(hand.length, (sum + bonus) * scale);
   // Wahrscheinlichkeiten so nachskalieren, dass ihre Summe (plus Bonus-
@@ -851,6 +923,15 @@ function poissonBinomial(probs) {
 }
 function roundScore(total, bid) {
   return total === bid ? 20 + 10 * total : -10 * Math.abs(total - bid);
+}
+// Meister-Verteilung: Wahrscheinlichkeiten von 0,5 weg schärfen
+// (sichere Karten sicherer, hoffnungslose hoffnungsloser). Die echte
+// Stich-Verteilung einer Hand ist enger als die Unabhängigkeits-
+// Näherung – mit der rohen Verteilung überbietet die EV-Maximierung
+// systematisch (gemessen: Ansage-Bias −0,13, nur ~50 % exakt).
+function sharpenDist(probs, factor) {
+  const f = factor || 1.3;
+  return poissonBinomial(probs.map(p => Math.max(0.005, Math.min(0.99, 0.5 + (p - 0.5) * f))));
 }
 // Erwarteter Runden-Punktwert aus einer Stich-Verteilung.
 function expectedScoreFromDist(dist, currentTricks, bid) {
@@ -988,8 +1069,16 @@ function botBid(t, seat, rng, level) {
     // Konkurrenz-Ansagen (nur bei offener Ansage lesbar) und die
     // Spielstand-Lage in späten Runden.
     const parts = estimateHandParts(t, p.hand, t.trump, seenCards(t, seat));
-    const dist = poissonBinomial(parts.probs);
+    let dist = sharpenDist(parts.probs);
     const cards = cardsThisRound(t);
+    // Spielstärke-Aufschlag: Die Verteilung ist auf Feld-Spielweise
+    // kalibriert – der Meister holt mit seinem Ausspiel (Stichsteuerung
+    // + Monte-Carlo-Endspiel) aber mehr aus derselben Hand, im reinen
+    // Grunddeck am meisten (gemessen +0,27 Stiche/Runde), mit vielen
+    // Sonderkarten verwässert der Effekt. Ein Teil der Masse wandert
+    // einen Stich nach oben, sonst sagt er systematisch zu niedrig an.
+    const premium = Math.min(0.3, cards * (t.specials && t.specials.length ? 0.012 : 0.05));
+    if (premium > 0) dist = dist.map((v,k) => (1 - premium) * v + premium * (k > 0 ? dist[k-1] : 0));
     const forbidden = forbiddenBid(t);
     const openBids = bidModeOf(t) === 'offen'
       ? t.players.filter(x => x.seat !== seat && x.bid !== null).map(x => x.bid) : [];
@@ -1015,7 +1104,7 @@ function botBid(t, seat, rng, level) {
       // über der Erwartung ansagen (Varianz suchen).
       if (leading) ev -= 1.3 * Math.max(0, n - Math.round(mean));
       if (trailing) ev += 0.9 * Math.max(0, n - Math.round(mean));
-      ev += rng() * 0.4;
+      ev += rng() * 0.1;
       if (ev > bestEV) { bestEV = ev; bestN = n; }
     }
     return bestN;
@@ -1127,6 +1216,223 @@ function couldBeat(t, cand, myPlay, trump) {
 function isCheapBeater(c) {
   return c.kind === 'suit' || ['jongleur','wolke','dieb','bluttrinker','bannkreis'].includes(c.special);
 }
+// --- Meister-Endspiel: Monte-Carlo-Rollout ---
+// In den letzten Stichen entscheidet sich, ob die Ansage exakt aufgeht.
+// Der Meister simuliert den Rundenrest auf zufällig verteilten
+// Gegner-Händen, die mit ALLEN öffentlichen Infos verträglich sind
+// (gespielte Karten, Trumpfkarte, eigene Hand, bekannte Fehlfarben aus
+// voidSuits) – er kennt keine fremde Hand, er rechnet nur die möglichen
+// durch. Jeder Kandidaten-Zug wird mit einer schnellen, soliden
+// Rollout-Politik zu Ende gespielt und mit dem echten Runden-Punktwert
+// bewertet (inkl. Nebel-Pott, Bluttrinker-Absaugen, Sturmwirbel-
+// Korrektur und Klingentänzer-Weitergeben als Näherungen).
+function rolloutCost(c, trump) {
+  return c.kind==='zauberer'||c.special==='drache' ? 6
+    : c.special==='gestaltenwandler' ? 4
+    : c.kind==='suit' ? c.value*0.22 + (c.suit===trump?1.2:0)
+    : c.kind==='narr'||c.special==='fee' ? 0.1 : 1.5;
+}
+function simMoves(st, seat) {
+  const legal = legalCards(st, seat);
+  const moves = [];
+  for (const id of legal) {
+    const c = CARDS[id];
+    if (c.special==='jongleur' || c.special==='wolke')
+      for (const s of SUITS) moves.push({ cardId:id, choice:s });
+    else if (c.special==='farbwechsel')
+      for (const s of SUITS.filter(x => x !== st.trump)) moves.push({ cardId:id, choice:s });
+    else if (c.special==='bannkreis' && !st.trump && !st.einfarbig && !ledSuit(st))
+      for (const s of SUITS) moves.push({ cardId:id, choice:s });
+    else if (c.special==='gestaltenwandler') { moves.push({cardId:id,choice:'zauberer'}); moves.push({cardId:id,choice:'narr'}); }
+    else moves.push({ cardId:id, choice:null });
+  }
+  return moves;
+}
+// Karte zum Abgeben in der Simulation: Wer noch Stiche braucht, gibt
+// seine wertloseste; wer durch ist, seine gefährlichste Gewinnkarte.
+function rolloutGive(st, seat) {
+  const p = st.players[seat];
+  const need = p.bid - p.tricks;
+  let best = p.hand[0], bestV = need <= 0 ? -Infinity : Infinity;
+  for (const id of p.hand) {
+    const v = estimateHandParts(st, [id], st.trump, st.seenSample).total;
+    if (need <= 0 ? v > bestV : v < bestV) { bestV = v; best = id; }
+  }
+  return best;
+}
+function simResolveTrick(st, rng) {
+  const res = trickResult(st);
+  const jongleur = st.trick.find(x=>CARDS[x.cardId].special==='jongleur');
+  const wolke = st.trick.find(x=>CARDS[x.cardId].special==='wolke');
+  const bann = st.trick.some(x=>CARDS[x.cardId].special==='bannkreis');
+  let wolkeDue = false, winnerSeat = null;
+  if (res.winner !== null) {
+    const w = st.players[res.winner];
+    w.tricks += 1 + st.pot; st.pot = 0; winnerSeat = res.winner;
+    const blut = st.trick.find(x=>CARDS[x.cardId].special==='bluttrinker');
+    if (blut && !bann && blut.seat !== res.winner && w.tricks > 0) {
+      w.tricks -= 1; st.players[blut.seat].tricks += 1;
+    }
+    wolkeDue = (!!wolke && !bann) || st.potWolke; st.potWolke = false;
+    st.leader = res.winner;
+  } else if (res.reason === 'nebel') {
+    st.pot += 1; if (wolke && !bann) st.potWolke = true;
+    st.leader = res.leader ?? st.leader;
+  } else { st.leader = res.leader ?? st.leader; st.pot = 0; st.potWolke = false; }
+  st.trick = [];
+  if (wolkeDue && winnerSeat !== null) {
+    // Sturmwirbel: Gewinner korrigiert seine Ansage Richtung Soll-Wert.
+    const w = st.players[winnerSeat];
+    const future = estimateHand(st, w.hand, st.trump, st.seenSample);
+    let bestDelta = 0, bestScore = -Infinity;
+    for (const d of [-1, 1]) {
+      const nb = w.bid + d;
+      if (nb < 0 || nb > st.cardsRound) continue;
+      const sc = roundScore(Math.round(w.tricks + future), nb);
+      if (sc > bestScore) { bestScore = sc; bestDelta = d; }
+    }
+    w.bid += bestDelta;
+  }
+  if (jongleur && !bann && st.players.some(x=>x.hand.length)) {
+    const gives = st.players.map((x,i)=>rolloutGive(st, i));
+    st.players.forEach((x,i)=>{ x.hand = x.hand.filter(id=>id!==gives[i]); });
+    st.players.forEach((x,i)=>{ x.hand.push(gives[(i - 1 + st.playerCount) % st.playerCount]); });
+  }
+  st.current = st.leader;
+}
+function simApply(st, seat, move, rng) {
+  const p = st.players[seat];
+  const c = CARDS[move.cardId];
+  p.hand = p.hand.filter(id => id !== move.cardId);
+  st.trick.push({ seat, cardId: move.cardId, choice: move.choice || null });
+  if (c.special === 'farbwechsel') st.trump = move.choice;
+  if (c.special === 'dieb') {
+    // Näherung: sofort tauschen (wertloseste eigene gegen Zufallskarte
+    // eines zufälligen Gegners mit Karten).
+    const targets = st.players.map((x,i)=>i).filter(i => i !== seat && st.players[i].hand.length);
+    if (p.hand.length && targets.length) {
+      const tgt = targets[Math.floor(rng()*targets.length)];
+      const give = rolloutGive(st, seat);
+      const th = st.players[tgt].hand;
+      const got = th.splice(Math.floor(rng()*th.length), 1)[0];
+      p.hand = p.hand.filter(id => id !== give);
+      st.players[tgt].hand.push(give);
+      p.hand.push(got);
+    }
+  }
+  if (st.trick.length >= st.playerCount) simResolveTrick(st, rng);
+  else st.current = (seat + 1) % st.playerCount;
+}
+// Schnelle Rollout-Politik: billig gewinnen, wenn Stiche fehlen; sicher
+// verlieren und dabei gefährliche Karten loswerden, wenn die Ansage steht.
+function rolloutChoose(st, seat, rng) {
+  const moves = simMoves(st, seat);
+  if (!moves.length) return null;
+  const p = st.players[seat];
+  const need = p.bid - p.tricks;
+  let best = moves[0], bestU = -Infinity;
+  for (const m of moves) {
+    const c = CARDS[m.cardId];
+    const simTrick = [...st.trick, { seat, cardId: m.cardId, choice: m.choice || null }];
+    const bann = simTrick.some(x => CARDS[x.cardId].special === 'bannkreis');
+    const dead = !bann && simTrick.some(x => ['bombe','nebel'].includes(CARDS[x.cardId].special));
+    let wins = false;
+    if (!dead) {
+      const shim = { ...st, trick: simTrick, trump: c.special === 'farbwechsel' ? m.choice : st.trump };
+      wins = simTrick.length >= st.playerCount
+        ? trickResult(shim).winner === seat
+        : winningPlay(shim, simTrick).play.seat === seat;
+    }
+    const cost = rolloutCost(c, st.trump);
+    let u = need > 0 ? (wins ? 10 : 0) - cost * 0.35 : (wins ? -10 : 0) + cost * 0.35;
+    if (need === 1 && p.hand.length <= 2) u += wins ? 4 : -2;
+    if (dead && need <= 0) u += 2; // Sprengen/Einnebeln ist gut, wenn wir durch sind
+    u += rng() * 0.01;
+    if (u > bestU) { bestU = u; best = m; }
+  }
+  return best;
+}
+function simRollout(st, rng) {
+  let guard = 0;
+  while (st.players.some(x => x.hand.length) && guard++ < 300) {
+    const seat = st.current;
+    if (!st.players[seat].hand.length) { st.current = (seat + 1) % st.playerCount; continue; }
+    const mv = rolloutChoose(st, seat, rng);
+    if (!mv) break;
+    simApply(st, seat, mv, rng);
+  }
+}
+// Bewertet die Kandidaten-Züge per Monte-Carlo und gibt den besten
+// zurück (oder null, wenn keine Simulation möglich ist).
+function mcBestMove(t, seat, rng, candMoves) {
+  const p = t.players[seat];
+  if (p.bid === null || !candMoves.length) return null;
+  const seen = seenCards(t, seat);
+  const pool = unseenCards(t, seat).map(c => c.id);
+  const needCards = t.players.reduce((s,x)=>s+x.hand.length,0) - p.hand.length;
+  if (pool.length < needCards) return null;
+  const samples = p.hand.length <= 2 ? 24 : 16;
+  const sums = candMoves.map(() => 0);
+  const voids = t.voidSuits || {};
+  for (let s = 0; s < samples; s++) {
+    const deck = shuffle(pool.slice(), rng);
+    const hands = t.players.map(x => x.seat === seat ? [...p.hand] : []);
+    let di = 0;
+    t.players.forEach((x,i) => { if (i !== seat) { hands[i] = deck.slice(di, di + x.hand.length); di += x.hand.length; } });
+    const undealt = deck.slice(di);
+    // Fehlfarben-Reparatur: Wer nachweislich eine Farbe nicht mehr hat,
+    // bekommt sie in der Simulation auch nicht auf die Hand.
+    const fixOne = () => {
+      for (let i = 0; i < t.playerCount; i++) {
+        if (i === seat || !voids[i] || !voids[i].length) continue;
+        for (let k = 0; k < hands[i].length; k++) {
+          const c = CARDS[hands[i][k]];
+          if (c.kind !== 'suit' || !voids[i].includes(c.suit)) continue;
+          for (let m = 0; m < undealt.length; m++) {
+            const cu = CARDS[undealt[m]];
+            if (!(cu.kind === 'suit' && cu.suit === c.suit)) {
+              [hands[i][k], undealt[m]] = [undealt[m], hands[i][k]]; return true;
+            }
+          }
+          for (let j = 0; j < t.playerCount; j++) {
+            if (j === i || j === seat) continue;
+            for (let m = 0; m < hands[j].length; m++) {
+              const cj = CARDS[hands[j][m]];
+              if (cj.kind === 'suit' && cj.suit === c.suit) continue;
+              if (cj.kind === 'suit' && (voids[j] || []).includes(cj.suit)) continue;
+              if ((voids[j] || []).includes(c.suit)) continue;
+              [hands[i][k], hands[j][m]] = [hands[j][m], hands[i][k]]; return true;
+            }
+          }
+          return false; // nicht reparierbar – Näherung akzeptieren
+        }
+      }
+      return false;
+    };
+    let guardFix = 0;
+    while (guardFix++ < 80 && fixOne()) {}
+    const seenSample = new Set([...seen, ...hands.flat()]);
+    for (let mi = 0; mi < candMoves.length; mi++) {
+      const st = {
+        trump: t.trump, einfarbig: !!t.einfarbig, grossmagier: !!t.grossmagier,
+        specials: t.specials, playerCount: t.playerCount, cardsRound: cardsThisRound(t),
+        pot: t.pot, potWolke: !!t.potWolke, trick: t.trick.map(x => ({ ...x })), leader: t.leader,
+        phase: 'playing', current: seat, seenSample,
+        players: t.players.map((x,i) => ({ hand: [...hands[i]], bid: x.bid, tricks: x.tricks })),
+      };
+      simApply(st, seat, candMoves[mi], rng);
+      simRollout(st, rng);
+      sums[mi] += roundScore(st.players[seat].tricks, st.players[seat].bid);
+    }
+  }
+  let bestI = 0;
+  for (let i = 1; i < candMoves.length; i++) if (sums[i] > sums[bestI]) bestI = i;
+  // Kandidat 0 ist die analytisch beste Wahl: Die Simulation kippt sie
+  // nur bei klarem Vorsprung (>= 2 Punkte im Schnitt) – bei Gleichstand
+  // entscheidet die Analytik, nicht das Stichproben-Rauschen.
+  if (bestI !== 0 && sums[bestI] - sums[0] < samples * 2.0) return null;
+  return candMoves[bestI];
+}
 function botPlay(t, seat, rng, level) {
   level = level || t.difficulty || 'schatten';
   const profi = level === 'bannkreis';
@@ -1161,6 +1467,7 @@ function botPlay(t, seat, rng, level) {
   }
   if (level === 'lehrling' && rng() < 0.35) return moves[Math.floor(rng()*moves.length)];
   let best = moves[0], bestU = -Infinity;
+  const scored = [];
   for (const move of moves) {
     const c = CARDS[move.cardId];
     const trumpAfter = c.special==='farbwechsel' ? move.choice : t.trump;
@@ -1217,7 +1524,7 @@ function botPlay(t, seat, rng, level) {
       // Bernoulli (pWin, Pott-Wert), Resthand als Poisson-Binomial.
       // Bluttrinker-Sonderfall: Gewinnt ein anderer den Stich, saugt der
       // Bluttrinker trotzdem einen Stich ab (außer Bannkreis im Stich).
-      const dist = poissonBinomial(parts.probs);
+      const dist = sharpenDist(parts.probs);
       const bannInTrick = [...t.trick, move].some(x => CARDS[x.cardId].special === 'bannkreis');
       const drainGain = (c.special === 'bluttrinker' && !nobodyWins && !bannInTrick) ? 1 : 0;
       // Sturmwirbel im Stich: Gewinnen wir ihn, dürfen wir unsere Ansage
@@ -1336,8 +1643,11 @@ function botPlay(t, seat, rng, level) {
       }
       // Unterbiet-Runde: früh keine Stiche nehmen, andere zuerst ans Ziel lassen
       if (underbid && need <= 0 && iWinNow) u -= 2.0;
-      // Endspiel: Magier+Gaukler als Versicherung für den letzten Stich sparen
-      if (tricksLeft <= 3 && need === 1 && (c.kind === 'zauberer' || c.kind === 'narr')) u -= 1.4;
+      // Endspiel: Magier+Gaukler als Versicherung für den letzten Stich
+      // sparen – aber nicht, wenn der Magier als letzter Spieler den
+      // laufenden Stich sicher holt: sicherer Stich schlägt Versicherung.
+      if (tricksLeft <= 3 && need === 1 && (c.kind === 'zauberer' || c.kind === 'narr')
+          && !(iWinNow && remainingAfter === 0)) u -= 1.4;
       if (tricksLeft === 1 && need === 1 && iWinNow) u += 3;
       if (tricksLeft === 1 && need <= 0 && !iWinNow) u += 3;
     }
@@ -1355,7 +1665,16 @@ function botPlay(t, seat, rng, level) {
       if (need>0 && c.kind==='suit' && c.value>=12) u += 0.8;
     }
     u += rng()*(level==='lehrling' ? 16 : profi ? 0.12 : 1.7);
+    scored.push({ move, u });
     if (u > bestU) { bestU = u; best = move; }
+  }
+  // Meister-Endspiel: Die besten analytischen Kandidaten per
+  // Monte-Carlo-Rollout gegeneinander prüfen (letzte 3 Stiche).
+  // Runde 1 ausgenommen: Dort kennt der Bot seine Karte nicht.
+  if (profi && p.hand.length <= 3 && cardsThisRound(t) > 1 && p.bid !== null) {
+    const cands = scored.slice().sort((a,b) => b.u - a.u).slice(0, 5).map(x => x.move);
+    const mc = mcBestMove(t, seat, rng, cands);
+    if (mc) return mc;
   }
   return best;
 }
@@ -1366,7 +1685,7 @@ function botTrumpChoice(t, seat, rng, level) {
     // Meister: Farbe nach bestem erreichbaren Runden-Ergebnis wählen
     // (Verteilung + optimale Ansage je Farbe), nicht nur nach Mittelwert.
     const bestEvFor = trump => {
-      const dist = poissonBinomial(estimateHandParts(t, p.hand, trump, seen).probs);
+      const dist = sharpenDist(estimateHandParts(t, p.hand, trump, seen).probs);
       let ev = -Infinity;
       for (let n = 0; n <= p.hand.length; n++) ev = Math.max(ev, expectedScoreFromDist(dist, 0, n));
       return ev;
@@ -1393,7 +1712,7 @@ function botWolkeDelta(t, seat, level) {
   const p = t.players[seat];
   if (level === 'bannkreis') {
     // Meister: Korrektur-Richtung aus der Stich-Verteilung der Resthand.
-    const dist = poissonBinomial(estimateHandParts(t, p.hand, t.trump, seenCards(t, seat)).probs);
+    const dist = sharpenDist(estimateHandParts(t, p.hand, t.trump, seenCards(t, seat)).probs);
     const up = p.bid+1 <= cardsThisRound(t) ? expectedScoreFromDist(dist, p.tricks, p.bid+1) : -Infinity;
     const down = p.bid-1 >= 0 ? expectedScoreFromDist(dist, p.tricks, p.bid-1) : -Infinity;
     return up >= down ? 1 : -1;
@@ -1421,7 +1740,7 @@ function botGiveCard(t, seat, level) {
     const giftValue = estimateHandParts(t, [id], t.trump, seen).total;
     let score;
     if (level === 'bannkreis') {
-      const dist = poissonBinomial(estimateHandParts(t, rest, t.trump, seen).probs);
+      const dist = sharpenDist(estimateHandParts(t, rest, t.trump, seen).probs);
       score = expectedScoreFromDist(dist, p.tricks, p.bid) - 5.5 * giftValue;
     } else if (need <= 0) {
       // Resthand soll möglichst wenige Zwangsstiche behalten.
@@ -1550,6 +1869,6 @@ function viewFor(t, seat) {
     })),
   };
 }
-module.exports = { BOT_PROFILES, BOT_NAMES, AVATARS, PROFILE_TITLES, PROFILE_COLORS, CARD_BACKS, EMOTES, sendEmote, seedFromString, tableRng, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
+module.exports = { BOT_PROFILES, BOT_NAMES, pickBotProfiles, AVATARS, PROFILE_TITLES, PROFILE_COLORS, CARD_BACKS, EMOTES, sendEmote, seedFromString, tableRng, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
   jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY };

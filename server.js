@@ -680,11 +680,13 @@ function createDevGame(b = {}) {
   const t = E.createTable({ hostName: 'Dennis (Dev)', hostToken, playerCount,
     totalRounds: cards, mode: 'custom', specials: E.SPECIALS, difficulty,
     trumpFirstRound: true, dev: true });
-  // Bots füllen wie in startGame, dann die Runde direkt auf die
-  // gewünschte Kartenzahl setzen (Runde = Kartenzahl pro Spieler).
+  // Bots füllen wie in startGame (wechselnde Profile aus dem Pool),
+  // dann die Runde direkt auf die gewünschte Kartenzahl setzen
+  // (Runde = Kartenzahl pro Spieler).
+  const devPicks = E.pickBotProfiles(t.players.filter(p => !p.claimed).length, Math.random);
   let bi = 0;
   for (const p of t.players) if (!p.claimed) {
-    const bp = E.BOT_PROFILES[bi++] || { name: `Bot ${p.seat}`, avatar: 'sonder-nebel', title: 'Schattenbot', color: '#b8a888' };
+    const bp = devPicks[bi++] || { name: `Bot ${p.seat}`, avatar: 'sonder-nebel', title: 'Schattenbot', color: '#b8a888' };
     p.isBot = true; p.isGuest = false; p.claimed = true; p.name = bp.name;
     p.avatar = bp.avatar; p.title = bp.title; p.color = bp.color; p.profileId = null;
   }

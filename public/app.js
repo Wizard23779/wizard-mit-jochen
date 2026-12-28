@@ -1380,7 +1380,12 @@ function updateDmNotice(unread) {
     `${lastUnreadDm.total} ungelesene private Nachricht(en)`);
   const latest = lastUnreadDm.latest;
   if (!latest) return;
-  if (dmFriendId) { lastDmToastId = Math.max(lastDmToastId, latest.id); return; }
+  // Toast nur unterdrücken, wenn das DM-Fenster mit genau diesem Freund
+  // wirklich offen ist. Früher reichte das gesetzte dmFriendId – das
+  // blieb nach dem Schließen stehen und schluckte danach JEDEN weiteren
+  // Hinweis (nur die ersten Nachrichten poppten auf, Dennis/Sophia).
+  const dmOpenWithSender = dmFriendId && dmFriendId === latest.fromId && $('#dm-list');
+  if (dmOpenWithSender) { lastDmToastId = Math.max(lastDmToastId, latest.id); return; }
   if (latest.id > lastDmToastId) {
     lastDmToastId = latest.id;
     showDmToast(latest);
@@ -1402,8 +1407,22 @@ function clearDmUnreadLocal(friendId) {
   if (!lastUnreadDm.total) lastUnreadDm.latest = null;
   setStripBadge($('#menu-friends-online'), lastUnreadDm.total || 0, '');
 }
+// Offene Freundschaftsanfragen: eigene rote Zahl oben LINKS am
+// Freunde-Symbol (Dennis) – getrennt vom DM-Badge oben rechts am selben
+// Symbol, damit sich nichts überlagert und nichts doppelt zählt:
+// links = offene Anfragen, rechts = ungelesene private Nachrichten.
+// Beide Zahlen kommen aus dem Heartbeat (alle 3 s aktuell).
+function setReqBadge(btn, n, label) {
+  if (!btn) return;
+  let badge = btn.querySelector('.req-badge');
+  if (n > 0) {
+    if (!badge) { badge = document.createElement('span'); badge.className = 'req-badge'; btn.appendChild(badge); }
+    badge.textContent = n;
+    if (label) btn.title = label;
+  } else if (badge) badge.remove();
+}
 function updateFriendRequestBadge(n) {
-  setStripBadge($('#menu-players'), n || 0, n ? `${n} Freundschaftsanfrage(n) offen` : 'Sozialmenü');
+  setReqBadge($('#menu-friends-online'), n || 0, n ? `${n} Freundschaftsanfrage(n) offen` : '');
 }
 // Neue Freundschaftsanfrage: nicht nur das Badge zählen, sondern sofort
 // ein Hinweis-Overlay zeigen (wie bei privaten Nachrichten), damit der
@@ -1708,9 +1727,10 @@ function bindFriendButtons(refresh) {
   });
   document.querySelectorAll('[data-friend-join]').forEach(b => b.onclick = () => joinTableById(b.dataset.friendJoin));
 }
-// Freunde-Reiter im Sozialmenü: Suche, meine Freunde, alle Spieler –
-// mit Anfragen, Einladen, Beitreten und privater Nachricht.
-let lobbyFriendsQuery = '', lobbyFriendsData = null;
+// Freunde-Reiter im Sozialmenü: nur meine Freunde + Freundschafts-
+// anfragen – mit Einladen, Beitreten und privater Nachricht. Die
+// Spieler-Liste steht nur noch im Tab „Alle Profile“ (Dennis).
+let lobbyFriendsData = null;
 function socialFriendRow(p) {
   return `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
     <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span>${nameSpanHtml(displayName(p))}${leagueBadge(p)}
@@ -1718,27 +1738,26 @@ function socialFriendRow(p) {
     ${friendButtons(p, { list:true })}</div>`;
 }
 async function loadLobbyFriends() {
-  const fl = $('#lobby-friend-list'), fc = $('#lobby-friend-candidates');
-  if (!fl || !fc) return;
+  // Freunde-Ansicht zeigt NUR Freunde + Freundschaftsanfragen (Dennis) –
+  // keine Spieler-Liste mehr. Spieler suchen und Anfragen schicken geht
+  // über den Tab „Alle Profile“.
+  const fl = $('#lobby-friend-list');
+  if (!fl) return;
   if (!hasProfile()) {
     fl.innerHTML = '<div class="hint lobby-empty">Als Gast gibt es keine Freundesliste. Leg dir ein Profil an, dann kannst du Freunde adden, ihnen schreiben und sie einladen.</div>'
       + '<button type="button" class="btn slim" id="lobby-create-profile-friends">👤 Profil anlegen</button>';
-    fc.innerHTML = '';
     const cp = $('#lobby-create-profile-friends');
     if (cp) cp.onclick = () => { closeModal(); profileMenu(); };
     return;
   }
   const prof = getProfile();
   try {
-    const data = await api('/api/friends?profileId=' + encodeURIComponent(prof.id)
-      + '&q=' + encodeURIComponent(lobbyFriendsQuery || ''));
+    const data = await api('/api/friends?profileId=' + encodeURIComponent(prof.id));
     if (!$('#lobby-friend-list')) return;
     lobbyFriendsData = data;
     knownOpenGames = data.openGames || [];
     fl.innerHTML = friendRequestsHtml(data) + (data.friends.length ? data.friends.map(socialFriendRow).join('')
-      : '<div class="hint">Noch keine Freunde. Suche oben einen Spieler und schick ihm eine Freundschaftsanfrage.</div>');
-    fc.innerHTML = data.candidates.length ? data.candidates.map(socialFriendRow).join('')
-      : '<div class="hint">Keine Spieler gefunden. Freunde müssen die App einmal geöffnet und ein Profil haben.</div>';
+      : '<div class="hint">Noch keine Freunde. Spieler findest du im Tab „Alle Profile“ – dort kannst du Freundschaftsanfragen schicken.</div>');
     bindFriendButtons(loadLobbyFriends);
   } catch { fl.innerHTML = '<div class="err">Freundesliste nicht erreichbar.</div>'; }
 }
@@ -1750,11 +1769,9 @@ async function refreshLobbyModal() {
   if (!$('#lobby-modal-content')) { stopLobbyChat(); return; }
   if (lobbyTab === 'friends') {
     // Freunde-Ansicht live nachladen (neue Anfragen/Nachrichten sofort
-    // sehen), nur nicht unter dem Tippen wegaktualisieren: Solange die
-    // Suche fokussiert ist, bleibt der Stand stehen; das Eingabefeld
-    // selbst wird vom Nachladen nicht angefasst.
-    const q = $('#lobby-friend-q');
-    if (!q || document.activeElement !== q) loadLobbyFriends();
+    // sehen). Kein Eingabefeld mehr in dieser Ansicht – nichts kann
+    // unter dem Tippen wegaktualisiert werden.
+    loadLobbyFriends();
     return;
   }
   try {
@@ -1858,12 +1875,7 @@ function openLobby(tab = 'chat') {
       <div class="lobby-profile-list" id="lobby-profile-list"><div class="hint">Lade Spieler …</div></div>
     </div>
     <div id="lobby-friends-pane" class="hidden">
-      ${canChat ? `<div class="friend-search"><input id="lobby-friend-q" value="${esc(lobbyFriendsQuery)}" placeholder="Name suchen" maxlength="20">
-        <button type="button" class="btn slim" id="lobby-friend-search">Suchen</button></div>
-        <h3 class="menu-subheading">Meine Freunde</h3><div id="lobby-friend-list"><div class="hint">Lade …</div></div>
-        <h3 class="menu-subheading">Spieler</h3><div id="lobby-friend-candidates"></div>
-        <div class="hint">Einladen erstellt ein Spiel und schickt deinem Freund die Einladung in die App. Online = gerade in der App.</div>`
-      : `<div id="lobby-friend-list"></div><div id="lobby-friend-candidates" class="hidden"></div>`}
+      <h3 class="menu-subheading">Meine Freunde</h3><div id="lobby-friend-list"><div class="hint">Lade …</div></div>
     </div>
     <div class="err" id="lobby-error"></div>
     <button type="button" class="btn secondary" onclick="closeModal()">Schließen</button>
@@ -1874,11 +1886,6 @@ function openLobby(tab = 'chat') {
     if (lobbyTab === 'friends') loadLobbyFriends();
     refreshLobbyModal();
   });
-  const friendSearch = $('#lobby-friend-search'), friendQ = $('#lobby-friend-q');
-  if (friendSearch && friendQ) {
-    friendSearch.onclick = () => { lobbyFriendsQuery = friendQ.value; loadLobbyFriends(); };
-    friendQ.onkeydown = e => { if (e.key === 'Enter') { lobbyFriendsQuery = e.target.value; loadLobbyFriends(); } };
-  }
   const createProfile = $('#lobby-create-profile');
   if (createProfile) createProfile.onclick = () => { closeModal(); profileMenu(); };
   const input = $('#lobby-chat-input'), send = $('#lobby-chat-send');
@@ -1969,11 +1976,13 @@ async function dailyMenu() {
 // Nachrichten-Badges und Online-Änderungen nicht erst beim erneuten
 // Öffnen auftauchen (von Dennis/Sophia als „sehr spät“ gemeldet).
 // Der Timer räumt sich selbst weg, sobald der Bildschirm verlassen wird.
-let friendsScreenTimer = null, friendsScreenQuery = '';
+// Inhalt: NUR Freunde + Freundschaftsanfragen (Dennis) – die Spieler-
+// Liste gibt es nur noch im Sozialmenü-Tab „Alle Profile“.
+let friendsScreenTimer = null;
 function stopFriendsScreenRefresh() {
   if (friendsScreenTimer) { clearInterval(friendsScreenTimer); friendsScreenTimer = null; }
 }
-async function friendsMenu(query='') {
+async function friendsMenu() {
   if (!hasProfile()) {
     menuShell('👥 Freunde', '<div class="hint">Als Gast gibt es keine Freundesliste. Leg dir im Profil eins an, dann siehst du, wer online ist, und kannst Freunde einladen.</div>');
     enterScreen('friends'); return;
@@ -1981,38 +1990,27 @@ async function friendsMenu(query='') {
   const prof = getProfile();
   menuShell('👥 Freunde', `
     <div id="invite-box" class="hidden"></div>
-    <label>Spieler suchen</label>
-    <div class="friend-search"><input id="friend-q" value="${esc(query)}" placeholder="Name suchen" maxlength="20">
-    <button class="btn slim" id="friend-search-btn">Suchen</button></div>
     <h3 class="menu-subheading">Meine Freunde</h3><div id="friend-list"><div class="hint">Lade …</div></div>
-    <h3 class="menu-subheading">Spieler</h3><div id="friend-candidates"></div>
-    <div class="hint">Einladen erstellt ein Spiel und schickt deinem Freund die Einladung in die App. Online = gerade in der App.</div>
     <div class="err" id="err"></div>`);
   enterScreen('friends'); heartbeat();
   const row = p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
     <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span>${nameSpanHtml(displayName(p))}${leagueBadge(p)}
     <small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
     ${friendButtons(p, { list:true })}</div>`;
-  const load = async q => {
+  const load = async () => {
     try {
-      const data = await api('/api/friends?profileId='+encodeURIComponent(prof.id)+'&q='+encodeURIComponent(q||''));
-      const fl=$('#friend-list'), fc=$('#friend-candidates'); if(!fl||!fc) return;
+      const data = await api('/api/friends?profileId='+encodeURIComponent(prof.id));
+      const fl=$('#friend-list'); if(!fl) return;
       knownOpenGames = data.openGames || [];
-      fl.innerHTML = friendRequestsHtml(data) + (data.friends.length ? data.friends.map(row).join('') : '<div class="hint">Noch keine Freunde. Suche unten einen Spieler und schick ihm eine Freundschaftsanfrage.</div>');
-      fc.innerHTML = data.candidates.length ? data.candidates.map(row).join('') : '<div class="hint">Keine Spieler gefunden. Freunde müssen die App einmal geöffnet und ein Profil haben.</div>';
-      bindFriendButtons(() => friendsMenu(q));
+      fl.innerHTML = friendRequestsHtml(data) + (data.friends.length ? data.friends.map(row).join('') : '<div class="hint">Noch keine Freunde. Spieler findest du im Sozialmenü im Tab „Alle Profile“ – dort kannst du Freundschaftsanfragen schicken.</div>');
+      bindFriendButtons(() => friendsMenu());
     } catch { const fl=$('#friend-list'); if(fl) fl.innerHTML='<div class="err">Freundesliste nicht erreichbar.</div>'; }
   };
-  $('#friend-search-btn').onclick=()=>{ friendsScreenQuery = $('#friend-q').value; load(friendsScreenQuery); };
-  $('#friend-q').onkeydown=e=>{ if(e.key==='Enter'){ friendsScreenQuery = e.target.value; load(friendsScreenQuery); } };
-  friendsScreenQuery = query;
-  load(query);
+  load();
   stopFriendsScreenRefresh();
   friendsScreenTimer = setInterval(() => {
     if (currentScreen !== 'friends' || !$('#friend-list')) { stopFriendsScreenRefresh(); return; }
-    const q = $('#friend-q');
-    if (q && document.activeElement === q) return; // nicht unter dem Tippen wegaktualisieren
-    load(friendsScreenQuery);
+    load();
   }, 4000);
 }
 // Kurzer Übergang nur in den Portal-Buttons (Spiel starten und
@@ -2032,6 +2030,14 @@ function portalBurn(btn, next) {
   void btn.offsetWidth; // Animation sicher neu starten
   btn.classList.add('burning');
   setTimeout(() => {
+    // Animation sauber auslaufen lassen und den Button exakt auf den
+    // Normalzustand zurücksetzen (Dennis): Klasse + Aria-Attribute weg,
+    // sonst bleibt der rote Flammen-Glow (Fill-Mode der Keyframes)
+    // z. B. unter der Beitreten-Liste stehen, wenn es zurück ins
+    // Hauptmenü geht oder kein offenes Spiel da ist.
+    btn.classList.remove('burning');
+    btn.removeAttribute('aria-busy');
+    btn.removeAttribute('aria-disabled');
     skipNextScreenAnimation = true;
     try { next(); }
     finally { portalTransitionBusy = false; }
@@ -2910,7 +2916,7 @@ function wireRulesTabs() {
   show(tabs[0].dataset.rulesTab);
 }
 function modal(html, cls) { const m = $('#modal'); m.innerHTML = `<div class="modal-box ${cls||''}">${html}</div>`; m.classList.remove('hidden'); modalOpen = true; }
-window.closeModal = () => { stopQrScanner(); stopLobbyChat(); if (typeof stopSelfieCamera === 'function') stopSelfieCamera(); $('#modal').classList.add('hidden'); modalOpen = false; };
+window.closeModal = () => { stopQrScanner(); stopLobbyChat(); stopDmPolling(); dmFriendId = null; if (typeof stopSelfieCamera === 'function') stopSelfieCamera(); $('#modal').classList.add('hidden'); modalOpen = false; };
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 // ---------- Polling / Ansagen ----------

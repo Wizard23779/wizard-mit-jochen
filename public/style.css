@@ -696,7 +696,7 @@ table.scores.score-table td.score-player{text-align:left}
 @keyframes portalButtonBurn{
   0%{transform:scale(.985);box-shadow:0 10px 30px rgba(0,0,0,.75),0 0 10px rgba(255,110,25,.2)}
   45%{transform:scale(1.012);box-shadow:0 10px 30px rgba(0,0,0,.75),0 0 30px rgba(255,120,25,.55),inset 0 14px 22px rgba(12,6,2,.45)}
-  100%{transform:scale(1);box-shadow:0 10px 30px rgba(0,0,0,.75),0 0 22px rgba(255,110,25,.4),inset 0 20px 26px rgba(12,6,2,.55)}}
+  100%{transform:scale(1);box-shadow:0 10px 30px rgba(0,0,0,.75),0 0 22px rgba(255,110,25,.32),inset 0 0 0 1px rgba(0,0,0,.65),inset 0 -22px 30px rgba(0,0,0,.55)}}
 @keyframes shadowFlames{
   0%{opacity:0;transform:translateY(46%) scaleY(.42) skewX(-2deg)}
   16%{opacity:1;transform:translateY(18%) scaleY(.88) skewX(2deg)}
@@ -704,7 +704,7 @@ table.scores.score-table td.score-player{text-align:left}
   48%{opacity:1;transform:translateY(0) scaleY(1.16) skewX(2deg)}
   63%{opacity:.97;transform:translateY(-5%) scaleY(1.1) skewX(-1deg)}
   78%{opacity:.96;transform:translateY(-10%) scaleY(1.26) skewX(1deg)}
-  100%{opacity:.72;transform:translateY(-18%) scaleY(1.34) skewX(-1deg)}}
+  100%{opacity:0;transform:translateY(-18%) scaleY(1.34) skewX(-1deg)}}
 @keyframes shadowFlamesInner{
   0%{opacity:0;transform:translateY(50%) scaleY(.36) skewX(2deg)}
   20%{opacity:1;transform:translateY(20%) scaleY(.86) skewX(-2deg)}
@@ -712,7 +712,7 @@ table.scores.score-table td.score-player{text-align:left}
   55%{opacity:1;transform:translateY(2%) scaleY(1.14) skewX(-2deg)}
   70%{opacity:.96;transform:translateY(-4%) scaleY(1.08) skewX(1deg)}
   84%{opacity:.95;transform:translateY(-9%) scaleY(1.24) skewX(-1deg)}
-  100%{opacity:.68;transform:translateY(-15%) scaleY(1.32) skewX(1deg)}}
+  100%{opacity:0;transform:translateY(-15%) scaleY(1.32) skewX(1deg)}}
 @keyframes portalLabelBurn{0%{opacity:1;transform:scale(1)}55%{opacity:.9;transform:scale(1.035)}100%{opacity:1;transform:scale(1)}}
 body.reduce-motion .portal-play.burning,body.reduce-motion .portal-play.burning::before,
 body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.burning .portal-play-label{animation:none!important}
@@ -761,6 +761,8 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 
 /* --- DM-Benachrichtigung: Badge an der Leiste + Hinweis-Overlay --- */
 .dm-badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;border-radius:999px;background:#e0483e;color:#fff;
+  font-size:12.5px;font-weight:bold;line-height:20px;text-align:center;padding:0 5px;box-shadow:0 2px 6px rgba(0,0,0,.6)}
+.req-badge{position:absolute;top:-4px;left:-4px;min-width:20px;height:20px;border-radius:999px;background:#e0483e;color:#fff;
   font-size:12.5px;font-weight:bold;line-height:20px;text-align:center;padding:0 5px;box-shadow:0 2px 6px rgba(0,0,0,.6)}
 .strip-icon{position:relative}
 .dm-toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:90;
