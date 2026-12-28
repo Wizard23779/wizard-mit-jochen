@@ -216,12 +216,19 @@ function applyReduceMotion() {
 }
 
 // ---------- Musik + Geräusche (alles selbst generiert, keine Samples) ----------
-// Dunkler Ambient-Loop (musik-dunkel.ogg/mp3, 72 s, nahtlos) läuft leise
-// im Menü und im Spiel. Karten- und Sonderkarten-Geräusche werden live
-// mit WebAudio synthetisiert. Start erst nach dem ersten Nutzer-Tap
-// (Autoplay-Regeln), Pause bei Tab-Wechsel, keine doppelte Wiedergabe.
-let musicEl = null, musicUnlocked = false, musicFadeTimer = null;
+// Intro: aufbrausendes, wildes, dunkles Stück (musik-intro.ogg/mp3, 12 s)
+// mit Pauken, tiefen Streichern, Chor und Glocke. Danach Crossfade in
+// den dunklen Ambient-Loop (musik-dunkel.ogg/mp3, 72 s, nahtlos) für
+// Hauptmenü und Spiel. Karten-/Sonderkarten-Geräusche werden live mit
+// WebAudio synthetisiert. Autoplay wird versucht; blockiert der Browser
+// Ton ohne Tap, startet die Intro-Musik beim ersten Tap im Intro und
+// der nächste Tap führt mit Crossfade ins Hauptmenü. Musik an/aus und
+// Lautstärke in den Optionen gelten für Intro und Menü-Musik.
+let musicEl = null, introEl = null, musicUnlocked = false;
+let introState = 'idle'; // idle | waiting | playing | crossfading | done
+let introVisible = false, introAutoplay = false, introSuppressDismiss = false;
 let audioCtx = null, sfxMaster = null, noiseBuffer = null;
+const audioFadeTimers = new WeakMap();
 function ensureMusic() {
   if (musicEl) return musicEl;
   musicEl = new Audio();
@@ -231,35 +238,137 @@ function ensureMusic() {
   musicEl.volume = 0;
   return musicEl;
 }
-function fadeMusicTo(target, done) {
-  const el = ensureMusic();
-  clearInterval(musicFadeTimer);
+function ensureIntroMusic() {
+  if (introEl) return introEl;
+  introEl = new Audio();
+  introEl.loop = false;
+  introEl.preload = 'auto';
+  introEl.src = introEl.canPlayType('audio/ogg; codecs="vorbis"') ? '/musik-intro.ogg' : '/musik-intro.mp3';
+  introEl.volume = 0;
+  introEl.addEventListener('ended', () => {
+    if (introState === 'playing') { crossfadeToMenuMusic(); updateIntroMusicPrompt(); }
+  });
+  return introEl;
+}
+function fadeAudioTo(el, target, done, duration = 700) {
+  clearInterval(audioFadeTimers.get(el));
+  const from = el.volume, started = performance.now();
   const step = () => {
-    const diff = target - el.volume;
-    if (Math.abs(diff) < 0.02) {
-      el.volume = target; clearInterval(musicFadeTimer);
+    const p = duration > 0 ? Math.min(1, (performance.now() - started) / duration) : 1;
+    const eased = p * p * (3 - 2 * p);
+    el.volume = Math.max(0, Math.min(1, from + (target - from) * eased));
+    if (p >= 1) {
+      clearInterval(audioFadeTimers.get(el));
+      audioFadeTimers.delete(el);
       if (done) done();
-      return;
     }
-    el.volume = Math.max(0, Math.min(1, el.volume + Math.sign(diff) * 0.03));
   };
-  musicFadeTimer = setInterval(step, 60); step();
+  audioFadeTimers.set(el, setInterval(step, 50));
+  step();
+}
+function fadeMusicTo(target, done) { fadeAudioTo(ensureMusic(), target, done, 700); }
+function musicTarget() {
+  const o = getOptions();
+  return o.music ? o.musicVolume / 100 : 0;
+}
+function introTarget() { return Math.min(1, musicTarget() * 1.12); }
+function updateIntroMusicPrompt() {
+  const el = document.querySelector('.intro-skip');
+  if (!el) return;
+  if (introState === 'playing') el.textContent = introAutoplay ? 'Tippen fürs Hauptmenü' : 'Nochmal tippen fürs Hauptmenü';
+  else if (introState === 'crossfading' || introState === 'done') el.textContent = 'Tippen fürs Hauptmenü';
+  else el.textContent = 'Tippen zum Starten';
+}
+function startIntroMusic(autoplay = false) {
+  const o = getOptions();
+  if (!o.music || o.musicVolume === 0 || document.visibilityState !== 'visible') return false;
+  if (introState === 'playing' || introState === 'crossfading' || introState === 'done') return false;
+  const el = ensureIntroMusic();
+  introState = 'playing';
+  introAutoplay = autoplay;
+  musicUnlocked = true;
+  if (el.currentTime === 0) el.volume = 0;
+  const played = el.play();
+  if (played && played.catch) played.then(() => {
+    musicUnlocked = true;
+    if (introState === 'playing') fadeAudioTo(el, introTarget(), null, autoplay ? 900 : 350);
+    updateIntroMusicPrompt();
+  }).catch(() => {
+    // Autoplay blockiert: auf ersten Tap warten, Intro bleibt stehen.
+    if (autoplay && introAutoplay) { introState = 'waiting'; musicUnlocked = false; updateIntroMusicPrompt(); }
+  });
+  return true;
+}
+function tryIntroAutoplay() {
+  if (introState === 'idle') introState = 'waiting';
+  if (introState === 'waiting') startIntroMusic(true);
+}
+function crossfadeToMenuMusic(duration = 2400, force = false) {
+  if (!musicUnlocked || introState === 'done') return;
+  if (introState === 'crossfading' && !force) return;
+  introState = 'crossfading';
+  const o = getOptions();
+  if (!o.music || o.musicVolume === 0 || document.visibilityState !== 'visible') return;
+  const menu = ensureMusic(), intro = ensureIntroMusic();
+  if (menu.paused) { if (menu.currentTime === 0) menu.volume = 0; menu.play().catch(() => {}); }
+  if (intro.paused && intro.currentTime > 0 && intro.currentTime < intro.duration)
+    intro.play().catch(() => {}); // Crossfade nach Pause/Tab-Wechsel fortsetzen
+  fadeAudioTo(menu, musicTarget(), null, duration);
+  fadeAudioTo(intro, 0, () => {
+    intro.pause();
+    try { intro.currentTime = 0; } catch {}
+    if (introState === 'crossfading') introState = 'done';
+  }, duration);
 }
 function applyAudioOptions() {
   const o = getOptions();
   if (sfxMaster) sfxMaster.gain.value = o.sfx ? (o.sfxVolume / 100) * 0.9 : 0;
-  if (!musicUnlocked) return; // erst nach erstem Tap starten
-  const el = ensureMusic();
-  if (o.music && document.visibilityState === 'visible') {
+  if (!musicUnlocked) return; // erst nach Autoplay-Freigabe oder erstem Tap starten
+  const audible = o.music && o.musicVolume > 0 && document.visibilityState === 'visible';
+  if (!audible) {
+    for (const el of [musicEl, introEl]) {
+      if (el && !el.paused) fadeAudioTo(el, 0, () => {
+        const now = getOptions();
+        if (!now.music || now.musicVolume === 0 || document.visibilityState !== 'visible') el.pause();
+      }, 450);
+    }
+    return;
+  }
+  if (introState === 'playing') {
+    const intro = ensureIntroMusic();
+    if (intro.paused) intro.play().catch(() => {});
+    fadeAudioTo(intro, introTarget(), null, 500);
+    if (musicEl && !musicEl.paused)
+      fadeAudioTo(musicEl, 0, () => { if (introState === 'playing') musicEl.pause(); }, 500);
+  } else if (introState === 'crossfading') {
+    crossfadeToMenuMusic(900, true); // Lautstärke-Änderung mitten im Crossfade
+  } else {
+    const el = ensureMusic();
     if (el.paused) el.play().catch(() => {});
-    fadeMusicTo(o.musicVolume / 100);
-  } else if (!el.paused) {
-    fadeMusicTo(0, () => { if (!getOptions().music || document.visibilityState !== 'visible') el.pause(); });
+    fadeMusicTo(musicTarget());
+    if (introEl && !introEl.paused)
+      fadeAudioTo(introEl, 0, () => introEl.pause(), 500);
   }
 }
-function unlockAudio() {
-  if (!musicUnlocked) {
-    musicUnlocked = true;
+function unlockAudio(event) {
+  const wasUnlocked = musicUnlocked;
+  musicUnlocked = true;
+  if (introVisible && (introState === 'idle' || introState === 'waiting')) {
+    // Erster Tap im Intro startet die Intro-Musik; derselbe Tap darf das
+    // Intro noch nicht wegklicken, sonst hört man sie nie im Intro.
+    if (startIntroMusic(false) && event && event.type === 'pointerdown') {
+      introSuppressDismiss = true;
+      setTimeout(() => { introSuppressDismiss = false; }, 900);
+    }
+  } else if (introVisible && introState === 'playing' && introAutoplay && introEl && introEl.paused) {
+    // Autoplay-Versuch lief noch / war blockiert: dieser Tap startet sie.
+    introAutoplay = false;
+    introEl.play().then(() => fadeAudioTo(introEl, introTarget(), null, 350)).catch(() => {});
+    if (event && event.type === 'pointerdown') {
+      introSuppressDismiss = true;
+      setTimeout(() => { introSuppressDismiss = false; }, 900);
+    }
+  } else if (!wasUnlocked) {
     ensureMusic();
   }
   if (!audioCtx) {
@@ -282,11 +391,13 @@ window.addEventListener('click', unlockAudio, true);
 window.addEventListener('keydown', unlockAudio);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
-    if (musicEl && !musicEl.paused) { clearInterval(musicFadeTimer); musicEl.pause(); }
+    for (const el of [musicEl, introEl]) {
+      if (el && !el.paused) { clearInterval(audioFadeTimers.get(el)); el.pause(); }
+    }
     if (audioCtx && audioCtx.state === 'running') audioCtx.suspend().catch(() => {});
   } else {
     if (audioCtx && audioCtx.state === 'suspended' && musicUnlocked) audioCtx.resume().catch(() => {});
-    applyAudioOptions(); // Musik fortsetzen, wenn eingeschaltet
+    applyAudioOptions(); // Intro, Crossfade oder Menü-Musik fortsetzen
   }
 });
 // --- Synthese-Bausteine ---
@@ -603,7 +714,7 @@ function optionsMenu() {
         <option value="lang" ${o.announce==='lang'?'selected':''}>Lang – in Ruhe lesen</option>
       </select>
       <label class="chk plusminus-row"><input type="checkbox" id="opt-music" ${o.music?'checked':''}>
-        🎵 Dunkle Hintergrundmusik</label>
+        🎵 Dunkle Hintergrundmusik (Intro + Menü)</label>
       <label>Musik-Lautstärke <span id="opt-music-vol-label">${o.musicVolume}%</span></label>
       <input type="range" id="opt-music-volume" min="0" max="100" step="5" value="${o.musicVolume}">
       <label class="chk plusminus-row"><input type="checkbox" id="opt-sfx" ${o.sfx?'checked':''}>
@@ -1404,9 +1515,20 @@ function showIntro() {
     </div>
     <div class="intro-skip">Tippen zum Starten</div>`;
   el.classList.remove('hidden');
+  introVisible = true;
+  tryIntroAutoplay(); // wenn erlaubt schon im Intro, sonst erster Tap
+  updateIntroMusicPrompt();
   let gone = false;
   const dismiss = () => {
-    if (gone) return; gone = true;
+    if (gone) return;
+    if (introSuppressDismiss) { // erster Tap: nur Intro-Musik starten
+      introSuppressDismiss = false;
+      updateIntroMusicPrompt();
+      return;
+    }
+    gone = true;
+    introVisible = false;
+    if (introState === 'playing') crossfadeToMenuMusic(); // sanft in Menü-Musik
     el.classList.add('intro-out');
     animateScreen('fade'); // Hauptmenü darunter sanft einblenden
     setTimeout(() => { el.classList.add('hidden'); el.innerHTML = ''; }, 550);

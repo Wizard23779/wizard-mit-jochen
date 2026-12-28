@@ -116,3 +116,18 @@ assert.ok(mp3.size > 100000 && mp3.size < 3 * 1024 * 1024, 'Musik-MP3 Größe un
 const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
 assert.ok(swJs.includes('/musik-dunkel.ogg'), 'Musik nicht im SW-Cache');
 console.log('OK Client: Musik-Loop, Karten-/Sonderkarten-/Klick-Geräusche, Audio-Optionen');
+
+// Intro-Musik: eigenes Stück, erster Tap startet sie im Intro, nächster
+// Tap crossfadet in die Menü-Musik; Optionen gelten für beide.
+for (const marker of ['musik-intro.ogg', 'musik-intro.mp3', 'function ensureIntroMusic',
+  'function startIntroMusic', 'function tryIntroAutoplay', 'function crossfadeToMenuMusic',
+  'introState', 'introSuppressDismiss', 'Nochmal tippen fürs Hauptmenü',
+  'Dunkle Hintergrundmusik (Intro + Menü)', "introEl.loop = false"])
+  assert.ok(appJs.includes(marker), `Intro-Musik-Marker fehlt: ${marker}`);
+for (const f of ['musik-intro.ogg', 'musik-intro.mp3']) {
+  const st = fs.statSync(path.join(__dirname, '..', 'public', f));
+  assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
+}
+assert.ok(swJs.includes('/musik-intro.ogg'), 'Intro-Musik nicht im SW-Cache');
+assert.ok(swJs.includes('shadowtrick-v34'), 'SW-Cache-Version nicht erhöht');
+console.log('OK Client: Intro-Musik mit Crossfade ins Hauptmenü');
