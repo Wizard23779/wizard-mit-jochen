@@ -167,8 +167,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v73'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=73') && swJs.includes('/style.css?v=73'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v74'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=74') && swJs.includes('/style.css?v=74'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -218,7 +218,7 @@ assert.ok(css.includes('.iconbtn.quit'), 'Beenden-Button-Stil fehlt');
 console.log('OK Client: Handy-Zurück abgefangen (Stapel/Dialog/Ebene, kein Hauptmenü-Dialog)');
 
 // QR-Scanner im Hauptmenü + Install-Button nur im Browser
-for (const marker of ['function openQrScanner', 'id="menu-friends"', 'friends-online',
+for (const marker of ['function openQrScanner', 'id="menu-friends-online"', 'friends-online',
   'function stopQrScanner', 'function qrTableIdFromText', 'BarcodeDetector',
   'getUserMedia', 'facingMode', '/jsqr.js', 'window.jsQR',
   'Kamera-Berechtigung abgelehnt', 'kein Shadowtrick-Einladungscode',
@@ -352,16 +352,40 @@ assert.ok(appJs.includes('✓ Selfie-Avatar übernommen – automatisch im Shado
 }
 console.log('OK Client: Upload ohne Filter, Selfie mit Filter getrennt');
 
-// Neue eigene Kartenrücken-Designs statt echter Kartenmotive.
-for (const marker of ['rueck-drachen-schwarz.webp','rueck-bannkreis-gold.webp','rueck-glut.webp',
-  'rueck-tiefsee.webp','Urwyrm-Schwarz','Bannkreis-Gold'])
+// Neue Kartenrücken: echte Dark-Fantasy-Bildmotive (Urwyrm, Irrlicht,
+// Mondbestie, Bannkreis, Feuerberge, Tiefsee-Krake, Waldgeist,
+// Wüsten-Sphinx) mit neuen Dateinamen statt der alten Farbflächen.
+// Die Rücken-IDs bleiben gleich – Freischaltungen und Auswahl der
+// Spieler migrieren dadurch von selbst.
+for (const marker of ['rueck-urwyrm-v2.webp','rueck-bannkreis-v2.webp','rueck-feuerberge-v2.webp',
+  'rueck-tiefsee-v2.webp','rueck-waldgeist-v2.webp','rueck-sphinx-v2.webp',
+  "'standard','Standard'", "'phoenix','Feuerberge'", "'leviathan','Tiefsee-Krake'",
+  "'baumriese','Waldgeist'", "'riesenadler','Wüsten-Sphinx'"])
   assert.ok(appJs.includes(marker), `Kartenrücken-Marker fehlt: ${marker}`);
-for (const f of ['rueck-drachen-schwarz.webp','rueck-fee-silber.webp','rueck-werwolf-mond.webp',
-  'rueck-bannkreis-gold.webp','rueck-glut.webp','rueck-tiefsee.webp','rueck-wald.webp','rueck-wueste.webp']) {
+for (const f of ['rueck-urwyrm-v2.webp','rueck-irrlicht-v2.webp','rueck-mondbestie-v2.webp',
+  'rueck-bannkreis-v2.webp','rueck-feuerberge-v2.webp','rueck-tiefsee-v2.webp',
+  'rueck-waldgeist-v2.webp','rueck-sphinx-v2.webp']) {
   const st = fs.statSync(path.join(__dirname, '..', 'public', 'cards', f));
   assert.ok(st.size > 5000, `${f} zu klein: ${st.size}`);
 }
-console.log('OK Client: Neue Kartenrücken-Designs');
+// Alte Farbflächen-Rücken sind ersetzt und gelöscht.
+for (const f of ['rueck-drachen-schwarz.webp','rueck-fee-silber.webp','rueck-werwolf-mond.webp',
+  'rueck-bannkreis-gold.webp','rueck-glut.webp','rueck-tiefsee.webp','rueck-wald.webp','rueck-wueste.webp']) {
+  assert.ok(!fs.existsSync(path.join(__dirname, '..', 'public', 'cards', f)),
+    `Alter Kartenrücken noch da: ${f}`);
+  assert.ok(!appJs.includes(f) && !swJs.includes(f), `Alter Kartenrücken noch verdrahtet: ${f}`);
+}
+for (const f of ['rueck-urwyrm-v2.webp','rueck-irrlicht-v2.webp','rueck-mondbestie-v2.webp',
+  'rueck-bannkreis-v2.webp','rueck-feuerberge-v2.webp','rueck-tiefsee-v2.webp',
+  'rueck-waldgeist-v2.webp','rueck-sphinx-v2.webp'])
+  assert.ok(swJs.includes('/cards/' + f), `Neuer Kartenrücken fehlt im SW-Cache: ${f}`);
+// Kein abgeschnittenes/überlappendes Label mehr: Standard-Rücken heißt
+// kurz „Standard“, Rücken-Buttons haben Umbruch-Regeln im CSS.
+assert.ok(!appJs.includes("'standard','Shadowtrick'"), 'Standard-Rücken heißt noch „Shadowtrick“');
+for (const marker of ['.cardback-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr))',
+  '.cardback-btn span{display:block', 'overflow-wrap:anywhere', 'min-width:0;overflow:hidden'])
+  assert.ok(css.includes(marker) || appJs.includes(marker), `Kartenrücken-Anzeige-Marker fehlt: ${marker}`);
+console.log('OK Client: Neue Kartenrücken-Motive, alte ersetzt, Label-Anzeige repariert');
 assert.ok(!appJs.includes('id="menu-scan"'), 'QR-Scanner-Button noch im Hauptmenü');
 console.log('OK Client: Freunde statt QR-Scanner im Hauptmenü');
 
@@ -450,9 +474,9 @@ for (const marker of ['.table.score-stage{display:flex;align-items:center;justif
   assert.ok(css.includes(marker), `Punkte-Menü-CSS fehlt: ${marker}`);
 console.log('OK Client: Punkte-/Rundenende zentriert, vollständig, ohne Überlagerung');
 
-// Hauptmenü-Lobby: Zähler-Box, Chat-Fenster, alle Profile, Gäste lesen.
-for (const marker of ['id="lobby-box"', 'Spieler online', 'Spiele online', 'id="lobby-profiles"',
-  'id="menu-chat"', 'id="menu-players"', 'function openLobby', 'Hauptmenü-Lobby',
+// Hauptmenü-Lobby: Symbol-Leiste, Sozialmenü, alle Profile, Gäste lesen.
+for (const marker of ['id="lobby-box"', 'Spieler online', 'Spiele online',
+  'id="menu-chat"', 'id="menu-players"', 'function openLobby', 'Sozialmenü',
   'data-lobby-tab="chat"', 'data-lobby-tab="online"', 'data-lobby-tab="all"', 'Alle Profile',
   'id="lobby-chat-list"', 'id="lobby-chat-input"', 'id="lobby-chat-send"',
   'id="lobby-profile-list"', 'Als Gast kannst du mitlesen', 'function stopLobbyChat',
@@ -461,20 +485,23 @@ for (const marker of ['id="lobby-box"', 'Spieler online', 'Spiele online', 'id="
   'wiz-presence-session-id', 'deviceId', 'leavePresence', "window.addEventListener('pagehide', leavePresence)",
   'setInterval(heartbeat, 5000)', 'presenceVersion:2', 'presenceIsActive', "screen:presenceScreen()", 'Gerade online', 'Gast (ohne Profil)'])
   assert.ok(appJs.includes(marker), `Lobby-Marker fehlt: ${marker}`);
-for (const marker of ['.lobby-box{', '.lobby-stats b{', '.modal-box.lobby-modal',
+for (const marker of ['.lobby-box{', '.strip-icon{', '.modal-box.lobby-modal',
   '.lobby-chat-list', '.chat-row.own', '.lobby-profile-row'])
   assert.ok(css.includes(marker), `Lobby-CSS fehlt: ${marker}`);
-console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Liste');
+console.log('OK Client: Hauptmenü-Lobby mit Symbol-Leiste, Sozialmenü und Profil-Liste');
 
-// Lobby: drei gleichrangige Reiter (Chat / Gerade online / Alle Profile),
-// kein „Spieler“-Reiter und kein verschachtelter Listen-Umschalter mehr.
+// Sozialmenü: vier gleichrangige Reiter (Chat / Gerade online /
+// Alle Profile / Freunde), kein verschachtelter Listen-Umschalter.
 // Jeder Reiter zeigt direkt seine Ansicht, immer nur eine Liste.
 {
   for (const marker of ['data-lobby-tab="chat">💬 Chat</button>',
     'data-lobby-tab="online">🟢 Gerade online</button>',
     'data-lobby-tab="all">👥 Alle Profile</button>',
-    "['chat', 'online', 'all'].includes(tab)",
-    "lobbyTab === 'online'", "lobbyTab === 'all'",
+    'data-lobby-tab="friends">👥 Freunde</button>',
+    "['chat', 'online', 'all', 'friends'].includes(tab)",
+    "lobbyTab === 'online'", "lobbyTab === 'all'", "lobbyTab === 'friends'",
+    'id="lobby-friends-pane"', 'function loadLobbyFriends', 'function socialFriendRow',
+    'data-socialf-add', 'data-socialf-remove', 'data-socialf-invite', 'data-socialf-dm',
     "$('#menu-players').onclick = () => openLobby('online')",
     "$('#menu-chat').onclick = () => openLobby('chat')"])
     assert.ok(appJs.includes(marker), `Lobby-Reiter-Marker fehlt: ${marker}`);
@@ -488,7 +515,7 @@ console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Lis
     'Beide Listen-Überschriften fehlen im Render-Code');
   assert.ok(!renderSrc.includes("onlineHtml"),
     'Online- und Profil-Liste werden noch gestapelt gerendert');
-  console.log('OK Client: Lobby mit drei Reitern, kein Spieler-Reiter, nur eine Liste sichtbar');
+  console.log('OK Client: Sozialmenü mit vier Reitern, nur eine Liste sichtbar');
 }
 
 // Kein doppelter „Alle Profile“-Button: Nur der gleichrangige Reiter im
@@ -552,7 +579,7 @@ console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Lis
     '.portal-play.burning::after{animation:shadowFlamesInner .9s',
     'mix-blend-mode:screen',
     '@keyframes shadowFlames', '@keyframes shadowFlamesInner',
-    'body.reduce-motion .portal-play.burning', '.main-menu .btn.menu-close{'])
+    'body.reduce-motion .portal-play.burning', '.strip-icon.menu-close{'])
     assert.ok(css.includes(marker), `Statusleisten-/Flammen-CSS fehlt: ${marker}`);
   // Echtes Feuer statt buntem Zauberfeuer: Flammen/Glow nur in
   // Rot/Orange/Gelb/Gold, kein Violett, Grün oder Blau im Button-CSS.
@@ -764,33 +791,72 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   console.log('OK Client: eigene Karten-/Set-Namen, Rechts-Sweep ohne Marken/Altlasten');
 }
 
-// Statusleiste: Freunde-Knopf oben neben Chat/Spieler (öffnet direkt das
-// Freunde-Menü); dafür keine Freunde-/Tutorial-Buttons mehr im Hauptmenü.
-// Tutorial liegt jetzt im Spiel-einrichten-Bereich.
+// Obere Leiste: nur noch Symbole, kein Text/Zahlen-Salat mehr –
+// Chat-Symbol, blaues Spieler-Symbol (Sozialmenü), X zum Schließen und
+// die Freunde-Online-Anzeige (grüner Punkt + Zahl, sonst grau).
+// Keine Freunde-/Tutorial-Buttons mehr im Hauptmenü-Raster.
 {
   const menuAt = appJs.indexOf('function mainMenu()');
   const menuEnd = appJs.indexOf('function profileMenu()', menuAt);
   const menuSrc = appJs.slice(menuAt, menuEnd);
   const stripAt = menuSrc.indexOf('lobby-box lobby-strip');
-  const friendsAt = menuSrc.indexOf('id="menu-friends"');
   const bannerAt = menuSrc.indexOf('${bannerHtml(false)}');
-  assert.ok(stripAt >= 0 && friendsAt > stripAt && friendsAt < bannerAt,
-    'Freunde-Knopf muss in der Statusleiste oben stehen (vor dem Banner)');
-  assert.ok(menuSrc.includes('id="menu-friends">👥 Freunde'),
-    'Freunde-Knopf in der Statusleiste fehlt');
-  assert.ok(menuSrc.includes("$('#menu-friends').onclick = () => friendsMenu()"),
-    'Freunde-Knopf in der Leiste ist nicht verdrahtet');
+  const stripSrc = menuSrc.slice(stripAt, bannerAt);
+  // Alle vier Elemente sind reine Symbol-Knöpfe gleicher Größe.
+  for (const id of ['menu-friends-online', 'menu-chat', 'menu-players', 'menu-close'])
+    assert.ok(stripSrc.includes(`class="strip-icon`) && stripSrc.includes(`id="${id}"`),
+      `Symbol-Knopf in der Leiste fehlt: ${id}`);
+  for (const id of ['menu-chat', 'menu-players', 'menu-close'])
+    assert.ok((stripSrc.match(new RegExp(`strip-icon[^"]*" id="${id}"`)) || []).length === 1,
+      `Symbol-Knopf ist kein strip-icon: ${id}`);
+  // Kein Zahlen-/Text-Salat mehr in der Leiste.
+  for (const gone of ['lobby-stats', 'id="lobby-online"', 'id="lobby-games"', 'id="lobby-profiles"',
+    '>💬 Chat</button>', '>👥 Spieler</button>', '>👥 Freunde', 'id="menu-friends"', '<small>online</small>'])
+    assert.ok(!stripSrc.includes(gone), `Text/Zähler noch in der Leiste: ${gone}`);
+  assert.ok(!menuSrc.includes('id="menu-friends"'), 'Alter Freunde-Textknopf noch im Hauptmenü');
+  // Verdrahtung: Chat → Sozialmenü Chat, Spieler → Sozialmenü,
+  // Freunde-Anzeige → Overlay, X → Schließen.
+  assert.ok(menuSrc.includes("$('#menu-chat').onclick = () => openLobby('chat')"),
+    'Chat-Symbol ist nicht verdrahtet');
+  assert.ok(menuSrc.includes("$('#menu-players').onclick = () => openLobby('online')"),
+    'Spieler-Symbol ist nicht verdrahtet');
+  assert.ok(menuSrc.includes("$('#menu-friends-online').onclick = () => openFriendsOnline()"),
+    'Freunde-Anzeige ist nicht verdrahtet');
+  assert.ok(menuSrc.includes("$('#menu-close').onclick = closeGameFromMenu"),
+    'X-Symbol ist nicht verdrahtet');
   assert.ok(!menuSrc.includes('id="menu-tutorial"'),
     'Tutorial-Button steht noch im Hauptmenü');
   assert.ok(!menuSrc.includes("$('#menu-tutorial').onclick"),
     'Alter Tutorial-Handler im Hauptmenü noch verdrahtet');
-  // Hauptmenü-Raster ohne Freunde/Tutorial: genau ein menu-friends im
-  // ganzen Hauptmenü (der in der Leiste), kein main-btn-Freunde mehr.
-  assert.strictEqual((menuSrc.match(/id="menu-friends"/g) || []).length, 1,
-    'Freunde-Button kommt im Hauptmenü mehrfach vor');
-  assert.ok(!menuSrc.includes('main-btn" id="menu-friends"'),
-    'Freunde steht noch als großer Button im Hauptmenü-Raster');
-  console.log('OK Client: Freunde-Knopf in der Statusleiste, Hauptmenü ohne Freunde/Tutorial');
+  // Feste schmale Leistenhöhe: alle Symbol-Knöpfe gleich groß (36 px),
+  // die Leiste kann sich nicht verziehen.
+  assert.ok(css.includes('.strip-icon{position:relative;flex:0 0 auto;width:36px;height:36px;min-height:36px'),
+    'Symbol-Knöpfe haben keine feste einheitliche Größe');
+  console.log('OK Client: Leiste nur Symbole (Chat/Spieler/X) + Freunde-Anzeige, kein Zahlen-Salat');
+}
+
+// Freunde-Online-Anzeige: grüner Punkt + Anzahl, wenn Freunde online
+// sind; graues Symbol ohne Punkt, wenn keiner online ist. Antippen
+// öffnet ein Overlay, das zeigt, welche Freunde online sind.
+{
+  for (const marker of ['function openFriendsOnline', 'function renderFriendsOnlineList',
+    'function updateFriendsIndicator', 'function friendsOnlineCount',
+    'id="friends-online-count"', 'id="friends-online-list"', 'data-fo-dm', 'data-fo-invite',
+    'Gerade ist keiner deiner Freunde online', 'has-online', 'none-online'])
+    assert.ok(appJs.includes(marker), `Freunde-Online-Marker fehlt: ${marker}`);
+  for (const marker of ['.friends-indicator.has-online .friends-dot{display:block;background:#5fd35f',
+    '.friends-indicator.none-online{filter:grayscale(1);opacity:.55}',
+    '.friends-indicator .friends-count{'])
+    assert.ok(css.includes(marker), `Freunde-Online-Stil fehlt: ${marker}`);
+  // Zustands-Logik per VM: Anzahl aus Serverdaten, Klassen-Umschaltung.
+  const fnSrc = appJs.match(/function friendsOnlineCount[\s\S]*?function updateFriendsIndicator[\s\S]*?\n\}/);
+  assert.ok(fnSrc, 'Freunde-Online-Helfer gefunden');
+  const fctx = {};
+  vm.runInNewContext(fnSrc[0] + '; this.count = friendsOnlineCount;', fctx);
+  assert.strictEqual(fctx.count({ friendsOnline:3 }), 3, 'Freunde-Anzahl aus Summary falsch');
+  assert.strictEqual(fctx.count({ profiles:[{friend:true,online:true},{friend:true,online:false},{friend:false,online:true}] }),
+    1, 'Freunde-Anzahl aus Profil-Liste falsch');
+  console.log('OK Client: Freunde-Online-Anzeige grün/grau + Overlay mit Online-Freunden');
 }
 
 // Tutorial-Einstieg im Spiel-einrichten (Setup), klar beschriftet und
@@ -834,4 +900,75 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   assert.ok(appJs.slice(introAt).includes('maybeAskTutorialFirstStart();'),
     'Erststart-Abfrage hängt nicht am Intro');
   console.log('OK Client: Erststart fragt einmalig nach dem Tutorial (Flag, Ja startet Tutorial)');
+}
+
+// Eigene Mischung: Checkbox-Grid zweispaltig mit Umbruch, damit auf
+// 390x844 und 360x740 alle Sonderkarten-Namen vollständig lesbar sind
+// (vorher 3 Spalten + nowrap/overflow:hidden → Namen abgeschnitten).
+{
+  for (const marker of ['.custom-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))',
+    '.custom-grid .chk{white-space:normal;overflow:visible;font-size:14.5px',
+    '.custom-grid .chk input{flex:0 0 auto;width:19px;height:19px'])
+    assert.ok(css.includes(marker), `Custom-Grid-Stil fehlt: ${marker}`);
+  assert.ok(!css.includes('.custom-grid{display:grid;grid-template-columns:repeat(3'),
+    'Custom-Grid ist noch dreispaltig');
+  // Geometrie-Check: längster Kartenname muss in eine Spalte passen.
+  // Spaltenbreite = (Viewport − App-Padding 16 − Panel-Padding 24 −
+  // Panel-Rand 2 − Spaltenabstand 10) / 2; davon Checkbox 19 + Abstand 7
+  // + Feld-Padding 16 abziehen → reine Textbreite. Zeichenbreite für
+  // Georgia 14,5 px konservativ mit 8,2 px pro Zeichen angesetzt.
+  const labelSrc = appJs.match(/const SPECIAL_LABEL = \{[^}]*\}/);
+  assert.ok(labelSrc, 'SPECIAL_LABEL gefunden');
+  const labels = [...labelSrc[0].matchAll(/([a-z]+):'([^']+)'/g)].map(m => m[2]);
+  assert.ok(labels.length >= 14, 'Sonderkarten-Labels fehlen');
+  const longest = labels.reduce((a, b) => (b.length > a.length ? b : a), '');
+  for (const vp of [390, 360]) {
+    const colW = (vp - 16 - 24 - 2 - 10) / 2;
+    const textW = colW - 19 - 7 - 16;
+    assert.ok(longest.length * 8.2 <= textW,
+      `Längster Name „${longest}“ passt bei ${vp}px nicht in eine Spalte (${textW.toFixed(0)}px)`);
+  }
+  console.log(`OK Client: Eigene Mischung zweispaltig, längster Name „${longest}“ passt bei 390/360 px`);
+}
+
+// Einfarben-Fluch: Texte nur „Nur der Zahlenwert einer Karte zählt“ –
+// kein Trumpf-Hinweis im Modus-Kontext (Setup, Spiel-Banner, Anleitung).
+// Zahlenkarten werden im Spiel grau gezeigt (Graustufen-Filter auf
+// Tisch, Hand, Stirn-Karten, Trumpfkarte, letztem Stich und Zoom);
+// Magier/Gaukler/Sonderkarten behalten ihre Farben.
+{
+  assert.ok(appJs.includes('Einfarben-Fluch (nur der Zahlenwert einer Karte zählt)'),
+    'Setup-Beschreibung zum Einfarben-Fluch fehlt');
+  assert.ok(!appJs.includes('alle Zahlenkarten eine Farbe, nur Wert zählt'),
+    'Alte Einfarben-Beschreibung noch im Setup');
+  assert.ok(appJs.includes('⚠ Einfarben-Fluch aktiv – nur der Zahlenwert zählt'),
+    'Spiel-Banner zum Einfarben-Fluch fehlt');
+  const einfSection = anleitungHtml.slice(anleitungHtml.indexOf('<h4>Einfarben-Fluch</h4>'),
+    anleitungHtml.indexOf('<h4>Großmagier-Modus</h4>'));
+  assert.ok(einfSection.includes('Nur der') && einfSection.includes('Zahlenwert'),
+    'Anleitung: Einfarben-Fluch ohne Zahlenwert-Erklärung');
+  assert.ok(!einfSection.includes('Trumpf'),
+    'Anleitung: Trumpf-Hinweis steht noch im Einfarben-Fluch');
+  assert.ok(einfSection.includes('grau eingefärbt'),
+    'Anleitung: Grau-Hinweis zum Einfarben-Fluch fehlt');
+  for (const marker of ['function grayCardCls', 'const isNumberCard', "c.kind === 'suit'",
+    "state.einfarbig && isNumberCard(id)", "' gray-card'"])
+    assert.ok(appJs.includes(marker), `Einfarben-Grau-Marker fehlt: ${marker}`);
+  assert.ok((appJs.match(/grayCardCls\(/g) || []).length >= 6,
+    'Grau-Klasse wird nicht an allen Kartenstellen gesetzt (Tisch/Hand/Stirn/Trumpf/letzter Stich/Zoom)');
+  assert.ok(css.includes('img.gray-card{filter:grayscale(1)'),
+    'Graustufen-Filter für Zahlenkarten fehlt im CSS');
+  // Logik per VM: nur Zahlenkarten (kind 'suit') werden grau, und nur
+  // wenn der Fluch aktiv ist.
+  const gSrc = appJs.match(/const isNumberCard[\s\S]*?function grayCardCls[\s\S]*?\n\}/);
+  assert.ok(gSrc, 'Grau-Helfer gefunden');
+  const gctx = { CARDS:{ 'rot-05':{kind:'suit'}, 'rot-magier':{kind:'zauberer'},
+    'sonder-drache':{kind:'special'} }, state:{ einfarbig:true } };
+  vm.runInNewContext(gSrc[0] + '; this.cls = grayCardCls;', gctx);
+  assert.strictEqual(gctx.cls('rot-05'), ' gray-card', 'Zahlenkarte wird nicht grau');
+  assert.strictEqual(gctx.cls('rot-magier'), '', 'Magier darf nicht grau werden');
+  assert.strictEqual(gctx.cls('sonder-drache'), '', 'Sonderkarte darf nicht grau werden');
+  gctx.state.einfarbig = false;
+  assert.strictEqual(gctx.cls('rot-05'), '', 'Ohne Fluch darf nichts grau werden');
+  console.log('OK Client: Einfarben-Fluch – nur Zahlenwert, Zahlenkarten grau, kein Trumpf-Text');
 }
