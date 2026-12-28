@@ -13,24 +13,33 @@ const DIFFICULTY_BONUS = { lehrling: 0, schatten: 50, bannkreis: 100 };
 // EP/Level: Level 2 ab 100 EP, danach steigt die nötige EP je Level um
 // 100 (Level 3 ab 300, Level 4 ab 600, Level 5 ab 1000, Level 10 ab 4500).
 const ACHIEVEMENT_XP = 50;
-// Ladder: Start 1000 Punkte, Platzierung gegen mindestens einen anderen
-// Menschen. Sieg deutlich plus, 2. Platz wenig plus, Vorletzter minus,
-// Letzter mehr minus, Mitte neutral/klein. Bei Gleichstand wird der
-// Mittelwert der belegten Plätze genommen.
-const LADDER_START = 1000;
+// Ladder: Start 50 Punkte = Bronze 3, Platzierung gegen mindestens einen
+// anderen Menschen. Sieg deutlich plus, 2. Platz wenig plus, Vorletzter
+// minus, Letzter mehr minus, Mitte neutral/klein. Bei Gleichstand wird
+// der Mittelwert der belegten Plätze genommen. Die Punkte sind bewusst
+// klein, damit ein Aufstieg in wenigen Spielen erreichbar ist.
+// Alte Skala (Version 1): Start 1000, Deltas bis ±42, Staffeln 100 breit.
+// Umrechnung alt → neu: neu = 50 + (alt − 1000) / 2,5 (gerundet, min. 0).
+const LADDER_START = 50;
+const LADDER_VERSION = 2;
 const LADDER_DELTAS = {
-  3: [25, 0, -25],
-  4: [30, 10, -10, -30],
-  5: [36, 12, 0, -12, -36],
-  6: [42, 14, 4, -4, -14, -42],
+  3: [10, 0, -10],
+  4: [12, 4, -4, -12],
+  5: [14, 5, 0, -5, -14],
+  6: [16, 6, 2, -2, -6, -16],
 };
+function convertLadderPoints(oldPoints) {
+  const old = Number.isFinite(oldPoints) ? oldPoints : 1000;
+  return Math.max(0, Math.round(50 + (old - 1000) / 2.5));
+}
 // Liga-System auf der Ladder, aufsteigend: Bronze, Silber, Gold, Diamant,
 // Obsidian als oberste Liga. Jede Liga hat die Staffeln 1, 2 und 3 –
 // innerhalb einer Liga ist 1 die unterste und 3 die oberste Staffel,
 // danach folgt Staffel 1 der nächsten Liga (Bronze 1 → Bronze 2 →
-// Bronze 3 → Silber 1 → … → Obsidian 3). Jede Staffel ist 100
-// Ladder-Punkte breit: Staffel-Index = (Punkte − 600) / 100, gedeckelt
-// auf 0–14. Start mit 1000 Punkten ist damit Silber 2.
+// Bronze 3 → Silber 1 → … → Obsidian 3). Jede Staffel ist nur 25
+// Ladder-Punkte breit: Staffel-Index = Punkte / 25, gedeckelt auf 0–14.
+// Start mit 50 Punkten ist damit Bronze 3, Obsidian 3 gibt es ab 350.
+const LEAGUE_DIVISION_WIDTH = 25;
 const LEAGUES = [
   { id:'bronze', name:'Bronze', icon:'🥉', color:'#cd7f32' },
   { id:'silber', name:'Silber', icon:'🥈', color:'#c7ccd6' },
@@ -40,19 +49,19 @@ const LEAGUES = [
 ];
 function leagueForPoints(points) {
   const p = Math.max(0, Math.round(Number(points) || 0));
-  const idx = Math.max(0, Math.min(14, Math.floor((p - 600) / 100)));
+  const idx = Math.max(0, Math.min(14, Math.floor(p / LEAGUE_DIVISION_WIDTH)));
   const league = LEAGUES[Math.floor(idx / 3)];
   const division = (idx % 3) + 1;
-  const nextAt = idx >= 14 ? null : 600 + (idx + 1) * 100;
+  const nextAt = idx >= 14 ? null : (idx + 1) * LEAGUE_DIVISION_WIDTH;
   return { id:league.id, name:league.name, icon:league.icon, color:league.color,
     division, index:idx, label:`${league.name} ${division}`,
-    minPoints: idx === 0 ? 0 : 600 + idx * 100,
+    minPoints: idx * LEAGUE_DIVISION_WIDTH,
     nextAt, pointsToNext: nextAt === null ? 0 : nextAt - p };
 }
 function leagueTable() {
   return LEAGUES.map((l, i) => ({ id:l.id, name:l.name, icon:l.icon, color:l.color,
     divisions:[1, 2, 3].map(d => ({ division:d,
-      from:(i === 0 && d === 1) ? 0 : 600 + (i * 3 + d - 1) * 100 })) }));
+      from:(i * 3 + d - 1) * LEAGUE_DIVISION_WIDTH })) }));
 }
 
 const ACHIEVEMENTS = [
@@ -90,10 +99,19 @@ const CHAT_MAX_LENGTH = 240;
 const CHAT_MIN_INTERVAL_MS = 2500;
 const PRESENCE_TTL_MS = 15000;
 function emptyStore() {
-  return { players: {}, countedGames: {}, daily: {}, friends: {}, invites: [], presence: {}, chat: [], chatSeq: 0 };
+  return { players: {}, countedGames: {}, daily: {}, friends: {}, invites: [], presence: {}, chat: [], chatSeq: 0, ladderVersion: LADDER_VERSION };
 }
 function ensureStore(store) {
   store.players = store.players || {}; store.countedGames = store.countedGames || {};
+  if (store.ladderVersion !== LADDER_VERSION) {
+    // Bestehende Profile von der alten Ladder-Skala (Start 1000) einmalig
+    // fair auf die neue Skala (Start 50 = Bronze 3) umrechnen.
+    for (const prof of Object.values(store.players)) {
+      if (prof && prof.ladder && Number.isFinite(prof.ladder.points))
+        prof.ladder.points = convertLadderPoints(prof.ladder.points);
+    }
+    store.ladderVersion = LADDER_VERSION;
+  }
   store.daily = store.daily || {}; store.friends = store.friends || {};
   store.invites = store.invites || []; store.presence = store.presence || {};
   store.chat = Array.isArray(store.chat) ? store.chat.slice(-CHAT_MAX_MESSAGES) : [];
@@ -132,7 +150,7 @@ function ensureProfileProgress(prof) {
   prof.achievements = prof.achievements || {};
   prof.counters = prof.counters || {};
   if (!prof.ladder || typeof prof.ladder !== 'object') {
-    // Bestehende Online-Spiele übernehmen, Ladder-Punkte starten bei 1000.
+    // Bestehende Online-Spiele übernehmen, Ladder startet bei 50 (Bronze 3).
     const online = prof.categories.online || {};
     prof.ladder = { ...emptyLadder(), games: online.games || 0, wins: online.wins || 0 };
   } else {
@@ -621,4 +639,4 @@ function leaderboard(store, profileId = '') {
   }
   return result;
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_DELTAS, LEAGUES, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, LADDER_DELTAS, LEAGUES, LEAGUE_DIVISION_WIDTH, convertLadderPoints, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage };

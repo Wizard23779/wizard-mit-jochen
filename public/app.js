@@ -463,7 +463,7 @@ function progressFromXp(xp) {
 }
 // Liga-System (wie Server): Bronze, Silber, Gold, Diamant, Obsidian.
 // Je Liga Staffeln 1 (unterste) bis 3 (oberste), danach nächste Liga.
-// Jede Staffel 100 Ladder-Punkte ab 600; Start 1000 = Silber 2.
+// Jede Staffel nur 25 Ladder-Punkte; Start 50 = Bronze 3.
 const LEAGUE_DEFS = [
   { id:'bronze', name:'Bronze', icon:'🥉', color:'#cd7f32' },
   { id:'silber', name:'Silber', icon:'🥈', color:'#c7ccd6' },
@@ -473,10 +473,10 @@ const LEAGUE_DEFS = [
 ];
 function leagueForPoints(points) {
   const p = Math.max(0, Math.round(Number(points) || 0));
-  const idx = Math.max(0, Math.min(14, Math.floor((p - 600) / 100)));
+  const idx = Math.max(0, Math.min(14, Math.floor(p / 25)));
   const def = LEAGUE_DEFS[Math.floor(idx / 3)];
   const division = (idx % 3) + 1;
-  const nextAt = idx >= 14 ? null : 600 + (idx + 1) * 100;
+  const nextAt = idx >= 14 ? null : (idx + 1) * 25;
   return { ...def, division, index:idx, label:`${def.name} ${division}`,
     nextAt, pointsToNext: nextAt === null ? 0 : nextAt - p };
 }
@@ -1296,7 +1296,7 @@ function renderLobbyModal(data) {
     profileList.innerHTML = '<h3 class="menu-subheading">Alle Profile</h3>' + (data.profiles.length ? data.profiles.map(p => `
       <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
         <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p, { own:p.own }))}</b>${leagueBadge(p)}
-        <br><small>${p.online ? 'Online' : 'Offline'} · Ladder ${p.ladderPoints ?? 1000}</small></span>
+        <br><small>${p.online ? 'Online' : 'Offline'} · Ladder ${p.ladderPoints ?? 50}</small></span>
         ${p.own ? '<span class="chip">DU</span>'
           : !hasProfile() ? ''
           : p.friend ? `<button class="btn slim" data-lobby-invite="${esc(p.id)}">Einladen</button>
@@ -1492,7 +1492,7 @@ async function friendsMenu(query='') {
   enterScreen('friends'); heartbeat();
   const row = p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
     <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>${leagueBadge(p)}
-    <br><small>${p.online ? 'Online' : 'Offline'} · Ladder ${p.ladderPoints ?? 1000}</small></span>
+    <br><small>${p.online ? 'Online' : 'Offline'} · Ladder ${p.ladderPoints ?? 50}</small></span>
     ${p.friend?`<button class="btn slim" data-invite-friend="${p.id}">Einladen</button>
       <button class="btn slim secondary" data-remove-friend="${p.id}">Entfernen</button>`
       :`<button class="btn slim" data-add-friend="${p.id}">➕ Freund</button>`}</div>`;
@@ -1558,6 +1558,7 @@ function mainMenu() {
         </div>
       </div>
       ${bannerHtml(false)}
+      <div class="menu-bottom">
       <div id="invite-box" class="hidden"></div>
       <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
       <div class="hint hidden" id="rejoin-hint"></div>
@@ -1574,6 +1575,7 @@ function mainMenu() {
       </div>
       ${isStandaloneApp() ? '' : '<button class="btn main-btn menu-install" id="install-app">📱 App installieren</button>'}
       <div class="err" id="err"></div>
+      </div>
     </div>`;
   $('#menu-play').onclick = e => portalToSetup(e.currentTarget);
   $('#menu-chat').onclick = () => openLobby('chat');
@@ -1636,7 +1638,7 @@ async function loadProfileStats(prof) {
     || progressFromXp(prof.xp || 0);
   cacheOwnProgress(progress);
   const ladder = (serverProfile && serverProfile.ladder)
-    || { points:1000, games:0, wins:0, seconds:0, lasts:0, bestPlace:null };
+    || { points:50, games:0, wins:0, seconds:0, lasts:0, bestPlace:null };
   const headName = $('#profile-display-name');
   if (headName) headName.textContent = displayName({ ...prof, level:progress.level });
   const headLevel = $('#profile-level-line');
@@ -1953,7 +1955,7 @@ async function rankingMenu(tab) {
       </div>
       <div id="ranking-list"><div class="hint">Lade Rangliste …</div></div>
       <div class="hint">${tab === 'ladder'
-        ? 'Ladder startet bei 1000 Punkten und zählt nur gegen andere Spieler: Sieg +25 bis +42, 2. Platz 0 bis +14, Vorletzter 0 bis −14, Letzter −25 bis −42 (je nach Spielerzahl, Gleichstand gemittelt). Ligen aufsteigend: 🥉 Bronze, 🥈 Silber, 🥇 Gold, 💎 Diamant, 🌑 Obsidian – je Liga Staffel 1 (unterste) bis 3 (oberste), jede Staffel 100 Punkte. Start ist Silber 2, Obsidian 3 gibt es ab 2000 Punkten. EP und Level stehen hinter dem Namen.'
+        ? 'Ladder startet bei 50 Punkten in Bronze 3 und zählt nur gegen andere Spieler: Sieg +10 bis +16, 2. Platz 0 bis +6, Vorletzter 0 bis −6, Letzter −10 bis −16 (je nach Spielerzahl, Gleichstand gemittelt). Ligen aufsteigend: 🥉 Bronze, 🥈 Silber, 🥇 Gold, 💎 Diamant, 🌑 Obsidian – je Liga Staffel 1 (unterste) bis 3 (oberste), jede Staffel nur 25 Punkte, ein Aufstieg geht also in wenigen Spielen. Obsidian 3 gibt es ab 350 Punkten. EP und Level stehen hinter dem Namen.'
         : 'Bot-Punkte gibt es für gewonnene Spiele (Platz 1): 100 Basis + 20 je Spieler über 3 + 5 je Runde + Bonus (Lehrling 0, Schatten 50, Bannkreis 100) + Vorsprung-Bonus bis 50.'}
         Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.</div>
     </div>
@@ -1974,7 +1976,7 @@ async function rankingMenu(tab) {
     el.innerHTML = `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Quote</th></tr>
       ${list.map((r,i)=>`<tr class="${r.id===me.id?'own-row':''}">
         <td>${i+1}</td>
-        <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small', r.avatarImg)}<span>${esc(displayName(r, { own:r.id===me.id }))}${leagueBadge(r)}<br><small>${r.xp || 0} EP${tab === 'ladder' ? '' : ' · Ladder ' + (r.ladderPoints ?? 1000)}</small></span></td>
+        <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small', r.avatarImg)}<span>${esc(displayName(r, { own:r.id===me.id }))}${leagueBadge(r)}<br><small>${r.xp || 0} EP${tab === 'ladder' ? '' : ' · Ladder ' + (r.ladderPoints ?? 50)}</small></span></td>
         <td><b>${r.points}</b></td><td>${r.wins}</td><td>${r.games}</td><td>${r.winRate}%</td></tr>`).join('')}
       </table>`;
   } catch (e) {
@@ -2439,7 +2441,7 @@ function badge(p) {
 function playerBox(p) { // Lobby-Kacheln
   return `<div class="player">${p.claimed ? playerAvatarHtml(p,'lobby') : ''}
     <div class="pname">${esc(displayName(p))}${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</div>
-    <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast · ohne EP/Ladder' : p.isBot ? 'Bot' : 'Ladder ' + (p.ladderPoints ?? 1000) + (p.league ? ' · ' + p.league.icon + ' ' + p.league.label : '')) : 'frei – Bot füllt auf'}</div></div>`;
+    <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast · ohne EP/Ladder' : p.isBot ? 'Bot' : 'Ladder ' + (p.ladderPoints ?? 50) + (p.league ? ' · ' + p.league.icon + ' ' + p.league.label : '')) : 'frei – Bot füllt auf'}</div></div>`;
 }
 // ---------- Tutorial-Einblendungen ----------
 // Kleine Erklärungen, jede einmal pro Tutorial, wegklickbar.

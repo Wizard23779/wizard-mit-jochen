@@ -191,9 +191,9 @@ body.menu-bg::after{content:'';position:fixed;inset:0;pointer-events:none;z-inde
 @keyframes fogShift{from{background-position:0 0,0 0,0 0}to{background-position:9vw 0,-8vw -2vh,0 0}}
 #app.home{position:relative;z-index:1;display:flex;flex-direction:column;justify-content:flex-end;
   min-height:100dvh;padding:14px 12px calc(14px + env(safe-area-inset-bottom))}
-/* Hauptmenü testweise oben angedockt: Das SHADOWTRICK-Banner steht als
-   erstes Element direkt unter der fixierten Spieler-online-Leiste,
-   statt durch flex-end ans Bildschirmende gedrückt zu werden. */
+/* Hauptmenü oben angedockt: Das SHADOWTRICK-Banner steht als erstes
+   Element direkt unter der fixierten Spieler-online-Leiste; die Buttons
+   sitzen per .menu-bottom (margin-top:auto) ganz unten. */
 #app.home.menu-top{justify-content:flex-start}
 #app.home::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.75;
   background-image:
@@ -383,7 +383,10 @@ button.zoomable:focus-visible{outline:2px solid #f2c531;outline-offset:2px;borde
 .banner-text .game-subtitle{font-size:19px}
 .menu-banner.small .game-subtitle{font-size:16px}
 .banner-text .sub{margin:6px 0 0;color:#e8dcc0;font-size:14.5px;text-shadow:0 2px 8px #000}
-.main-menu{display:flex;flex-direction:column}
+.main-menu{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+/* Hauptmenü: Nur das Banner oben unter der Online-Leiste, alles ab
+   „Spiel starten“ samt aller Buttons ist unten verankert. */
+.main-menu .menu-bottom{margin-top:auto}
 .main-menu .btn.main-btn{font-size:20px;padding:16px 14px;margin:6px 0;letter-spacing:.4px;
   background:rgba(20,14,5,.88);color:#f7e3a1;border:1px solid rgba(216,185,106,.75);
   box-shadow:0 8px 24px rgba(0,0,0,.6)}

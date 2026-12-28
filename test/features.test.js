@@ -185,34 +185,48 @@ console.log('features.test.js OK');
     { xp:160, level:2, currentLevelXp:100, nextLevelXp:300, intoLevel:60,
       neededForNext:140, progressPercent:30 }, 'Level-Fortschritt falsch');
   assert.deepStrictEqual([3,4,5,6].map(n=>[1,2,n-1,n].map(p=>R.ladderDelta(n,p))),
-    [[25,0,0,-25],[30,10,-10,-30],[36,12,-12,-36],[42,14,-14,-42]],
+    [[10,0,0,-10],[12,4,-4,-12],[14,5,-5,-14],[16,6,-6,-16]],
     'Ladder-Platzierungen falsch');
-  assert.strictEqual(R.ladderDelta(4,1,2), 20, 'Ladder-Gleichstand Sieger falsch');
-  assert.strictEqual(R.ladderDelta(4,3,2), -20, 'Ladder-Gleichstand Letzte falsch');
+  assert.strictEqual(R.ladderDelta(4,1,2), 8, 'Ladder-Gleichstand Sieger falsch');
+  assert.strictEqual(R.ladderDelta(4,3,2), -8, 'Ladder-Gleichstand Letzte falsch');
+  assert.strictEqual(R.LADDER_START, 50, 'Ladder-Start muss 50 sein (Bronze 3)');
+  // Umrechnung alte Skala (Start 1000) -> neue Skala (Start 50 = Bronze 3):
+  // neu = 50 + (alt - 1000) / 2,5, gerundet, mindestens 0.
+  assert.strictEqual(R.convertLadderPoints(1000), 50, 'Umrechnung Start falsch');
+  assert.strictEqual(R.convertLadderPoints(1030), 62, 'Umrechnung Sieg falsch');
+  assert.strictEqual(R.convertLadderPoints(970), 38, 'Umrechnung Minus falsch');
+  assert.strictEqual(R.convertLadderPoints(2000), 450, 'Umrechnung Spitze falsch');
+  assert.strictEqual(R.convertLadderPoints(0), 0, 'Umrechnung Boden falsch');
+  const migStore = R.emptyStore(); delete migStore.ladderVersion;
+  migStore.players.mig = { id:'mig', name:'Mig', ladder:{ points:1030, games:3, wins:1, seconds:0, lasts:0, bestPlace:1 } };
+  R.leaderboard(migStore, 'mig');
+  assert.strictEqual(migStore.players.mig.ladder.points, 62, 'Migration alter Punkte falsch');
+  assert.strictEqual(migStore.ladderVersion, R.LADDER_VERSION, 'Migration nicht markiert');
+  R.leaderboard(migStore, 'mig');
+  assert.strictEqual(migStore.players.mig.ladder.points, 62, 'Migration doppelt angewendet');
 
   // Liga-System: Bronze < Silber < Gold < Diamant < Obsidian, je Liga
-  // Staffel 1 (unterste) bis 3 (oberste), jede Staffel 100 Punkte breit.
+  // Staffel 1 (unterste) bis 3 (oberste), jede Staffel nur 25 Punkte breit.
   assert.deepStrictEqual(R.LEAGUES.map(l=>l.name),
     ['Bronze','Silber','Gold','Diamant','Obsidian'], 'Liga-Reihenfolge falsch');
   const liga = p => R.leagueForPoints(p).label;
-  assert.strictEqual(liga(0), 'Bronze 1'); assert.strictEqual(liga(650), 'Bronze 1');
-  assert.strictEqual(liga(699), 'Bronze 1'); assert.strictEqual(liga(700), 'Bronze 2');
-  assert.strictEqual(liga(800), 'Bronze 3'); assert.strictEqual(liga(899), 'Bronze 3');
-  assert.strictEqual(liga(900), 'Silber 1'); assert.strictEqual(liga(1000), 'Silber 2',
-    'Ladder-Start 1000 muss Silber 2 sein');
-  assert.strictEqual(liga(1099), 'Silber 2'); assert.strictEqual(liga(1100), 'Silber 3');
-  assert.strictEqual(liga(1200), 'Gold 1'); assert.strictEqual(liga(1400), 'Gold 3');
-  assert.strictEqual(liga(1500), 'Diamant 1'); assert.strictEqual(liga(1700), 'Diamant 3');
-  assert.strictEqual(liga(1800), 'Obsidian 1'); assert.strictEqual(liga(1900), 'Obsidian 2');
-  assert.strictEqual(liga(2000), 'Obsidian 3'); assert.strictEqual(liga(99999), 'Obsidian 3');
-  assert.strictEqual(R.leagueForPoints(1000).icon, '🥈');
-  assert.strictEqual(R.leagueForPoints(2000).icon, '🌑');
-  assert.strictEqual(R.leagueForPoints(1000).pointsToNext, 100);
-  assert.strictEqual(R.leagueForPoints(2000).nextAt, null);
+  assert.strictEqual(liga(0), 'Bronze 1'); assert.strictEqual(liga(24), 'Bronze 1');
+  assert.strictEqual(liga(25), 'Bronze 2'); assert.strictEqual(liga(49), 'Bronze 2');
+  assert.strictEqual(liga(50), 'Bronze 3', 'Ladder-Start 50 muss Bronze 3 sein');
+  assert.strictEqual(liga(74), 'Bronze 3'); assert.strictEqual(liga(75), 'Silber 1');
+  assert.strictEqual(liga(100), 'Silber 2'); assert.strictEqual(liga(125), 'Silber 3');
+  assert.strictEqual(liga(150), 'Gold 1'); assert.strictEqual(liga(200), 'Gold 3');
+  assert.strictEqual(liga(225), 'Diamant 1'); assert.strictEqual(liga(275), 'Diamant 3');
+  assert.strictEqual(liga(300), 'Obsidian 1'); assert.strictEqual(liga(325), 'Obsidian 2');
+  assert.strictEqual(liga(350), 'Obsidian 3'); assert.strictEqual(liga(99999), 'Obsidian 3');
+  assert.strictEqual(R.leagueForPoints(50).icon, '🥉');
+  assert.strictEqual(R.leagueForPoints(350).icon, '🌑');
+  assert.strictEqual(R.leagueForPoints(50).pointsToNext, 25);
+  assert.strictEqual(R.leagueForPoints(350).nextAt, null);
   const table = R.leagueTable();
   assert.strictEqual(table.length, 5);
   assert.deepStrictEqual(table.map(l=>l.divisions.map(d=>d.from)),
-    [[0,700,800],[900,1000,1100],[1200,1300,1400],[1500,1600,1700],[1800,1900,2000]],
+    [[0,25,50],[75,100,125],[150,175,200],[225,250,275],[300,325,350]],
     'Liga-Tabelle falsch');
 
   const store = R.emptyStore();
@@ -229,8 +243,8 @@ console.log('features.test.js OK');
   assert.strictEqual(a1.place, 1); assert.strictEqual(a2.place, 2);
   assert.strictEqual(a1.xpGain, 111, 'EP Sieger: 36 Teilnahme + 50 Platz + 15 Ansagen + 10 Online');
   assert.strictEqual(a2.xpGain, 81, 'EP Zweiter: 36 + 30 + 5 + 10');
-  assert.strictEqual(a1.ladder.delta, 30); assert.strictEqual(a1.ladder.pointsAfter, 1030);
-  assert.strictEqual(a2.ladder.delta, 10); assert.strictEqual(a2.ladder.pointsAfter, 1010);
+  assert.strictEqual(a1.ladder.delta, 12); assert.strictEqual(a1.ladder.pointsAfter, 62);
+  assert.strictEqual(a2.ladder.delta, 4); assert.strictEqual(a2.ladder.pointsAfter, 54);
   assert.ok(!award.awards.some(a=>a.seat===2), 'Gast bekommt EP/Ladder');
   assert.ok(!Object.values(store.players).some(p=>p.name==='Kalle'), 'Gast im Profil-Store');
   // Erster Sieg gibt zusätzlich 50 EP und löst Levelaufstieg aus.
@@ -250,14 +264,14 @@ console.log('features.test.js OK');
     ] };
   const lastAward = R.recordGame(store, lastGame).awards.find(a=>a.profileId==='p1');
   assert.strictEqual(lastAward.place, 4);
-  assert.strictEqual(lastAward.ladder.delta, -30);
-  assert.strictEqual(lastAward.ladder.pointsAfter, 1000);
+  assert.strictEqual(lastAward.ladder.delta, -12);
+  assert.strictEqual(lastAward.ladder.pointsAfter, 50);
   assert.strictEqual(lastAward.xpParts.placement, 5);
 
   // Liga-Aufstieg/Abstieg am Spielende: Sieg über eine Staffel-Grenze.
   const promoStore = R.emptyStore();
   const promoProf = R.upsertProfile(promoStore, { id:'promo', name:'Promo' });
-  promoProf.ladder.points = 1090; // Silber 2, Sieg +30 -> 1120 = Silber 3
+  promoProf.ladder.points = 118; // Silber 2, Sieg +12 -> 130 = Silber 3
   const promoGame = { id:'liga-promo', phase:'gameEnd', difficulty:'schatten', playerCount:4, totalRounds:3,
     players:[
       {seat:0,claimed:true,isBot:false,profileId:'promo',name:'Promo',score:100,stats:{}},
@@ -266,12 +280,12 @@ console.log('features.test.js OK');
       {seat:3,claimed:true,isBot:true,name:'Fenris',score:0,stats:{}},
     ] };
   const promoAward = R.recordGame(promoStore, promoGame).awards.find(a=>a.profileId==='promo');
-  assert.strictEqual(promoAward.ladder.pointsAfter, 1120);
+  assert.strictEqual(promoAward.ladder.pointsAfter, 130);
   assert.strictEqual(promoAward.ladder.leagueBefore, 'Silber 2');
   assert.strictEqual(promoAward.ladder.leagueAfter, 'Silber 3');
   assert.strictEqual(promoAward.ladder.leagueChange, 1, 'Liga-Aufstieg nicht erkannt');
   const demoProf = R.upsertProfile(promoStore, { id:'demo', name:'Demo' });
-  demoProf.ladder.points = 1100; // Silber 3, Letzter -30 -> 1070 = Silber 2
+  demoProf.ladder.points = 125; // Silber 3, Letzter -12 -> 113 = Silber 2
   const demoGame = { id:'liga-demo', phase:'gameEnd', difficulty:'schatten', playerCount:4, totalRounds:3,
     players:[
       {seat:0,claimed:true,isBot:false,profileId:'gegner',name:'Gegner',score:100,stats:{}},
@@ -280,7 +294,7 @@ console.log('features.test.js OK');
       {seat:3,claimed:true,isBot:false,profileId:'demo',name:'Demo',score:0,stats:{}},
     ] };
   const demoAward = R.recordGame(promoStore, demoGame).awards.find(a=>a.profileId==='demo');
-  assert.strictEqual(demoAward.ladder.pointsAfter, 1070);
+  assert.strictEqual(demoAward.ladder.pointsAfter, 113);
   assert.strictEqual(demoAward.ladder.leagueBefore, 'Silber 3');
   assert.strictEqual(demoAward.ladder.leagueAfter, 'Silber 2');
   assert.strictEqual(demoAward.ladder.leagueChange, -1, 'Liga-Abstieg nicht erkannt');
@@ -322,6 +336,6 @@ console.log('features.test.js OK');
   assert.strictEqual(legacy.players.old.xp, 140, 'Legacy-EP falsch');
   assert.strictEqual(legacyBoard.profile.progress.level, 2);
   assert.strictEqual(legacyBoard.lists.ladder[0].games, 2);
-  assert.strictEqual(legacyBoard.lists.ladder[0].points, 1000);
+  assert.strictEqual(legacyBoard.lists.ladder[0].points, 50);
   console.log('features.test.js Titel/Level/Ladder OK');
 }
