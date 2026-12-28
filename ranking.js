@@ -13,33 +13,34 @@ const DIFFICULTY_BONUS = { lehrling: 0, schatten: 50, bannkreis: 100 };
 // EP/Level: Level 2 ab 100 EP, danach steigt die nötige EP je Level um
 // 100 (Level 3 ab 300, Level 4 ab 600, Level 5 ab 1000, Level 10 ab 4500).
 const ACHIEVEMENT_XP = 50;
-// Ladder: Start 50 Punkte = Bronze 3, Platzierung gegen mindestens einen
+// Ladder: Start 20 Punkte = Bronze 3, Platzierung gegen mindestens einen
 // anderen Menschen. Sieg deutlich plus, 2. Platz wenig plus, Vorletzter
 // minus, Letzter mehr minus, Mitte neutral/klein. Bei Gleichstand wird
-// der Mittelwert der belegten Plätze genommen. Die Punkte sind bewusst
-// klein, damit ein Aufstieg in wenigen Spielen erreichbar ist.
-// Alte Skala (Version 1): Start 1000, Deltas bis ±42, Staffeln 100 breit.
-// Umrechnung alt → neu: neu = 50 + (alt − 1000) / 2,5 (gerundet, min. 0).
-const LADDER_START = 50;
-const LADDER_VERSION = 2;
+// der Mittelwert der belegten Plätze genommen. Die Deltas sind an die
+// entzerrten Liga-Stufen angepasst: unten geht ein Aufstieg schnell,
+// oben (breite Stufen) ist er anspruchsvoll.
+// Alte Skalen: Version 1 = Start 1000, Staffeln 100 breit; Version 2 =
+// Start 50, Staffeln 25 breit. Umrechnung Stufe bleibt erhalten (siehe
+// convertLadderPointsFromVersion).
+const LADDER_START = 20;
+const LADDER_VERSION = 3;
 const LADDER_DELTAS = {
-  3: [10, 0, -10],
-  4: [12, 4, -4, -12],
-  5: [14, 5, 0, -5, -14],
-  6: [16, 6, 2, -2, -6, -16],
+  3: [6, 0, -6],
+  4: [7, 2, -2, -7],
+  5: [8, 3, 0, -3, -8],
+  6: [10, 4, 1, -1, -4, -10],
 };
-function convertLadderPoints(oldPoints) {
-  const old = Number.isFinite(oldPoints) ? oldPoints : 1000;
-  return Math.max(0, Math.round(50 + (old - 1000) / 2.5));
-}
 // Liga-System auf der Ladder, aufsteigend: Bronze, Silber, Gold, Diamant,
 // Obsidian als oberste Liga. Jede Liga hat die Staffeln 1, 2 und 3 –
 // innerhalb einer Liga ist 1 die unterste und 3 die oberste Staffel,
 // danach folgt Staffel 1 der nächsten Liga (Bronze 1 → Bronze 2 →
-// Bronze 3 → Silber 1 → … → Obsidian 3). Jede Staffel ist nur 25
-// Ladder-Punkte breit: Staffel-Index = Punkte / 25, gedeckelt auf 0–14.
-// Start mit 50 Punkten ist damit Bronze 3, Obsidian 3 gibt es ab 350.
-const LEAGUE_DIVISION_WIDTH = 25;
+// Bronze 3 → Silber 1 → … → Obsidian 3). Die Stufen sind entzerrt:
+// unten kleine Abstände, nach oben immer größer (Bronze 10, Silber 15,
+// Gold 20, Diamant 30, Obsidian 40 Punkte je Staffel). Start mit
+// 20 Punkten ist Bronze 3, Obsidian 3 gibt es ab 305 Punkten.
+const LEAGUE_WIDTHS = [10, 10, 10, 15, 15, 15, 20, 20, 20, 30, 30, 30, 40, 40, 40];
+const LEAGUE_BOUNDS = [0];
+for (const w of LEAGUE_WIDTHS) LEAGUE_BOUNDS.push(LEAGUE_BOUNDS[LEAGUE_BOUNDS.length - 1] + w);
 const LEAGUES = [
   { id:'bronze', name:'Bronze', icon:'🥉', color:'#cd7f32' },
   { id:'silber', name:'Silber', icon:'🥈', color:'#c7ccd6' },
@@ -47,21 +48,43 @@ const LEAGUES = [
   { id:'diamant', name:'Diamant', icon:'💎', color:'#7fd4ff' },
   { id:'obsidian', name:'Obsidian', icon:'🌑', color:'#9a7bff' },
 ];
+function leagueIndexForPoints(p) {
+  let idx = 0;
+  while (idx < 14 && p >= LEAGUE_BOUNDS[idx + 1]) idx++;
+  return idx;
+}
 function leagueForPoints(points) {
   const p = Math.max(0, Math.round(Number(points) || 0));
-  const idx = Math.max(0, Math.min(14, Math.floor(p / LEAGUE_DIVISION_WIDTH)));
+  const idx = leagueIndexForPoints(p);
   const league = LEAGUES[Math.floor(idx / 3)];
   const division = (idx % 3) + 1;
-  const nextAt = idx >= 14 ? null : (idx + 1) * LEAGUE_DIVISION_WIDTH;
+  const nextAt = idx >= 14 ? null : LEAGUE_BOUNDS[idx + 1];
   return { id:league.id, name:league.name, icon:league.icon, color:league.color,
     division, index:idx, label:`${league.name} ${division}`,
-    minPoints: idx * LEAGUE_DIVISION_WIDTH,
+    minPoints: LEAGUE_BOUNDS[idx], width: LEAGUE_WIDTHS[idx],
     nextAt, pointsToNext: nextAt === null ? 0 : nextAt - p };
 }
 function leagueTable() {
   return LEAGUES.map((l, i) => ({ id:l.id, name:l.name, icon:l.icon, color:l.color,
-    divisions:[1, 2, 3].map(d => ({ division:d,
-      from:(i * 3 + d - 1) * LEAGUE_DIVISION_WIDTH })) }));
+    divisions:[1, 2, 3].map(d => ({ division:d, from:LEAGUE_BOUNDS[i * 3 + d - 1],
+      width:LEAGUE_WIDTHS[i * 3 + d - 1] })) }));
+}
+// Umrechnung von der Version-2-Skala (Staffeln je 25, Start 50) auf die
+// entzerrte Skala: Die alte Stufe bleibt erhalten, der Fortschritt
+// innerhalb der Stufe wird anteilig in die neue Stufenbreite übertragen.
+function convertLadderPoints(oldPoints) {
+  const p = Math.max(0, Math.round(Number.isFinite(oldPoints) ? oldPoints : LADDER_START));
+  const idx = Math.max(0, Math.min(14, Math.floor(p / 25)));
+  const frac = (p - idx * 25) / 25;
+  return Math.max(0, Math.round(LEAGUE_BOUNDS[idx] + frac * LEAGUE_WIDTHS[idx]));
+}
+// Umrechnung je nach gespeicherter Skalen-Version (1 = alte 1000er-Skala
+// über die Version-2-Formel, 2 = 25er-Staffeln, 3 = bereits aktuell).
+function convertLadderPointsFromVersion(points, version) {
+  let p = Number.isFinite(points) ? points : LADDER_START;
+  if (!version || version < 2) p = Math.max(0, Math.round(50 + (p - 1000) / 2.5));
+  if (!version || version < 3) p = convertLadderPoints(p);
+  return Math.max(0, Math.round(p));
 }
 
 const ACHIEVEMENTS = [
@@ -104,11 +127,13 @@ function emptyStore() {
 function ensureStore(store) {
   store.players = store.players || {}; store.countedGames = store.countedGames || {};
   if (store.ladderVersion !== LADDER_VERSION) {
-    // Bestehende Profile von der alten Ladder-Skala (Start 1000) einmalig
-    // fair auf die neue Skala (Start 50 = Bronze 3) umrechnen.
+    // Bestehende Profile einmalig fair auf die entzerrte Skala umrechnen:
+    // Die bisherige Liga-Stufe bleibt erhalten (Versions-Marker schützt
+    // vor Doppel-Umrechnung).
+    const fromVersion = store.ladderVersion;
     for (const prof of Object.values(store.players)) {
       if (prof && prof.ladder && Number.isFinite(prof.ladder.points))
-        prof.ladder.points = convertLadderPoints(prof.ladder.points);
+        prof.ladder.points = convertLadderPointsFromVersion(prof.ladder.points, fromVersion);
     }
     store.ladderVersion = LADDER_VERSION;
   }
@@ -639,4 +664,4 @@ function leaderboard(store, profileId = '') {
   }
   return result;
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, LADDER_DELTAS, LEAGUES, LEAGUE_DIVISION_WIDTH, convertLadderPoints, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage };

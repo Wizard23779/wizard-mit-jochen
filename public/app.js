@@ -463,7 +463,9 @@ function progressFromXp(xp) {
 }
 // Liga-System (wie Server): Bronze, Silber, Gold, Diamant, Obsidian.
 // Je Liga Staffeln 1 (unterste) bis 3 (oberste), danach nächste Liga.
-// Jede Staffel nur 25 Punkte breit; Start 50 = Bronze 3.
+// Entzerrte Stufen: unten kleine Abstände, nach oben größer (Bronze 10,
+// Silber 15, Gold 20, Diamant 30, Obsidian 40 Punkte je Staffel).
+// Start 20 = Bronze 3, Obsidian 3 ab 305 Punkten.
 const LEAGUE_DEFS = [
   { id:'bronze', name:'Bronze', icon:'🥉', color:'#cd7f32' },
   { id:'silber', name:'Silber', icon:'🥈', color:'#c7ccd6' },
@@ -471,14 +473,18 @@ const LEAGUE_DEFS = [
   { id:'diamant', name:'Diamant', icon:'💎', color:'#7fd4ff' },
   { id:'obsidian', name:'Obsidian', icon:'🌑', color:'#9a7bff' },
 ];
+const LEAGUE_WIDTHS = [10, 10, 10, 15, 15, 15, 20, 20, 20, 30, 30, 30, 40, 40, 40];
+const LEAGUE_BOUNDS = [0];
+for (const w of LEAGUE_WIDTHS) LEAGUE_BOUNDS.push(LEAGUE_BOUNDS[LEAGUE_BOUNDS.length - 1] + w);
 function leagueForPoints(points) {
   const p = Math.max(0, Math.round(Number(points) || 0));
-  const idx = Math.max(0, Math.min(14, Math.floor(p / 25)));
+  let idx = 0;
+  while (idx < 14 && p >= LEAGUE_BOUNDS[idx + 1]) idx++;
   const def = LEAGUE_DEFS[Math.floor(idx / 3)];
   const division = (idx % 3) + 1;
-  const nextAt = idx >= 14 ? null : (idx + 1) * 25;
+  const nextAt = idx >= 14 ? null : LEAGUE_BOUNDS[idx + 1];
   return { ...def, division, index:idx, label:`${def.name} ${division}`,
-    minPoints: idx * 25,
+    minPoints: LEAGUE_BOUNDS[idx], width: LEAGUE_WIDTHS[idx],
     nextAt, pointsToNext: nextAt === null ? 0 : nextAt - p };
 }
 // Alle 15 Liga-Stufen aufsteigend (Bronze 1 bis Obsidian 3) mit der
@@ -488,7 +494,8 @@ function leagueStages() {
   LEAGUE_DEFS.forEach((def, li) => {
     for (let d = 1; d <= 3; d++) {
       const idx = li * 3 + d - 1;
-      out.push({ ...def, division:d, index:idx, label:`${def.name} ${d}`, from: idx * 25 });
+      out.push({ ...def, division:d, index:idx, label:`${def.name} ${d}`,
+        from: LEAGUE_BOUNDS[idx], width: LEAGUE_WIDTHS[idx] });
     }
   });
   return out;
@@ -1347,7 +1354,7 @@ function renderLobbyModal(data) {
     profileList.innerHTML = '<h3 class="menu-subheading">Alle Profile</h3>' + (data.profiles.length ? data.profiles.map(p => `
       <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
         <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p, { own:p.own }))}</b>${leagueBadge(p)}
-        <br><small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 50} Punkte</small></span>
+        <br><small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
         ${p.own ? '<span class="chip">DU</span>'
           : !hasProfile() ? ''
           : p.friend ? `<button class="btn slim" data-lobby-invite="${esc(p.id)}">Einladen</button>
@@ -1543,7 +1550,7 @@ async function friendsMenu(query='') {
   enterScreen('friends'); heartbeat();
   const row = p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
     <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>${leagueBadge(p)}
-    <br><small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 50} Punkte</small></span>
+    <br><small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
     ${p.friend?`<button class="btn slim" data-invite-friend="${p.id}">Einladen</button>
       <button class="btn slim secondary" data-remove-friend="${p.id}">Entfernen</button>`
       :`<button class="btn slim" data-add-friend="${p.id}">➕ Freund</button>`}</div>`;
@@ -2029,7 +2036,7 @@ function leagueStatusHtml(points) {
         : '⬇️ Tiefer geht es nicht: Bronze 1 ist die unterste Stufe, Punkte fallen nie unter 0.'}</div>
     </div>`;
   } else {
-    status = '<div class="hint">Als Gast sammelst du keine Punkte. Leg dir ein Profil an, dann startest du mit <b>50 Punkten</b> in <b>Bronze 3</b> und steigst von dort auf.</div>';
+    status = '<div class="hint">Als Gast sammelst du keine Punkte. Leg dir ein Profil an, dann startest du mit <b>20 Punkten</b> in <b>Bronze 3</b> und steigst von dort auf.</div>';
   }
   return status;
 }
@@ -2051,7 +2058,7 @@ function leagueStagesHtml(points) {
     return `<div class="league-group"><div class="league-group-head">${leagueLogo(def.id)}<b style="color:${def.color}">${esc(def.name)}</b></div>${rows}</div>`;
   }).join('');
   return groups
-    + '<div class="hint">Punkte gibt es nur in Spielen gegen andere Spieler: Sieg +10 bis +16, 2. Platz 0 bis +6, Vorletzter 0 bis −6, Letzter −10 bis −16 (je nach Spielerzahl, bei Gleichstand gemittelt). Jede Stufe ist 25 Punkte breit: Staffel 1 ist die unterste, Staffel 3 die oberste einer Liga.</div>';
+    + '<div class="hint">Punkte gibt es nur in Spielen gegen andere Spieler: Sieg +6 bis +10, 2. Platz 0 bis +4, Vorletzter 0 bis −4, Letzter −6 bis −10 (je nach Spielerzahl, bei Gleichstand gemittelt). Die Stufen sind unten schmal und werden nach oben breiter (Bronze 10, Silber 15, Gold 20, Diamant 30, Obsidian 40 Punkte je Staffel): Staffel 1 ist die unterste, Staffel 3 die oberste einer Liga.</div>';
 }
 function leagueMenuHtml(points) {
   return leagueStatusHtml(points) + leagueStagesHtml(points);
@@ -2067,7 +2074,7 @@ const RANKING_TABS = [
   ['leagues','💎 Liga-Stufen'],
 ];
 function rankingHint(tab) {
-  if (tab === 'ladder') return 'Die Punktewertung startet bei 50 Punkten in Bronze 3 und zählt nur gegen andere Spieler: Sieg +10 bis +16, 2. Platz 0 bis +6, Vorletzter 0 bis −6, Letzter −10 bis −16 (je nach Spielerzahl, Gleichstand gemittelt). Ligen aufsteigend: 🥉 Bronze, 🥈 Silber, 🥇 Gold, 💎 Diamant, 🌑 Obsidian – je Liga Staffel 1 (unterste) bis 3 (oberste), jede Staffel nur 25 Punkte, ein Aufstieg geht also in wenigen Spielen. Obsidian 3 gibt es ab 350 Punkten. Alle Stufen und Grenzen stehen im Reiter „💎 Liga-Stufen“. EP und Level stehen hinter dem Namen. Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.';
+  if (tab === 'ladder') return 'Die Punktewertung startet bei 20 Punkten in Bronze 3 und zählt nur gegen andere Spieler: Sieg +6 bis +10, 2. Platz 0 bis +4, Vorletzter 0 bis −4, Letzter −6 bis −10 (je nach Spielerzahl, Gleichstand gemittelt). Ligen aufsteigend: 🥉 Bronze, 🥈 Silber, 🥇 Gold, 💎 Diamant, 🌑 Obsidian – je Liga Staffel 1 (unterste) bis 3 (oberste). Die Stufen sind entzerrt: unten kleine Abstände, nach oben größer (Bronze 10, Silber 15, Gold 20, Diamant 30, Obsidian 40 Punkte je Staffel), unten geht ein Aufstieg also schnell, oben wird es anspruchsvoll. Obsidian 3 gibt es ab 305 Punkten. Alle Stufen und Grenzen stehen im Reiter „💎 Liga-Stufen“. EP und Level stehen hinter dem Namen. Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.';
   if (tab === 'daily') return 'Jeden Tag dasselbe Spiel für alle – dein bestes Ergebnis des Tages zählt. Als Gast spielst du ohne Wertung. Bots und Gäste stehen nicht in der Liste.';
   if (tab === 'leagues') return 'Deine aktuelle Stufe ist oben an deinem Stand und in der Liste markiert. Aufstieg und Abstieg werden am Spielende in der Punkte-Tabelle angezeigt.';
   return 'Bot-Punkte gibt es für gewonnene Spiele (Platz 1): 100 Basis + 20 je Spieler über 3 + 5 je Runde + Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100) + Vorsprung-Bonus bis 50. Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.';
@@ -2140,7 +2147,7 @@ async function rankingMenu(tab) {
   el.innerHTML = `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Quote</th></tr>
     ${list.map((r,i)=>`<tr class="${r.id===me.id?'own-row':''}">
       <td>${i+1}</td>
-      <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small', r.avatarImg)}<span>${esc(displayName(r, { own:r.id===me.id }))}${leagueBadge(r)}<br><small>${r.xp || 0} EP${tab === 'ladder' ? '' : ' · ' + (r.ladderPoints ?? 50) + ' Punkte'}</small></span></td>
+      <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small', r.avatarImg)}<span>${esc(displayName(r, { own:r.id===me.id }))}${leagueBadge(r)}<br><small>${r.xp || 0} EP${tab === 'ladder' ? '' : ' · ' + (r.ladderPoints ?? 20) + ' Punkte'}</small></span></td>
       <td><b>${r.points}</b></td><td>${r.wins}</td><td>${r.games}</td><td>${r.winRate}%</td></tr>`).join('')}
     </table>`;
 }
@@ -2601,7 +2608,7 @@ function badge(p) {
 function playerBox(p) { // Lobby-Kacheln
   return `<div class="player">${p.claimed ? playerAvatarHtml(p,'lobby') : ''}
     <div class="pname">${esc(displayName(p))}${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</div>
-    <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast · ohne EP/Punkte' : p.isBot ? 'Bot' : (p.ladderPoints ?? 50) + ' Punkte' + (p.league ? ' · ' + p.league.icon + ' ' + p.league.label : '')) : 'frei – Bot füllt auf'}</div></div>`;
+    <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast · ohne EP/Punkte' : p.isBot ? 'Bot' : (p.ladderPoints ?? 20) + ' Punkte' + (p.league ? ' · ' + p.league.icon + ' ' + p.league.label : '')) : 'frei – Bot füllt auf'}</div></div>`;
 }
 // ---------- Tutorial-Einblendungen ----------
 // Kleine Erklärungen, jede einmal pro Tutorial, wegklickbar.

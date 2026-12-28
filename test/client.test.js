@@ -129,8 +129,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v66'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=66') && swJs.includes('/style.css?v=66'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v67'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=67') && swJs.includes('/style.css?v=67'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -542,13 +542,13 @@ const lctx = { esc:s => String(s) };
 vm.runInNewContext(lgSrc[0].replace(/function leagueBadge[\s\S]*$/, '')
   + '; this.lfp = leagueForPoints;', lctx);
 assert.strictEqual(lctx.lfp(0).label, 'Bronze 1');
-assert.strictEqual(lctx.lfp(25).label, 'Bronze 2');
-assert.strictEqual(lctx.lfp(50).label, 'Bronze 3');
-assert.strictEqual(lctx.lfp(75).label, 'Silber 1');
-assert.strictEqual(lctx.lfp(150).label, 'Gold 1');
-assert.strictEqual(lctx.lfp(225).label, 'Diamant 1');
-assert.strictEqual(lctx.lfp(350).label, 'Obsidian 3');
-assert.strictEqual(lctx.lfp(350).icon, '🌑');
+assert.strictEqual(lctx.lfp(10).label, 'Bronze 2');
+assert.strictEqual(lctx.lfp(20).label, 'Bronze 3');
+assert.strictEqual(lctx.lfp(30).label, 'Silber 1');
+assert.strictEqual(lctx.lfp(75).label, 'Gold 1');
+assert.strictEqual(lctx.lfp(135).label, 'Diamant 1');
+assert.strictEqual(lctx.lfp(305).label, 'Obsidian 3');
+assert.strictEqual(lctx.lfp(305).icon, '🌑');
 console.log('OK Client: Liga-System Bronze bis Obsidian, Staffeln 1-3');
 
 // Hauptmenü-Layout: Nur Banner oben unter der Online-Leiste, alles ab
@@ -566,8 +566,8 @@ console.log('OK Client: Hauptmenü Banner oben, Buttons unten');
 // Liga-Anzeige: nirgends „Ladder <Zahl>“, nur „<Zahl> Punkte“ + Liga-Badge.
 for (const bad of ['Ladder ${', "'Ladder ' +", '· Ladder ', 'Ladder-Punkte', 'Ladderpunkte', '⚔️ Ladder:'])
   assert.ok(!appJs.includes(bad), `alte Ladder-Anzeige noch da: ${bad}`);
-for (const good of ['${p.ladderPoints ?? 50} Punkte', '${ladder.points} Punkte',
-  "(p.ladderPoints ?? 50) + ' Punkte'", '${a.ladder.pointsAfter} Punkte'])
+for (const good of ['${p.ladderPoints ?? 20} Punkte', '${ladder.points} Punkte',
+  "(p.ladderPoints ?? 20) + ' Punkte'", '${a.ladder.pointsAfter} Punkte'])
   assert.ok(appJs.includes(good), `Punkte-Anzeige fehlt: ${good}`);
 console.log('OK Client: Punkte-Anzeige statt Ladder-Zahl');
 
@@ -602,13 +602,17 @@ assert.strictEqual(stages.length, 15, 'Liga-Menü braucht 15 Stufen');
 assert.strictEqual(stages[0].label, 'Bronze 1');
 assert.strictEqual(stages[0].from, 0, 'Bronze 1 ab 0 Punkten');
 assert.strictEqual(stages[2].label, 'Bronze 3');
-assert.strictEqual(stages[2].from, 50, 'Bronze 3 ab 50 Punkten (Start)');
+assert.strictEqual(stages[2].from, 20, 'Bronze 3 ab 20 Punkten (Start)');
 assert.strictEqual(stages[3].label, 'Silber 1');
-assert.strictEqual(stages[3].from, 75, 'Silber 1 ab 75 Punkten');
+assert.strictEqual(stages[3].from, 30, 'Silber 1 ab 30 Punkten');
 assert.strictEqual(stages[14].label, 'Obsidian 3');
-assert.strictEqual(stages[14].from, 350, 'Obsidian 3 ab 350 Punkten');
-assert.strictEqual(mctx.lfp(50).minPoints, 50, 'Bronze-3-Grenze (Abstiegs-Puffer) falsch');
-assert.strictEqual(mctx.lfp(62).pointsToNext, 13, 'Aufstiegs-Abstand falsch');
+assert.strictEqual(stages[14].from, 305, 'Obsidian 3 ab 305 Punkten');
+// Entzerrte Stufen: Grenzen-Abstände wachsen nach oben (10 < 15 < 20 < 30 < 40).
+const widths = stages.map((st, i) => i < 14 ? stages[i + 1].from - st.from : 40);
+assert.strictEqual(JSON.stringify(widths), JSON.stringify([10,10,10,15,15,15,20,20,20,30,30,30,40,40,40]),
+  'Stufen-Abstände müssen nach oben wachsen');
+assert.strictEqual(mctx.lfp(20).minPoints, 20, 'Bronze-3-Grenze (Abstiegs-Puffer) falsch');
+assert.strictEqual(mctx.lfp(25).pointsToNext, 5, 'Aufstiegs-Abstand falsch');
 for (const id of ['bronze', 'silber', 'gold', 'diamant', 'obsidian']) {
   const svg = mctx.logo(id);
   assert.ok(svg.includes('<svg') && svg.includes('league-logo'), `Liga-Logo fehlt: ${id}`);
