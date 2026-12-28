@@ -1168,6 +1168,7 @@ function startPresence() {
 }
 // ---------- Hauptmenü-Lobby: Online-Zähler, Chat, alle Profile ----------
 let lobbyTimer = null, lobbyChatTimer = null, lobbyTab = 'chat', lobbyCache = null;
+let lobbyListTab = 'online'; // Spielerliste: 'online' oder 'all' – nie beides zugleich
 function lobbyProfileQuery() {
   return hasProfile() ? '?profileId=' + encodeURIComponent(getProfile().id) : '';
 }
@@ -1245,17 +1246,21 @@ function renderLobbyModal(data) {
     if (nearBottom || !chatList.dataset.ready) chatList.scrollTop = chatList.scrollHeight;
     chatList.dataset.ready = '1';
   }
+  document.querySelectorAll('[data-lobby-list]').forEach(b =>
+    b.classList.toggle('sel', b.dataset.lobbyList === lobbyListTab));
   const profileList = $('#lobby-profile-list');
-  if (profileList) {
+  if (profileList && lobbyListTab === 'online') {
+    // Nur eine Liste: wer gerade online ist (inkl. Gäste).
     const onlinePeople = data.onlinePeople || [];
-    const onlineHtml = `<h3 class="menu-subheading">Gerade online (${onlinePeople.length})</h3>`
+    profileList.innerHTML = `<h3 class="menu-subheading">Gerade online (${onlinePeople.length})</h3>`
       + (onlinePeople.length ? onlinePeople.map(p => `
       <div class="friend-row lobby-profile-row">${p.guest ? '<span class="avatar small">👤</span>' : avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
         <span class="friend-name"><span class="online-dot on"></span><b>${esc(p.guest ? 'Gast (ohne Profil)' : displayName(p, { own:p.own }))}</b>
         <br><small>Online</small></span>${p.own ? '<span class="chip">DU</span>' : ''}</div>`).join('')
-        : '<div class="hint lobby-empty">Gerade ist niemand online.</div>')
-      + '<h3 class="menu-subheading">Alle Profile</h3>';
-    profileList.innerHTML = onlineHtml + (data.profiles.length ? data.profiles.map(p => `
+        : '<div class="hint lobby-empty">Gerade ist niemand online.</div>');
+  } else if (profileList) {
+    // Nur eine Liste: alle angelegten Profile.
+    profileList.innerHTML = '<h3 class="menu-subheading">Alle Profile</h3>' + (data.profiles.length ? data.profiles.map(p => `
       <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
         <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p, { own:p.own }))}</b>
         <br><small>${p.online ? 'Online' : 'Offline'} · Ladder ${p.ladderPoints ?? 1000}</small></span>
@@ -1265,7 +1270,8 @@ function renderLobbyModal(data) {
               <button class="btn slim secondary" data-lobby-remove="${esc(p.id)}">Entfernen</button>`
           : `<button class="btn slim" data-lobby-add="${esc(p.id)}">➕ Freund</button>`}
       </div>`).join('')
-      : '<div class="hint lobby-empty">Noch keine Profile angelegt.</div>');
+      : '<div class="hint lobby-empty">Noch keine Profile angelegt.</div>')
+      + '<div class="hint">Alle angelegten Profile im Spiel. Grün heißt: gerade online.</div>';
     bindLobbyProfileActions();
   }
 }
@@ -1330,14 +1336,22 @@ function openLobby(tab = 'chat') {
            <button type="button" class="btn slim" id="lobby-create-profile">👤 Profil anlegen</button>`}
     </div>
     <div id="lobby-profiles-pane" class="hidden">
-      <div class="lobby-profile-list" id="lobby-profile-list"><div class="hint">Lade Profile …</div></div>
-      <div class="hint">Alle angelegten Profile im Spiel. Grün heißt: gerade online.</div>
+      <div class="lobby-tabs lobby-list-tabs">
+        <button type="button" class="ranking-tab" data-lobby-list="online">🟢 Gerade online</button>
+        <button type="button" class="ranking-tab" data-lobby-list="all">👥 Alle Profile</button>
+      </div>
+      <div class="lobby-profile-list" id="lobby-profile-list"><div class="hint">Lade Spieler …</div></div>
     </div>
     <div class="err" id="lobby-error"></div>
     <button type="button" class="btn secondary" onclick="closeModal()">Schließen</button>
   </div>`, 'lobby-modal');
   document.querySelectorAll('[data-lobby-tab]').forEach(b => b.onclick = () => {
     lobbyTab = b.dataset.lobbyTab;
+    if (lobbyCache) renderLobbyModal(lobbyCache);
+    refreshLobbyModal();
+  });
+  document.querySelectorAll('[data-lobby-list]').forEach(b => b.onclick = () => {
+    lobbyListTab = b.dataset.lobbyList === 'all' ? 'all' : 'online';
     if (lobbyCache) renderLobbyModal(lobbyCache);
     refreshLobbyModal();
   });
@@ -1494,7 +1508,7 @@ function portalToSetup(btn) {
 }
 function mainMenu() {
   clearInterval(pollTimer); pollTimer = null;
-  app.className = 'home'; document.body.className = 'menu-bg';
+  app.className = 'home menu-top'; document.body.className = 'menu-bg';
   applyReduceMotion();
   app.innerHTML = `
     <div class="main-menu">

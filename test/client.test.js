@@ -129,8 +129,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v56'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=56') && swJs.includes('/style.css?v=56'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v58'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=58') && swJs.includes('/style.css?v=58'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -341,6 +341,25 @@ for (const marker of ['.lobby-box{', '.lobby-stats b{', '.modal-box.lobby-modal'
   assert.ok(css.includes(marker), `Lobby-CSS fehlt: ${marker}`);
 console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Liste');
 
+// Lobby-Spielerliste: nur EINE Liste, per Knopf zwischen „Gerade online“
+// und „Alle Profile“ umschaltbar – nicht beides übereinander.
+{
+  for (const marker of ["let lobbyListTab = 'online'", 'data-lobby-list="online"',
+    'data-lobby-list="all"', '🟢 Gerade online', 'lobby-list-tabs',
+    "b.dataset.lobbyList === lobbyListTab",
+    "lobbyListTab = b.dataset.lobbyList === 'all' ? 'all' : 'online'",
+    "lobbyListTab === 'online'"])
+    assert.ok(appJs.includes(marker), `Lobby-Umschalter-Marker fehlt: ${marker}`);
+  const renderAt = appJs.indexOf('function renderLobbyModal(data)');
+  const renderSrc = appJs.slice(renderAt, appJs.indexOf('function bindLobbyProfileActions()', renderAt));
+  assert.ok(renderSrc.includes("Gerade online (${onlinePeople.length})")
+    && renderSrc.includes("'<h3 class=\"menu-subheading\">Alle Profile</h3>'"),
+    'Beide Listen-Überschriften fehlen im Render-Code');
+  assert.ok(!renderSrc.includes("onlineHtml"),
+    'Online- und Profil-Liste werden noch gestapelt gerendert');
+  console.log('OK Client: Lobby-Liste umschaltbar, nur eine Liste sichtbar');
+}
+
 // Hauptmenü: Statusleiste fest am oberen Bildschirmrand, volle Breite
 // ohne Rechts-Überstand; Startbutton brennt nur in sich selbst.
 {
@@ -383,6 +402,28 @@ console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Lis
   assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', 'portal-start.webp')),
     'Portal-Bild fehlt in public/');
   console.log('OK Client: Statusleiste bündig oben, Zauberer-Feuer nur im Startbutton');
+}
+
+// Hauptmenü testweise: Banner direkt unter der fixierten Leiste als
+// erstes Element – das Hauptmenü dockt oben an statt am Bildschirmende.
+{
+  const menuAt = appJs.indexOf('function mainMenu()');
+  const menuEnd = appJs.indexOf('function profileMenu()', menuAt);
+  const menuSrc = appJs.slice(menuAt, menuEnd);
+  assert.ok(menuSrc.includes("app.className = 'home menu-top'"),
+    'Hauptmenü setzt die Oben-Klasse nicht');
+  const stripAt = menuSrc.indexOf('lobby-box lobby-strip');
+  const bannerAt = menuSrc.indexOf('${bannerHtml(false)}');
+  assert.ok(stripAt >= 0 && bannerAt > stripAt,
+    'Banner ist im Hauptmenü nicht das erste Element nach der Leiste');
+  assert.ok(menuSrc.indexOf('id="invite-box"') > bannerAt
+    && menuSrc.indexOf('id="menu-play"') > bannerAt,
+    'Banner steht nicht vor Einladungs-Box und Startbutton');
+  assert.ok(css.includes('#app.home.menu-top{justify-content:flex-start}'),
+    'CSS für oben angedocktes Hauptmenü fehlt');
+  assert.ok(css.includes('.main-menu .menu-banner{margin:4px 0 10px;'),
+    'Banner-Abstand im Hauptmenü fehlt');
+  console.log('OK Client: Banner direkt unter der Spieler-online-Leiste');
 }
 
 
