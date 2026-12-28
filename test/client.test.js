@@ -129,7 +129,7 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v36'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v37'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
@@ -156,3 +156,18 @@ const hb = appJs.match(/function handleBackButton\(\) \{[\s\S]*?\n\}/);
 assert.ok(hb && hb[0].trimEnd().endsWith('pushBackGuard();\n}'),
   'handleBackButton legt den Wächter nicht wieder obendrauf');
 console.log('OK Client: Handy-Zurück abgefangen (Dialog/Ebene/Hinweis)');
+
+// QR-Scanner im Hauptmenü + Install-Button nur im Browser
+for (const marker of ['📷 QR-Code scannen', 'id="menu-scan"', 'function openQrScanner',
+  'function stopQrScanner', 'function qrTableIdFromText', 'BarcodeDetector',
+  'getUserMedia', 'facingMode', '/jsqr.js', 'window.jsQR',
+  'Kamera-Berechtigung abgelehnt', 'kein Shadowtrick-Einladungscode',
+  'ShadowtrickApp', "matchMedia('(display-mode: standalone)')",
+  'navigator.standalone', 'btn.remove()',
+  "isStandaloneApp() ? '' : '<button"])
+  assert.ok(appJs.includes(marker), `Scanner/Install-Marker fehlt: ${marker}`);
+assert.ok(!appJs.includes('✓ App ist installiert'),
+  'Install-Button darf in der App nicht mehr als „installiert“ stehen');
+assert.ok(swJs.includes('/jsqr.js'), 'jsQR nicht im SW-Cache');
+assert.ok(css.includes('.qr-box') && css.includes('.qr-frame'), 'Scanner-Stil fehlt');
+console.log('OK Client: QR-Scanner, Install-Button nur im Browser');

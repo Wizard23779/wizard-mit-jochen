@@ -126,20 +126,20 @@ function modeText(s) {
 let deferredInstallPrompt = null;
 let appInstalled = false;
 function isStandaloneApp() {
+  // Installierte App erkennen: PWA standalone, iOS Home-Bildschirm oder
+  // unsere APK-Hülle (setzt „ShadowtrickApp“ in den User-Agent).
   return appInstalled
-    || (window.matchMedia && matchMedia('(display-mode: standalone)').matches)
+    || /ShadowtrickApp/.test(navigator.userAgent || '')
+    || (window.matchMedia && (matchMedia('(display-mode: standalone)').matches
+        || matchMedia('(display-mode: fullscreen)').matches))
     || navigator.standalone === true; // iPhone/iPad, vom Home-Bildschirm gestartet
 }
 function updateInstallButton() {
   const btn = $('#install-app');
   if (!btn) return;
-  if (isStandaloneApp()) {
-    btn.textContent = '✓ App ist installiert';
-    btn.disabled = true;
-  } else {
-    btn.textContent = '📱 App installieren';
-    btn.disabled = false;
-  }
+  // Dennis: In der installierten App gar kein Install-Button mehr,
+  // der gehört nur in den Browser.
+  if (isStandaloneApp()) btn.remove();
 }
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault(); // eigenen Button im Hauptmenü anbieten statt Browser-Banner
@@ -185,6 +185,119 @@ async function installApp() {
     return;
   }
   showInstallHelp();
+}
+
+// ---------- QR-Code-Scanner (Einladungslink scannen) ----------
+// Kamera + BarcodeDetector, Fallback jsQR (wird erst beim Öffnen
+// nachgeladen). Gescannter Einladungslink (?t=…) führt direkt ins Spiel.
+let qrStream = null, qrTimer = null, qrBusy = false;
+function stopQrScanner() {
+  if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
+  if (qrStream) { qrStream.getTracks().forEach(t => t.stop()); qrStream = null; }
+  qrBusy = false;
+}
+function qrTableIdFromText(text) {
+  if (!text) return null;
+  const raw = String(text).trim();
+  try {
+    const u = new URL(raw);
+    const t = u.searchParams.get('t');
+    if (t && /^[A-Za-z0-9_-]{4,64}$/.test(t)) return t;
+  } catch { /* kein Link, evtl. nur die Tisch-ID */ }
+  const m = raw.match(/[?&]t=([A-Za-z0-9_-]{4,64})/);
+  if (m) return m[1];
+  if (/^[A-Za-z0-9_-]{4,64}$/.test(raw)) return raw;
+  return null;
+}
+function loadJsQr() {
+  if (window.jsQR) return Promise.resolve(true);
+  return new Promise(resolve => {
+    const sc = document.createElement('script');
+    sc.src = '/jsqr.js';
+    sc.onload = () => resolve(!!window.jsQR);
+    sc.onerror = () => resolve(false);
+    document.head.appendChild(sc);
+  });
+}
+async function openQrScanner() {
+  modal(`<h3>📷 QR-Code scannen</h3>
+    <p>Halte die Kamera auf den Einladungs-QR-Code – du landest direkt im Spiel.</p>
+    <div class="qr-box"><video id="qr-video" playsinline muted></video>
+    <div class="qr-frame"></div></div>
+    <div class="hint" id="qr-status">Kamera wird gestartet …</div>
+    <button class="btn secondary" id="qr-close">Abbrechen</button>`, 'qr-modal');
+  const status = msg => { const el = $('#qr-status'); if (el) el.textContent = msg; };
+  $('#qr-close').onclick = () => closeModal();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    status('Keine Kamera verfügbar oder Seite nicht sicher (HTTPS nötig). Öffne den Einladungslink direkt oder scanne den Code mit der Kamera-App deines Handys.');
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } }, audio: false });
+  } catch (e) {
+    status(e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')
+      ? 'Kamera-Berechtigung abgelehnt. Erlaube den Kamera-Zugriff in den Browser-/App-Einstellungen und versuch es nochmal – oder öffne den Einladungslink direkt.'
+      : e && e.name === 'NotFoundError'
+        ? 'Keine Kamera gefunden. Öffne den Einladungslink direkt.'
+        : 'Kamera konnte nicht gestartet werden. Öffne den Einladungslink direkt.');
+    return;
+  }
+  if (!modalOpen || !$('#qr-video')) { stream.getTracks().forEach(t => t.stop()); return; }
+  qrStream = stream;
+  const video = $('#qr-video');
+  video.srcObject = stream;
+  try { await video.play(); } catch { /* Autoplay im Video-Tag, playsinline gesetzt */ }
+  status('QR-Code in den Rahmen halten …');
+  let detector = null;
+  if ('BarcodeDetector' in window) {
+    try { detector = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch { detector = null; }
+  }
+  if (!detector) await loadJsQr();
+  const canvas = document.createElement('canvas');
+  let lastBadHint = 0;
+  const onFound = text => {
+    const id = qrTableIdFromText(text);
+    if (!id) {
+      if (Date.now() - lastBadHint > 2500) {
+        lastBadHint = Date.now();
+        status('Das ist kein Shadowtrick-Einladungscode. Halte den Einladungs-QR-Code in den Rahmen.');
+      }
+      return;
+    }
+    stopQrScanner(); closeModal();
+    tableId = id;
+    token = localStorage.getItem('wiz-token-' + tableId);
+    state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
+    pushBackGuard('/?t=' + tableId);
+    startPolling();
+  };
+  qrTimer = setInterval(async () => {
+    if (qrBusy || !qrStream || video.readyState < 2) return;
+    qrBusy = true;
+    try {
+      if (detector) {
+        const codes = await detector.detect(video);
+        if (codes && codes.length) onFound(codes[0].rawValue);
+      } else if (window.jsQR) {
+        const w = video.videoWidth, h = video.videoHeight;
+        if (w && h) {
+          const scale = Math.min(1, 640 / Math.max(w, h));
+          canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+          if (code) onFound(code.data);
+        }
+      } else {
+        status('QR-Erkennung auf diesem Gerät nicht verfügbar. Öffne den Einladungslink direkt oder scanne den Code mit der Kamera-App deines Handys.');
+        stopQrScanner();
+      }
+    } catch { /* Einzelbild fehlgeschlagen, nächstes versuchen */ }
+    qrBusy = false;
+  }, 220);
 }
 
 // ---------- Hauptmenü / Setup / Optionen ----------
@@ -766,17 +879,20 @@ function mainMenu() {
       <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
       <div class="hint hidden" id="rejoin-hint"></div>
       <button class="btn main-btn primary" id="menu-play">▶ Spiel starten</button>
+      <button class="btn main-btn" id="menu-scan">📷 QR-Code scannen</button>
       <button class="btn main-btn" id="menu-tutorial">🎓 Tutorial spielen</button>
       <button class="btn main-btn" id="menu-rules">📖 Regeln</button>
       <button class="btn main-btn" id="menu-options">⚙ Optionen</button>
-      <button class="btn main-btn menu-install" id="install-app">📱 App installieren</button>
+      ${isStandaloneApp() ? '' : '<button class="btn main-btn menu-install" id="install-app">📱 App installieren</button>'}
       <div class="err" id="err"></div>
     </div>`;
   $('#menu-play').onclick = setupMenu;
+  $('#menu-scan').onclick = openQrScanner;
   $('#menu-tutorial').onclick = startTutorial;
   $('#menu-rules').onclick = showRules;
   $('#menu-options').onclick = optionsMenu;
-  $('#install-app').onclick = installApp;
+  const installBtn = $('#install-app');
+  if (installBtn) installBtn.onclick = installApp;
   bindMusicToggle();
   updateInstallButton();
   enterScreen('main');
@@ -1040,7 +1156,7 @@ async function showRules() {
     <button class="btn rules-close" onclick="closeModal()">Alles klar</button>`, 'rules-modal');
 }
 function modal(html, cls) { const m = $('#modal'); m.innerHTML = `<div class="modal-box ${cls||''}">${html}</div>`; m.classList.remove('hidden'); modalOpen = true; }
-window.closeModal = () => { $('#modal').classList.add('hidden'); modalOpen = false; };
+window.closeModal = () => { stopQrScanner(); $('#modal').classList.add('hidden'); modalOpen = false; };
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 // ---------- Polling / Ansagen ----------

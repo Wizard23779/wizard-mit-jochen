@@ -377,3 +377,11 @@ body.reduce-motion #tutorial-tip{animation:none!important}
   .screen-enter-forward,.screen-enter-back,.screen-enter-fade,
   .modal-box,#tutorial-tip{animation:none!important}
 }
+
+/* QR-Scanner */
+.qr-box{position:relative;margin:10px auto;max-width:340px;aspect-ratio:1;background:#000;
+  border:2px solid #e6c877;border-radius:14px;overflow:hidden}
+.qr-box video{width:100%;height:100%;object-fit:cover;display:block}
+.qr-frame{position:absolute;inset:16%;border:3px solid rgba(230,200,119,.9);border-radius:12px;
+  box-shadow:0 0 0 999px rgba(0,0,0,.35);pointer-events:none}
+.modal-box.qr-modal .hint{margin:8px 0}
