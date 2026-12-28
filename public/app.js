@@ -4,12 +4,12 @@ const app = $('#app');
 let CARDS = {};
 const SUIT_LABEL = { rot:'Rot', blau:'Blau', gruen:'Grün', gelb:'Gelb' };
 const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'];
-const SPECIAL_LABEL = { drache:'Drache', fee:'Fee', bombe:'Bombe', werwolf:'Werwolf', jongleur:'Jongleur', wolke:'Wolke', gestaltenwandler:'Gestaltenwandler', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
+const SPECIAL_LABEL = { drache:'Urwyrm', fee:'Irrlicht', bombe:'Berstkugel', werwolf:'Mondbestie', jongleur:'Klingentänzer', wolke:'Sturmwirbel', gestaltenwandler:'Doppelgänger', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
 const MODES = {
-  basis: { label:'Basis', desc:'60 Karten · nur Magier & Gaukler', specials:[] },
-  jubilaeum: { label:'Jubiläum', desc:'67 Karten · 7 Sonderkarten', specials:SPECIALS.slice(0,7) },
-  dennis: { label:'Großes Deck', desc:'72 Karten · 12 Sonderkarten', specials:SPECIALS.slice(0,12) },
-  custom: { label:'Eigene Auswahl', desc:'Sonderkarten selbst an-/abwählen', specials:null },
+  basis: { label:'Grunddeck', desc:'60 Karten · nur Magier & Gaukler', specials:[] },
+  jubilaeum: { label:'Schattenpakt', desc:'67 Karten · 7 Sonderkarten', specials:SPECIALS.slice(0,7) },
+  dennis: { label:'Das Große Ritual', desc:'72 Karten · 12 Sonderkarten', specials:SPECIALS.slice(0,12) },
+  custom: { label:'Eigene Mischung', desc:'Sonderkarten selbst an-/abwählen', specials:null },
 };
 let tableId = new URLSearchParams(location.search).get('t');
 let token = tableId ? localStorage.getItem('wiz-token-' + tableId) : null;
@@ -69,21 +69,21 @@ function shouldApplyPoll(seq, latestSeq, version, appliedVersion) {
 }
 let modalOpen = false; // für Handy-Zurück: erst Dialog schließen, nicht Spiel verlassen
 const CARD_INFO = {
-  zauberer:'Magier: gewinnt fast jeden Stich. Nur ein früher gespielter Magier oder der Drache schlägt ihn.',
+  zauberer:'Magier: gewinnt fast jeden Stich. Nur ein früher gespielter Magier oder der Urwyrm schlägt ihn.',
   narr:'Gaukler: verliert fast jeden Stich. Nur wenn alle Gaukler spielen, gewinnt der erste.',
-  drache:'Drache: höchste Karte, schlägt sogar Magier. Nur die Fee schlägt ihn.',
-  fee:'Fee: niedrigste Karte, verliert alles – außer gegen den Drachen, den sie schlägt.',
-  bombe:'Bombe: sprengt den Stich, niemand bekommt ihn.',
-  werwolf:'Werwolf: tauscht zu Rundenbeginn mit der Trumpfkarte, Besitzer bestimmt den Trumpf.',
-  jongleur:'Jongleur: Wert 7½, Farbe beim Spielen wählen. Danach gibt jeder eine Karte nach links.',
-  wolke:'Wolke: Wert 9½, Farbe beim Spielen wählen. Wer den Stich mit der Wolke gewinnt, muss seine Vorhersage um 1 ändern.',
-  gestaltenwandler:'Gestaltenwandler: beim Spielen als Magier oder Gaukler ansagen.',
+  drache:'Urwyrm: höchste Karte, schlägt sogar Magier. Nur das Irrlicht schlägt ihn.',
+  fee:'Irrlicht: niedrigste Karte, verliert alles – außer gegen den Urwyrm, den es schlägt.',
+  bombe:'Berstkugel: sprengt den Stich, niemand bekommt ihn.',
+  werwolf:'Mondbestie: tauscht zu Rundenbeginn mit der Trumpfkarte, Besitzer bestimmt den Trumpf.',
+  jongleur:'Klingentänzer: Wert 7½, Farbe beim Spielen wählen. Danach gibt jeder eine Karte nach links.',
+  wolke:'Sturmwirbel: Wert 9½, Farbe beim Spielen wählen. Wer den Stich mit dem Sturmwirbel gewinnt, muss seine Vorhersage um 1 ändern.',
+  gestaltenwandler:'Doppelgänger: beim Spielen als Magier oder Gaukler ansagen.',
   bannkreis:'Bannkreis: zählt als 3 in Trumpf, ohne Trumpf als 3 in der aufgespielten Farbe, und zerstört Magier und Sonderkarten im Stich (außer Farbwechsel).',
   umkehr:'Umkehr: der erste Gaukler im Stich gewinnt alles.',
   farbwechsel:'Farbwechsel: neue Trumpffarbe bestimmen, gilt sofort und rückwirkend.',
   nebel:'Nebel: der Stich bleibt liegen, wer den nächsten gewinnt, bekommt beide.',
   dieb:'Dieb: zählt als 7 in Trumpf, ohne Trumpf als 7 in der aufgespielten Farbe, dazu eine Handkarte mit einem Mitspieler tauschen.',
-  fluchweberin:'Fluchweberin: verflucht den Stich – die niedrigste Zahlenkarte gewinnt (Magier/Drache bleiben unberührt).',
+  fluchweberin:'Fluchweberin: verflucht den Stich – die niedrigste Zahlenkarte gewinnt (Magier/Urwyrm bleiben unberührt).',
   bluttrinker:'Bluttrinker: zählt als 8 in Trumpf, ohne Trumpf als 8 in der aufgespielten Farbe. Gewinnt ein anderer den Stich, saugt er ihm einen Stich ab.',
 };
 function cardInfo(id) {
@@ -93,7 +93,13 @@ function cardInfo(id) {
 }
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const cardImg = id => `/cards/${id.replace(/-narr$/,'-gaukler').replace(/-zauberer$/,'-magier').replace(/^sonder-gestaltenwandler$/,'sonder-gestaltenwandler-v2')}.webp`;
+// Umbenannte Sonderkarten haben neue Bilddateien (neue Namen im Motiv),
+// damit der Cache die alten Bilder nicht weiter ausliefert.
+const CARD_IMG_RENAMED = { 'sonder-drache':'sonder-drache-v2', 'sonder-fee':'sonder-fee-v2',
+  'sonder-bombe':'sonder-bombe-v2', 'sonder-werwolf':'sonder-werwolf-v2',
+  'sonder-jongleur':'sonder-jongleur-v2', 'sonder-wolke':'sonder-wolke-v2',
+  'sonder-gestaltenwandler':'sonder-gestaltenwandler-v3' };
+const cardImg = id => `/cards/${CARD_IMG_RENAMED[id] || id.replace(/-narr$/,'-gaukler').replace(/-zauberer$/,'-magier')}.webp`;
 function cardLabel(id) {
   const c = CARDS[id]; if (!c) return id;
   if (c.kind === 'suit') return `${SUIT_LABEL[c.suit]} ${c.value} (${c.name})`;
@@ -352,25 +358,25 @@ function applyReduceMotion() {
 const AVATARS = [
   ['rot-zauberer','Feuermagier'],['blau-zauberer','Meermagier'],['gruen-zauberer','Waldmagier'],['gelb-zauberer','Sonnenmagier'],
   ['rot-narr','Feuergaukler'],['blau-narr','Meergaukler'],['gruen-narr','Waldgaukler'],['gelb-narr','Wüstengaukler'],
-  ['sonder-drache','Drache'],['sonder-fee','Fee'],['sonder-werwolf','Werwolf'],['sonder-dieb','Dieb'],
-  ['sonder-jongleur','Jongleur'],['sonder-gestaltenwandler','Gestaltenwandler'],['sonder-bannkreis','Bannkreis'],
+  ['sonder-drache','Urwyrm'],['sonder-fee','Irrlicht'],['sonder-werwolf','Mondbestie'],['sonder-dieb','Dieb'],
+  ['sonder-jongleur','Klingentänzer'],['sonder-gestaltenwandler','Doppelgänger'],['sonder-bannkreis','Bannkreis'],
   ['sonder-umkehr','Umkehr'],['sonder-fluchweberin','Fluchweberin'],['sonder-bluttrinker','Bluttrinker'],
   ['rot-13','Phönix'],['blau-13','Leviathan'],['gruen-13','Baumriese'],['gelb-13','Riesenadler'],
 ];
 const PROFILE_TITLES = ['Schattenwanderer','Bannkreis-Novize','Stichjäger','Nebelkind',
   'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke'];
-const UNLOCK_TITLES = ['Erster Sieger','Präzisionsmagier','Bombenleger','Drachentöter','Bannbrecher','Tagesheld','Turniermeister',
+const UNLOCK_TITLES = ['Erster Sieger','Präzisionsmagier','Sprengmeister','Urwyrmtöter','Bannbrecher','Tagesheld','Turniermeister',
   'Feuerlauf','Unaufhaltsamer','Schattensturm','Pechvogel','Grabwanderer','Untoter','Schattenkönig','Herr der Schatten',
   'Menschenjäger','Duellmeister','Meisterbrecher','Großmagier-Schreck','Ansage-Orakel','Schicksalsleser','Stammgast','Burgherr'];
 const CARD_BACKS = [
-  ['standard','Shadowtrick','/cards/rueckseite-shadowtrick.webp'],['drache','Drachen-Schwarz','/cards/rueck-drachen-schwarz.webp'],
-  ['fee','Fee-Silber','/cards/rueck-fee-silber.webp'],['werwolf','Werwolf-Mond','/cards/rueck-werwolf-mond.webp'],
+  ['standard','Shadowtrick','/cards/rueckseite-shadowtrick.webp'],['drache','Urwyrm-Schwarz','/cards/rueck-drachen-schwarz.webp'],
+  ['fee','Irrlicht-Silber','/cards/rueck-fee-silber.webp'],['werwolf','Mondbestie-Mond','/cards/rueck-werwolf-mond.webp'],
   ['bannkreis','Bannkreis-Gold','/cards/rueck-bannkreis-gold.webp'],['phoenix','Glut','/cards/rueck-glut.webp'],
   ['leviathan','Tiefsee','/cards/rueck-tiefsee.webp'],['baumriese','Wald','/cards/rueck-wald.webp'],
   ['riesenadler','Wüste','/cards/rueck-wueste.webp']];
 const cardBackImg = id => (CARD_BACKS.find(x=>x[0]===id)||CARD_BACKS[0])[2];
 const EMOTES = [['gl','🍀','Viel Glück!'],['stark','💪','Stark!'],['aua','😖','Aua!'],['haha','😂','Haha!'],
-  ['denk','🤔','Hmm …'],['wow','😲','Wow!'],['drache','🐉','Drache!'],['nebel','🌫️','Nebel!'],
+  ['denk','🤔','Hmm …'],['wow','😲','Wow!'],['drache','🐉','Urwyrm!'],['nebel','🌫️','Nebel!'],
   ['prost','🍺','Prost!'],['gg','🤝','Gutes Spiel!'],['knapp','😅','Knapp!'],['rache','😈','Rache!']];
 const PROFILE_COLORS = ['#e6c877','#e0664f','#7a9cc6','#8fd0a8','#b48ce0','#e8e3d5'];
 function getProfile() {
@@ -1510,7 +1516,7 @@ async function achievementsMenu() {
 async function dailyMenu() {
   const prof = getProfile();
   menuShell('📅 Tägliche Herausforderung', `
-    <p>Jeden Tag dasselbe Spiel für alle: 4 Spieler, Großes Deck, 8 Runden, Aufsteiger-Bots, gleiche Kartenverteilung (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung).</p>
+    <p>Jeden Tag dasselbe Spiel für alle: 4 Spieler, Das Große Ritual, 8 Runden, Aufsteiger-Bots, gleiche Kartenverteilung (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung).</p>
     <button class="btn primary" id="daily-start">▶ Tages-Challenge spielen</button>
     <h3 class="menu-subheading">🏆 Tages-Rangliste</h3><div id="daily-list"><div class="hint">Lade …</div></div>
     <div class="err" id="err"></div>`);
@@ -2284,7 +2290,7 @@ function setupMenu() {
       <label class="chk plusminus-row"><input type="checkbox" id="einfarbig" ${localStorage.getItem('wiz-einfarbig')==='1'?'checked':''}>
         Einfarben-Fluch (alle Zahlenkarten eine Farbe, nur Wert zählt)</label>
       <label class="chk plusminus-row"><input type="checkbox" id="grossmagier" ${localStorage.getItem('wiz-grossmagier')==='1'?'checked':''}>
-        Großmagier-Modus (Magier schlägt sogar den Drachen)</label>
+        Großmagier-Modus (Magier schlägt sogar den Urwyrm)</label>
       <label>Kartenset / Spielmodus</label>
       <div class="mode-grid">${Object.entries(MODES).map(([k,m])=>`
         <button type="button" class="mode-btn ${k===mode?'sel':''}" data-mode="${k}">
@@ -2416,6 +2422,22 @@ async function showRules() {
   }
   modal(`<div class="rules">${rulesHtml}</div>
     <button class="btn rules-close" onclick="closeModal()">Alles klar</button>`, 'rules-modal');
+  wireRulesTabs();
+}
+// Anleitung: Reiter oben zeigen immer nur einen Abschnitt (Spielprinzip,
+// Karten, Modi, Menü & App, Liga & Profil) statt endlosem Scrollen.
+function wireRulesTabs() {
+  const tabs = [...document.querySelectorAll('.rules-tab')];
+  const sections = [...document.querySelectorAll('.rules-section')];
+  if (!tabs.length || !sections.length) return;
+  const show = key => {
+    tabs.forEach(b => b.classList.toggle('sel', b.dataset.rulesTab === key));
+    sections.forEach(s => s.classList.toggle('hidden', s.dataset.rulesSection !== key));
+    const box = document.querySelector('.rules');
+    if (box) box.scrollTop = 0;
+  };
+  tabs.forEach(b => b.onclick = () => show(b.dataset.rulesTab));
+  show(tabs[0].dataset.rulesTab);
 }
 function modal(html, cls) { const m = $('#modal'); m.innerHTML = `<div class="modal-box ${cls||''}">${html}</div>`; m.classList.remove('hidden'); modalOpen = true; }
 window.closeModal = () => { stopQrScanner(); stopLobbyChat(); if (typeof stopSelfieCamera === 'function') stopSelfieCamera(); $('#modal').classList.add('hidden'); modalOpen = false; };
@@ -2720,14 +2742,14 @@ function trumpChoiceText() {
   const seat = state.pending.seat, me = state.mySeat;
   const name = displayName(state.players[seat]);
   if (state.pending.reason === 'werwolf')
-    return seat === me ? 'Du hast den Werwolf und bestimmst den Trumpf – oder kein Trumpf.'
-      : `${name} hat den Werwolf und bestimmt den Trumpf.`;
+    return seat === me ? 'Du hast die Mondbestie und bestimmst den Trumpf – oder kein Trumpf.'
+      : `${name} hat die Mondbestie und bestimmt den Trumpf.`;
   const c = CARDS[state.trumpCard];
   if (!c) return seat === me ? 'Du bestimmst den Trumpf!' : `${name} bestimmt den Trumpf …`;
   if (seat === me)
     return c.special === 'wolke'
-      ? 'Trumpfkarte ist die Wolke – als Geber bestimmst du die Trumpffarbe.'
-      : 'Trumpfkarte ist der Jongleur – als Geber bestimmst du die Trumpffarbe.';
+      ? 'Trumpfkarte ist der Sturmwirbel – als Geber bestimmst du die Trumpffarbe.'
+      : 'Trumpfkarte ist der Klingentänzer – als Geber bestimmst du die Trumpffarbe.';
   return `${name} bestimmt den Trumpf (${c.name} aufgedeckt).`;
 }
 function statusText() {
@@ -2753,8 +2775,8 @@ function statusText() {
       return state.current===state.leader ? `${displayName(cur)} spielt aus …` : `${displayName(cur)} legt … · ${leaderStatusText()}`;
     }
     case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${displayName(state.players[state.pending.seat])} tauscht eine Karte …`;
-    case 'wolkeChoice': return state.pending.seat===me ? 'Wolke! Du musst deine Vorhersage um 1 ändern.' : `${displayName(state.players[state.pending.seat])} muss seine Vorhersage um 1 ändern …`;
-    case 'jongleurPass': return 'Jongleur! Jeder gibt eine Karte nach links.';
+    case 'wolkeChoice': return state.pending.seat===me ? 'Sturmwirbel! Du musst deine Vorhersage um 1 ändern.' : `${displayName(state.players[state.pending.seat])} muss seine Vorhersage um 1 ändern …`;
+    case 'jongleurPass': return 'Klingentänzer! Jeder gibt eine Karte nach links.';
     case 'trickPause': return 'Stich liegt – kurz gucken …';
     case 'trickEnd': {
       const next = state.lastTrick && state.players[state.lastTrick.leader];

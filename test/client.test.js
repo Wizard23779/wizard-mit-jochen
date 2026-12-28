@@ -43,6 +43,35 @@ assert.ok(anleitungHtml.includes('<strong>Standard</strong> (Ansagen nacheinande
 assert.ok(!anleitungHtml.includes('<strong>Offen</strong>'), 'Anleitung: alter Offen-Modusname noch da');
 console.log('OK Client: Ansage-Modus „Standard – Ansagen nacheinander“');
 
+// Anleitung neu strukturiert: Reiter oben, Spielprinzip zuerst, Menü-/App-
+// Inhalte ans Ende, alter Eigenwerbungs-Absatz gelöscht, kein Wizard-Name.
+{
+  const html = anleitungHtml;
+  for (const gone of ['Diese Anleitung ist in eigenen Worten', 'eigene Schöpfungen für dieses Spiel',
+    'So startet ein Spiel (App-Menü erklärt)', 'Wizard'])
+    assert.ok(!html.includes(gone), `Anleitung: alter Inhalt noch da: ${gone}`);
+  for (const tab of ['spielprinzip', 'karten', 'modi', 'app', 'liga']) {
+    assert.ok(html.includes(`data-rules-tab="${tab}"`), `Anleitung: Reiter fehlt: ${tab}`);
+    assert.ok(html.includes(`data-rules-section="${tab}"`), `Anleitung: Abschnitt fehlt: ${tab}`);
+  }
+  for (const marker of ['class="rules-nav"', 'class="rules-tab sel"'])
+    assert.ok(html.includes(marker), `Anleitung: Nav-Marker fehlt: ${marker}`);
+  // Reihenfolge: Spielprinzip (Ziel/Ablauf) vor Karten, Modi erst danach,
+  // Menü & App und Liga & Profil ganz hinten.
+  const iPrinzip = html.indexOf('data-rules-section="spielprinzip"');
+  const iKarten = html.indexOf('data-rules-section="karten"');
+  const iModi = html.indexOf('data-rules-section="modi"');
+  const iApp = html.indexOf('data-rules-section="app"');
+  const iLiga = html.indexOf('data-rules-section="liga"');
+  assert.ok(iPrinzip > -1 && iPrinzip < iKarten && iKarten < iModi && iModi < iApp && iApp < iLiga,
+    'Anleitung: Abschnitte in falscher Reihenfolge');
+  assert.ok(html.indexOf('Worum geht es?') < iKarten, 'Anleitung: Spielprinzip nicht zuerst');
+  assert.ok(appJs.includes('wireRulesTabs'), 'Anleitung: Reiter-Logik fehlt in app.js');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
+  assert.ok(css.includes('.rules-nav') && css.includes('.rules-tab'), 'Anleitung: Reiter-Stil fehlt');
+  console.log('OK Client: Anleitung mit Reitern, Spielprinzip zuerst, Absatz gelöscht');
+}
+
 // Tischkarten antippbar: Großansicht mit Besitzer + Spezialregel-Button
 for (const marker of ['data-zoom-card', 'hat gespielt', 'Stirn-Karte von', 'Trumpfkarte',
   'Spezialregel', 'special-rule-btn', 'bindZoomCards', 'Fluchweberin:', 'Bluttrinker:'])
@@ -138,8 +167,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v69'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=69') && swJs.includes('/style.css?v=69'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v70'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=70') && swJs.includes('/style.css?v=70'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -325,7 +354,7 @@ console.log('OK Client: Upload ohne Filter, Selfie mit Filter getrennt');
 
 // Neue eigene Kartenrücken-Designs statt echter Kartenmotive.
 for (const marker of ['rueck-drachen-schwarz.webp','rueck-bannkreis-gold.webp','rueck-glut.webp',
-  'rueck-tiefsee.webp','Drachen-Schwarz','Bannkreis-Gold'])
+  'rueck-tiefsee.webp','Urwyrm-Schwarz','Bannkreis-Gold'])
   assert.ok(appJs.includes(marker), `Kartenrücken-Marker fehlt: ${marker}`);
 for (const f of ['rueck-drachen-schwarz.webp','rueck-fee-silber.webp','rueck-werwolf-mond.webp',
   'rueck-bannkreis-gold.webp','rueck-glut.webp','rueck-tiefsee.webp','rueck-wald.webp','rueck-wueste.webp']) {
@@ -503,10 +532,10 @@ console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Lis
     '.main-menu{width:100%;max-width:100%;min-width:0;overflow-x:clip',
     '.portal-play{', "url('/portal-start.webp')",
     '.portal-play.burning{opacity:1!important;pointer-events:none;animation:portalButtonBurn .9s',
-    '.portal-play.burning::before{animation:wizardFlames .9s',
-    '.portal-play.burning::after{animation:wizardFlamesInner .9s',
+    '.portal-play.burning::before{animation:shadowFlames .9s',
+    '.portal-play.burning::after{animation:shadowFlamesInner .9s',
     'mix-blend-mode:screen',
-    '@keyframes wizardFlames', '@keyframes wizardFlamesInner',
+    '@keyframes shadowFlames', '@keyframes shadowFlamesInner',
     'body.reduce-motion .portal-play.burning', '.main-menu .btn.menu-close{'])
     assert.ok(css.includes(marker), `Statusleisten-/Flammen-CSS fehlt: ${marker}`);
   // Echtes Feuer statt buntem Zauberfeuer: Flammen/Glow nur in
@@ -661,3 +690,44 @@ for (const id of ['bronze', 'silber', 'gold', 'diamant', 'obsidian']) {
   assert.ok(svg.includes('<svg') && svg.includes('league-logo'), `Liga-Logo fehlt: ${id}`);
 }
 console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufstieg/Abstieg, Logos');
+
+// Umbenennungen (eigene Namen statt übernommener Vorbilder): Sonderkarten
+// Urwyrm, Irrlicht, Berstkugel, Mondbestie, Klingentänzer, Sturmwirbel,
+// Doppelgänger; Kartensets Grunddeck, Schattenpakt, Das Große Ritual,
+// Eigene Mischung. Interne Keys bleiben. Rechts-Sweep: keine fremden
+// Marken (Wizard, Amigo, Board Game Arena, Jubiläum) in sichtbaren Texten.
+{
+  const engineJs = fs.readFileSync(path.join(__dirname, '..', 'engine.js'), 'utf8');
+  const rankingJs = fs.readFileSync(path.join(__dirname, '..', 'ranking.js'), 'utf8');
+  const cardsJson = fs.readFileSync(path.join(__dirname, '..', 'public', 'cards.json'), 'utf8');
+  const labelPairs = ["drache:'Urwyrm'", "fee:'Irrlicht'", "bombe:'Berstkugel'",
+    "werwolf:'Mondbestie'", "jongleur:'Klingentänzer'", "wolke:'Sturmwirbel'",
+    "gestaltenwandler:'Doppelgänger'"];
+  for (const pair of labelPairs) {
+    assert.ok(engineJs.includes(pair), `Engine: neues Sonderkarten-Label fehlt: ${pair}`);
+    assert.ok(appJs.includes(pair), `Client: neues Sonderkarten-Label fehlt: ${pair}`);
+  }
+  for (const name of ['Urwyrm', 'Irrlicht', 'Berstkugel', 'Mondbestie', 'Klingentänzer', 'Sturmwirbel', 'Doppelgänger'])
+    assert.ok(cardsJson.includes(`"name": "${name}"`), `cards.json: neuer Kartenname fehlt: ${name}`);
+  for (const old of ['Drache', 'Fee', 'Bombe', 'Werwolf', 'Jongleur', 'Wolke', 'Gestaltenwandler'])
+    assert.ok(!cardsJson.includes(`"name": "${old}"`), `cards.json: alter Kartenname noch da: ${old}`);
+  for (const setLabel of ["label:'Grunddeck'", "label:'Schattenpakt'", "label:'Das Große Ritual'", "label:'Eigene Mischung'"]) {
+    assert.ok(engineJs.includes(setLabel), `Engine: neues Set-Label fehlt: ${setLabel}`);
+    assert.ok(appJs.includes(setLabel), `Client: neues Set-Label fehlt: ${setLabel}`);
+  }
+  const visible = appJs + engineJs + rankingJs + anleitungHtml + cardsJson;
+  for (const brand of ['Wizard', 'Amigo', 'Board Game Arena', 'Jubiläum', 'Großes Deck', 'Eigene Auswahl'])
+    assert.ok(!visible.includes(brand), `Rechts-Sweep: Altlast/Marke noch sichtbar: ${brand}`);
+  for (const old of ['Gestaltenwandler', 'Jongleur', 'Werwolf', 'Bombe', 'Wolke', 'Fee'])
+    assert.ok(!anleitungHtml.includes(old), `Anleitung: alter Sonderkarten-Name noch da: ${old}`);
+  // Kartenbilder der umbenannten Sonderkarten zeigen die neuen Namen und
+  // werden über neue Dateinamen ausgeliefert (Cache-Busting).
+  assert.ok(appJs.includes('CARD_IMG_RENAMED'), 'Client: Bild-Mapping für umbenannte Karten fehlt');
+  for (const f of ['sonder-drache-v2', 'sonder-fee-v2', 'sonder-bombe-v2', 'sonder-werwolf-v2',
+    'sonder-jongleur-v2', 'sonder-wolke-v2', 'sonder-gestaltenwandler-v3']) {
+    assert.ok(appJs.includes(`'${f}'`), `Client: neues Kartenbild nicht verdrahtet: ${f}`);
+    assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', 'cards', f + '.webp')),
+      `Client: neues Kartenbild fehlt: ${f}.webp`);
+  }
+  console.log('OK Client: eigene Karten-/Set-Namen, Rechts-Sweep ohne Marken/Altlasten');
+}

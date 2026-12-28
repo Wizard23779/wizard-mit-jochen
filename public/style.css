@@ -301,6 +301,9 @@ body.menu-bg label{font-size:15px;letter-spacing:.4px}
 .rules-table th,.rules-table td{border-bottom:1px solid #55431f;padding:6px;text-align:left;vertical-align:top}
 .rules-table th{color:#e6c877}
 .rules-close{flex:0 0 auto;margin:10px 0 2px}
+.rules-nav{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;gap:6px;padding:8px 0;background:#17100a;border-bottom:1px solid #55431f;margin-bottom:6px}
+.rules-tab{flex:1 1 30%;min-height:44px;padding:8px 6px;font-size:15px;font-weight:700;color:#cdb271;background:rgba(58,44,18,.45);border:1px solid #55431f;border-radius:10px;cursor:pointer}
+.rules-tab.sel{color:#17100a;background:#c9a44e;border-color:#e6c877}
 
 /* --- Pause + direkt gespielte Karte --- */
 .iconbtn.pause{color:#f7e3a1}
@@ -665,14 +668,14 @@ table.scores.score-table td.score-player{text-align:left}
   radial-gradient(ellipse 13% 52% at 69% 100%,rgba(255,176,66,.98),transparent 68%),
   radial-gradient(ellipse 12% 44% at 87% 100%,rgba(255,158,38,.95),transparent 68%)}
 .portal-play.burning{opacity:1!important;pointer-events:none;animation:portalButtonBurn .9s ease-out both}
-.portal-play.burning::before{animation:wizardFlames .9s ease-out both;will-change:transform,opacity}
-.portal-play.burning::after{animation:wizardFlamesInner .9s .05s ease-out both;will-change:transform,opacity}
+.portal-play.burning::before{animation:shadowFlames .9s ease-out both;will-change:transform,opacity}
+.portal-play.burning::after{animation:shadowFlamesInner .9s .05s ease-out both;will-change:transform,opacity}
 .portal-play.burning .portal-play-label{animation:portalLabelBurn .9s ease-out both;will-change:transform,opacity}
 @keyframes portalButtonBurn{
   0%{transform:scale(.985);box-shadow:0 10px 30px rgba(0,0,0,.75),0 0 10px rgba(255,110,25,.2)}
   45%{transform:scale(1.012);box-shadow:0 10px 30px rgba(0,0,0,.75),0 0 30px rgba(255,120,25,.55),inset 0 14px 22px rgba(12,6,2,.45)}
   100%{transform:scale(1);box-shadow:0 10px 30px rgba(0,0,0,.75),0 0 22px rgba(255,110,25,.4),inset 0 20px 26px rgba(12,6,2,.55)}}
-@keyframes wizardFlames{
+@keyframes shadowFlames{
   0%{opacity:0;transform:translateY(46%) scaleY(.42) skewX(-2deg)}
   16%{opacity:1;transform:translateY(18%) scaleY(.88) skewX(2deg)}
   32%{opacity:1;transform:translateY(6%) scaleY(1.04) skewX(-3deg)}
@@ -680,7 +683,7 @@ table.scores.score-table td.score-player{text-align:left}
   63%{opacity:.97;transform:translateY(-5%) scaleY(1.1) skewX(-1deg)}
   78%{opacity:.96;transform:translateY(-10%) scaleY(1.26) skewX(1deg)}
   100%{opacity:.72;transform:translateY(-18%) scaleY(1.34) skewX(-1deg)}}
-@keyframes wizardFlamesInner{
+@keyframes shadowFlamesInner{
   0%{opacity:0;transform:translateY(50%) scaleY(.36) skewX(2deg)}
   20%{opacity:1;transform:translateY(20%) scaleY(.86) skewX(-2deg)}
   38%{opacity:1;transform:translateY(9%) scaleY(1.02) skewX(3deg)}

@@ -24,7 +24,7 @@ const server = require('../server');
   assert.deepStrictEqual(v.specials, ['nebel','dieb']);
   const gv0 = await get(`/api/tables/${host.tableId}?token=${guest.token}`);
   assert.strictEqual(gv0.mySeat, 1, 'Gast hat eigenen Platz');
-  assert.strictEqual(gv0.modeLabel, 'Eigene Auswahl', 'Lobby zeigt Modus auch für Gast');
+  assert.strictEqual(gv0.modeLabel, 'Eigene Mischung', 'Lobby zeigt Modus auch für Gast');
   await post(`/api/tables/${host.tableId}/action`, { token:host.token, type:'start' });
   // Ansagen: wer dran ist und Mensch ist, sagt 0 (bzw. weicht aus); Bots laufen per Timer
   const tokens = { 0:host.token, 1:guest.token }; const humanBids = new Set();
@@ -50,7 +50,7 @@ const server = require('../server');
   assert.strictEqual(gv.players[1].hand.length, 1);
   assert.strictEqual(gv.players[0].hand.length, 0, 'fremde Hand geheim');
   // Statische Dateien + PWA
-  for (const p of ['/', '/manifest.webmanifest', '/sw.js', '/cards/rueckseite-shadowtrick.webp', '/cards/rot-magier.webp', '/cards/rot-gaukler.webp', '/cards/sonder-gestaltenwandler-v2.webp', '/cards.json']) {
+  for (const p of ['/', '/manifest.webmanifest', '/sw.js', '/cards/rueckseite-shadowtrick.webp', '/cards/rot-magier.webp', '/cards/rot-gaukler.webp', '/cards/sonder-gestaltenwandler-v3.webp', '/cards.json']) {
     const r = await fetch(base + p); assert.ok(r.ok, p);
   }
   console.log('OK HTTP: Lobby, Beitritt 2. Mensch, Start, Ansagen, Hände geheim, PWA-Dateien');

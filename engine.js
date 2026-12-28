@@ -10,11 +10,11 @@ const NAMES = {
 };
 const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'];
 const GROSSES_DECK = SPECIALS.slice(0, 12);
-const SPECIAL_LABEL = { drache:'Drache', fee:'Fee', bombe:'Bombe', werwolf:'Werwolf', jongleur:'Jongleur', wolke:'Wolke', gestaltenwandler:'Gestaltenwandler', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
+const SPECIAL_LABEL = { drache:'Urwyrm', fee:'Irrlicht', bombe:'Berstkugel', werwolf:'Mondbestie', jongleur:'Klingentänzer', wolke:'Sturmwirbel', gestaltenwandler:'Doppelgänger', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
 // Bots mit Fantasy-Namen und eigenen Avataren (Kartenmotive).
 const BOT_PROFILES = [
   { name:'Tharok', avatar:'sonder-werwolf', title:'Mondjäger', color:'#7a9cc6' },
-  { name:'Morgana', avatar:'sonder-fee', title:'Nebelfee', color:'#b48ce0' },
+  { name:'Morgana', avatar:'sonder-fee', title:'Nebellicht', color:'#b48ce0' },
   { name:'Fenris', avatar:'rot-05', title:'Höllenhund', color:'#e0664f' },
   { name:'Lilith', avatar:'sonder-fluchweberin', title:'Fluchweberin', color:'#8fd0a8' },
   { name:'Kael', avatar:'sonder-dieb', title:'Schattenhand', color:'#e6c877' },
@@ -28,7 +28,7 @@ const AVATARS = ['rot-zauberer','blau-zauberer','gruen-zauberer','gelb-zauberer'
   'rot-13','blau-13','gruen-13','gelb-13'];
 const PROFILE_TITLES = ['Schattenwanderer','Bannkreis-Novize','Stichjäger','Nebelkind',
   'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke',
-  'Erster Sieger','Präzisionsmagier','Bombenleger','Drachentöter','Bannbrecher','Tagesheld','Turniermeister',
+  'Erster Sieger','Präzisionsmagier','Sprengmeister','Urwyrmtöter','Bannbrecher','Tagesheld','Turniermeister',
   'Feuerlauf','Unaufhaltsamer','Schattensturm','Pechvogel','Grabwanderer','Untoter','Schattenkönig',
   'Herr der Schatten','Menschenjäger','Duellmeister','Meisterbrecher','Großmagier-Schreck',
   'Ansage-Orakel','Schicksalsleser','Stammgast','Burgherr'];
@@ -52,10 +52,10 @@ function normalizeProfile(profile, fallbackName) {
 }
 const JUBILAEUM = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler'];
 const MODES = {
-  basis: { label:'Basis', specials: [] },
-  jubilaeum: { label:'Jubiläum', specials: JUBILAEUM },
-  dennis: { label:'Großes Deck', specials: GROSSES_DECK },
-  custom: { label:'Eigene Auswahl', specials: null },
+  basis: { label:'Grunddeck', specials: [] },
+  jubilaeum: { label:'Schattenpakt', specials: JUBILAEUM },
+  dennis: { label:'Das Große Ritual', specials: GROSSES_DECK },
+  custom: { label:'Eigene Mischung', specials: null },
 };
 const DIFFICULTIES = {
   lehrling: { label:'Lehrling', desc:'Bots machen Fehler, Pausen sind länger' },
@@ -236,7 +236,7 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
     t.werwolfDone = true;
     const taken = t.trumpCard || t.deck.pop();
     if (!taken) { // letztes Blatt komplett verteilt: Werwolf bleibt, Besitzer wählt Trumpf
-      emit(t, `Werwolf! ${holder.name} hat den Werwolf und bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
+      emit(t, `Mondbestie! ${holder.name} hat die Mondbestie und bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
       t.phase='trumpChoice'; t.pending={type:'trumpChoice', seat:holder.seat, reason:'werwolf'}; t.current=holder.seat; t.version++; return;
     }
     holder.hand = holder.hand.filter(id => id !== 'sonder-werwolf');
@@ -247,11 +247,11 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
     if (cardsThisRound(t) === 1) {
       // Stirn-Karte: eigene Karte bleibt verdeckt, also auch keine Namens-Info
       // an den Besitzer. Die NEU-Markierung erscheint, sobald die Hand offen ist.
-      emit(t, `Werwolf! ${holder.name} hat den Werwolf, tauscht mit dem Stapel und bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
+      emit(t, `Mondbestie! ${holder.name} hat die Mondbestie, tauscht mit dem Stapel und bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
     } else {
-      emit(t, `Werwolf! ${holder.name} nimmt ${cardLabel(CARDS[taken])} vom Stapel und bestimmt den Trumpf.`, taken, true, 6000, 0, true);
+      emit(t, `Mondbestie! ${holder.name} nimmt ${cardLabel(CARDS[taken])} vom Stapel und bestimmt den Trumpf.`, taken, true, 6000, 0, true);
       // Private Info nur für den Besitzer, welche Karte neu auf seiner Hand ist.
-      emit(t, `Werwolf! Du nimmst ${cardLabel(CARDS[taken])} – sie ist auf deiner Hand als NEU markiert.`, taken, false, 5400, 0, false, holder.seat);
+      emit(t, `Mondbestie! Du nimmst ${cardLabel(CARDS[taken])} – sie ist auf deiner Hand als NEU markiert.`, taken, false, 5400, 0, false, holder.seat);
     }
     t.phase='trumpChoice'; t.pending={type:'trumpChoice', seat:holder.seat, reason:'werwolf'}; t.current=holder.seat; t.version++; return;
   }
@@ -264,7 +264,7 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
       // Magier, Gaukler, Drache, Fee, Bombe, Gestaltenwandler, Bannkreis,
       // Umkehr, Farbwechsel, Nebel, Dieb, Werwolf: keine Wahl, kein Trumpf.
       t.trump = null;
-      const article = ['fee','bombe','wolke','umkehr'].includes(tc.special) ? 'eine' : 'ein';
+      const article = ['bombe','werwolf','umkehr'].includes(tc.special) ? 'eine' : 'ein';
       const cardName = tc.kind === 'zauberer' ? 'Magier' : tc.name;
       emit(t, `Trumpfkarte ist ${article} ${cardName} – kein Trumpf in dieser Runde.`, t.trumpCard, false, 4500, 0, true);
     }
@@ -277,7 +277,7 @@ function beginBidding(t, rng) {
 function chooseTrump(t, seat, suit, rng) {
   if (t.phase !== 'trumpChoice' || t.pending.seat !== seat) throw new Error('Du bist nicht mit Trumpfwahl dran.');
   if (suit === 'none' || suit === null) {
-    if (t.pending.reason !== 'werwolf') throw new Error('Kein Trumpf geht nur beim Werwolf.');
+    if (t.pending.reason !== 'werwolf') throw new Error('Kein Trumpf geht nur bei der Mondbestie.');
     t.trump = null;
     emit(t, `${t.players[seat].name} wählt keinen Trumpf.`, t.trumpCard);
     beginBidding(t, rng); return;
@@ -489,12 +489,12 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
       .map(x=>CARDS[x.cardId].name);
     emit(t, dead.length ? `Bannkreis! ${p.name} zerstört: ${dead.join(', ')}.` : `Bannkreis! ${p.name} spielt die ${trumpValueText(t, 3)}.`, cardId, false, 5400, ACTION_DELAY);
   }
-  else if (c.special === 'bombe') emit(t, `Bombe! ${p.name} sprengt den Stich – niemand bekommt ihn.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'bombe') emit(t, `Berstkugel! ${p.name} sprengt den Stich – niemand bekommt ihn.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen – wer den nächsten gewinnt, bekommt beide.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'umkehr') emit(t, `Umkehr! Der erste Gaukler gewinnt jetzt alles.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'gestaltenwandler') emit(t, `Gestaltenwandler! ${p.name} spielt ihn als ${choice==='zauberer'?'Magier':'Gaukler'}.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'jongleur') emit(t, `Jongleur! ${p.name} spielt 7½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'wolke') emit(t, `Wolke! ${p.name} spielt 9½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'gestaltenwandler') emit(t, `Doppelgänger! ${p.name} spielt ihn als ${choice==='zauberer'?'Magier':'Gaukler'}.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'jongleur') emit(t, `Klingentänzer! ${p.name} spielt 7½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'wolke') emit(t, `Sturmwirbel! ${p.name} spielt 9½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'fluchweberin') emit(t, `Fluchweberin! ${p.name} verflucht den Stich – die niedrigste Zahlenkarte gewinnt.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'bluttrinker') emit(t, `Bluttrinker! ${p.name} spielt die ${trumpValueText(t, 8)} und saugt am Stich.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'dieb') {
@@ -555,7 +555,7 @@ function finishTrick(t) {
     const w = t.players[res.winner];
     const extra = t.pot ? ` und bekommt den Nebel-Pott dazu (${t.pot+1} Stiche)` : '';
     emit(t, `${w.name} gewinnt den Stich mit ${cardLabel(CARDS[res.cardId])}${extra}.`, res.cardId, true, 6000);
-  } else if (res.reason === 'bombe') emit(t, `Bombe! Niemand bekommt den Stich. ${t.players[res.leader].name} spielt als Nächster aus.`, 'sonder-bombe', true, 6000);
+  } else if (res.reason === 'bombe') emit(t, `Berstkugel! Niemand bekommt den Stich. ${t.players[res.leader].name} spielt als Nächster aus.`, 'sonder-bombe', true, 6000);
   else if (res.reason === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen. ${t.players[res.leader].name} spielt als Nächster aus.`, 'sonder-nebel', true, 6000);
   t.version++;
 }
@@ -587,13 +587,13 @@ function collectTrick(t, rng) {
   if (wolkeDue) {
     t.phase='wolkeChoice'; t.pending={type:'wolke', seat:res.winner};
     t.afterWolke = { jongleur: !!jongleur && !bann, cardsLeft };
-    emit(t, `${t.players[res.winner].name} gewinnt den Stich mit der Wolke und muss seine Vorhersage um 1 ändern.`, 'sonder-wolke', false, 5400, ACTION_DELAY);
+    emit(t, `${t.players[res.winner].name} gewinnt den Stich mit dem Sturmwirbel und muss seine Vorhersage um 1 ändern.`, 'sonder-wolke', false, 5400, ACTION_DELAY);
     t.version++; return;
   }
   afterTrickEffects(t, !!jongleur && !bann, cardsLeft, rng);
 }
 function wolkeAdjust(t, seat, delta, rng) {
-  if (t.phase !== 'wolkeChoice' || t.pending.seat !== seat) throw new Error('Keine Wolke offen.');
+  if (t.phase !== 'wolkeChoice' || t.pending.seat !== seat) throw new Error('Kein Sturmwirbel offen.');
   if (![1,-1].includes(delta)) throw new Error('Nur +1 oder −1.');
   const p = t.players[seat];
   if (p.bid + delta < 0 || p.bid + delta > cardsThisRound(t)) throw new Error('Vorhersage kann nicht weiter in diese Richtung.');
@@ -613,13 +613,13 @@ function wolkeAdjust(t, seat, delta, rng) {
 function afterTrickEffects(t, jongleur, cardsLeft, rng) {
   if (jongleur && cardsLeft) {
     t.phase = 'jongleurPass'; t.pending = { type:'jongleur', choices:{} };
-    emit(t, 'Jongleur! Jeder gibt jetzt eine Karte nach links weiter.', 'sonder-jongleur', false, 5400, ACTION_DELAY);
+    emit(t, 'Klingentänzer! Jeder gibt jetzt eine Karte nach links weiter.', 'sonder-jongleur', false, 5400, ACTION_DELAY);
     t.version++; return;
   }
   nextTrickOrRoundEnd(t, rng);
 }
 function jongleurPass(t, seat, cardId) {
-  if (t.phase !== 'jongleurPass') throw new Error('Kein Jongleur-Weitergeben offen.');
+  if (t.phase !== 'jongleurPass') throw new Error('Kein Klingentänzer-Weitergeben offen.');
   const p = t.players[seat];
   if (!p.hand.includes(cardId)) throw new Error('Karte nicht auf der Hand.');
   t.pending.choices[seat] = cardId;
@@ -632,7 +632,7 @@ function jongleurPass(t, seat, cardId) {
       const got = given[giver.seat];
       p.hand.push(got); p.newCardId = got;
       // Private Info: jeder erfährt nur seine eigene neue Karte.
-      emit(t, `Jongleur! Du bekommst ${cardLabel(CARDS[got])} von ${giver.name}.`, got, false, 5400, 0, false, p.seat, group);
+      emit(t, `Klingentänzer! Du bekommst ${cardLabel(CARDS[got])} von ${giver.name}.`, got, false, 5400, 0, false, p.seat, group);
     });
     t.pending = null;
     nextTrickOrRoundEnd(t, tableRng(t));

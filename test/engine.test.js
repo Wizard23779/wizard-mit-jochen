@@ -297,8 +297,8 @@ function scenario(hands, plays, trump='rot') {
 { // Wolke: beim Spielen nur Farbe ansagen, Gewinner muss Vorhersage ändern
   const t = scenario([['sonder-wolke','blau-02'],['rot-13','blau-03'],['rot-02','blau-04']],
     [[0,'sonder-wolke','rot'],[1,'rot-13'],[2,'rot-02']], 'gruen');
-  const playEv = t.events.find(ev => ev.text.startsWith('Wolke!'));
-  assert.strictEqual(playEv.text, 'Wolke! Spieler 1 spielt 9½ in Rot.', 'Wolke-Spielansage ohne Änderungs-Info');
+  const playEv = t.events.find(ev => ev.text.startsWith('Sturmwirbel!'));
+  assert.strictEqual(playEv.text, 'Sturmwirbel! Spieler 1 spielt 9½ in Rot.', 'Wolke-Spielansage ohne Änderungs-Info');
   assert.ok(!playEv.text.includes('ändern'));
   assert.strictEqual(playEv.delay, E.ACTION_DELAY); assert.strictEqual(playEv.duration, 5400);
   assert.strictEqual(t.lastTrick.winner, 1, 'Rot 13 gewinnt den Stich mit der Wolke');
@@ -307,7 +307,7 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(t.phase, 'wolkeChoice');
   assert.strictEqual(t.pending.seat, 1, 'Stich-Gewinner ändert, nicht der Wolke-Spieler');
   const mussEv = t.events[t.events.length-1];
-  assert.strictEqual(mussEv.text, 'Spieler 2 gewinnt den Stich mit der Wolke und muss seine Vorhersage um 1 ändern.');
+  assert.strictEqual(mussEv.text, 'Spieler 2 gewinnt den Stich mit dem Sturmwirbel und muss seine Vorhersage um 1 ändern.');
   assert.strictEqual(mussEv.delay, E.ACTION_DELAY); assert.strictEqual(mussEv.duration, 5400);
   E.wolkeAdjust(t, 1, 1, rng(3));
   assert.strictEqual(t.players[1].bid, 2);
@@ -317,16 +317,16 @@ function scenario(hands, plays, trump='rot') {
 { // Jongleur/Farbwechsel: beim Spielen nur die Bestimmung ansagen
   const j = scenario([['sonder-jongleur','rot-02'],['blau-03','rot-03'],['blau-04','rot-04']],
     [[0,'sonder-jongleur','blau'],[1,'blau-03'],[2,'blau-04']], 'gruen');
-  const jEv = j.events.find(ev => ev.text.startsWith('Jongleur!'));
-  assert.strictEqual(jEv.text, 'Jongleur! Spieler 1 spielt 7½ in Blau.', 'Jongleur-Spielansage ohne Weitergeben-Versprechen');
+  const jEv = j.events.find(ev => ev.text.startsWith('Klingentänzer!'));
+  assert.strictEqual(jEv.text, 'Klingentänzer! Spieler 1 spielt 7½ in Blau.', 'Jongleur-Spielansage ohne Weitergeben-Versprechen');
   E.collectTrick(j, rng(3));
   assert.strictEqual(j.phase, 'jongleurPass', 'Weitergeben erst nach dem Stich');
-  assert.strictEqual(j.events[j.events.length-1].text, 'Jongleur! Jeder gibt jetzt eine Karte nach links weiter.');
+  assert.strictEqual(j.events[j.events.length-1].text, 'Klingentänzer! Jeder gibt jetzt eine Karte nach links weiter.');
   E.jongleurPass(j, 0, 'rot-02'); E.jongleurPass(j, 1, 'rot-03'); E.jongleurPass(j, 2, 'rot-04');
   for (let seat = 0; seat < 3; seat++) {
     const priv = E.viewFor(j, seat).events.filter(ev => ev.text.includes('Du bekommst'));
     assert.strictEqual(priv.length, 1, 'jeder sieht nur seine eigene neue Karte');
-    assert.ok(priv[0].text.startsWith('Jongleur! Du bekommst '));
+    assert.ok(priv[0].text.startsWith('Klingentänzer! Du bekommst '));
   }
   assert.ok(E.viewFor(j, 0).events.some(ev => ev.text.includes('von Spieler 3')), 'Spieler 1 bekommt von rechts (Spieler 3)');
   const f = scenario([['sonder-farbwechsel','rot-02'],['blau-03','rot-03'],['blau-04','rot-04']],
@@ -349,20 +349,20 @@ function scenario(hands, plays, trump='rot') {
     E.nextRound(t, rng);
     return t;
   }
-  for (const [idx, name] of [[14,'Magier'],[13,'Gaukler'],[60,'Drache']]) {
+  for (const [idx, name] of [[14,'Magier'],[13,'Gaukler'],[60,'Urwyrm']]) {
     const t = trumpRound(idx);
     assert.strictEqual(t.phase, 'bidding', name + ' aufgedeckt: keine Wahl');
     assert.strictEqual(t.trump, null, name + ' aufgedeckt: kein Trumpf');
     assert.ok(t.events.some(ev => ev.text === `Trumpfkarte ist ein ${name} – kein Trumpf in dieser Runde.`), name + '-Info-Ansage');
     assert.strictEqual(E.viewFor(t, 1).trump, null);
   }
-  for (const [idx, name] of [[65,'Wolke'],[64,'Jongleur']]) {
+  for (const [idx, name] of [[65,'Sturmwirbel'],[64,'Klingentänzer']]) {
     const t = trumpRound(idx);
     assert.strictEqual(t.phase, 'trumpChoice', name + ' aufgedeckt: Geber-Wahl');
     assert.strictEqual(t.pending.seat, 0, 'Geber wählt');
     assert.strictEqual(t.pending.reason, 'trumpCard');
     assert.strictEqual(E.viewFor(t, 1).pending.reason, 'trumpCard', 'Grund auch für andere sichtbar');
-    assert.throws(() => E.chooseTrump(t, 0, 'none'), /nur beim Werwolf/, 'Geber darf nicht kein Trumpf wählen');
+    assert.throws(() => E.chooseTrump(t, 0, 'none'), /nur bei der Mondbestie/, 'Geber darf nicht kein Trumpf wählen');
     E.chooseTrump(t, 0, 'rot');
     assert.strictEqual(t.trump, 'rot'); assert.strictEqual(t.phase, 'bidding');
   }
@@ -401,9 +401,9 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(E.viewFor(t, 1).players[0].newCardId, null, 'andere sehen keine Markierung');
   const priv = E.viewFor(t, 0).events.filter(ev => ev.text.includes('Du nimmst'));
   assert.strictEqual(priv.length, 1, 'private Werwolf-Info für Besitzer');
-  assert.ok(priv[0].text.includes('Wolke') && priv[0].text.includes('NEU'), 'Info benennt Karte + NEU');
+  assert.ok(priv[0].text.includes('Sturmwirbel') && priv[0].text.includes('NEU'), 'Info benennt Karte + NEU');
   assert.ok(!E.viewFor(t, 1).events.some(ev => ev.text.includes('Du nimmst')), 'private Info nicht für andere');
-  assert.ok(E.viewFor(t, 1).events.some(ev => ev.text.includes('nimmt Wolke')), 'andere sehen kurz die genommene Karte');
+  assert.ok(E.viewFor(t, 1).events.some(ev => ev.text.includes('nimmt Sturmwirbel')), 'andere sehen kurz die genommene Karte');
   // Runde 1 (Stirn-Karte): keine Namens-Info an Besitzer, NEU erst bei offener Hand
   const t1 = werwolfRound(1);
   assert.strictEqual(t1.pending.reason, 'werwolf');
