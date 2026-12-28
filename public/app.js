@@ -138,7 +138,7 @@ function modeText(s) {
   const bid = s.bidModeLabel ? ` · ${s.bidModeLabel}` : '';
   const pm = s.bidMode === 'offen' ? (s.plusMinus ? ' · Kein Gleichstand an' : ' · Kein Gleichstand aus') : '';
   const extra = [s.daily?'Tägliche Herausforderung':null, s.series?`Turnier Spiel ${s.series.current}/${s.series.games}`:null, s.tutorial?'Tutorial':null, s.difficultyLabel||null, s.tournament?'Schatten-Turnier':null, s.einfarbig?'Einfarben-Fluch':null,
-    s.grossmagier?'Großmagier-Modus':null].filter(Boolean).join(' · ');
+    s.grossmagier?'Großmagier-Modus':null, s.trumpFirstRound?'Runde 1 mit Trumpf':null].filter(Boolean).join(' · ');
   return `${s.modeLabel} · ${s.deckSize} Karten${list ? ' · ' + list : ' · keine Sonderkarten'}${bid}${pm}${extra?' · '+extra:''}`;
 }
 
@@ -1373,6 +1373,17 @@ async function fetchLobbyChat() {
 }
 function renderLobbyCounts(data) {
   updateFriendsIndicator(data);
+  // Ganz links in der Leiste: Gesamtzahl der Online-Spieler, klein und
+  // ruhig (grüner Punkt + „N online“), ohne dass sich die Leiste verzieht.
+  const totalCount = $('#lobby-online-count');
+  if (totalCount && data.onlinePlayers !== undefined)
+    totalCount.textContent = `${data.onlinePlayers} online`;
+  const totalBox = $('#lobby-online-total');
+  if (totalBox && data.onlinePlayers !== undefined) {
+    totalBox.classList.toggle('has-online', data.onlinePlayers > 0);
+    totalBox.classList.toggle('none-online', !data.onlinePlayers);
+    totalBox.setAttribute('aria-label', `${data.onlinePlayers} Spieler online`);
+  }
   const stats = $('#lobby-modal-stats');
   if (stats) stats.textContent = `${data.onlinePlayers} Spieler online · ${data.onlineGames} Spiele online`
     + ` (${data.runningGames} laufen, ${data.waitingGames} warten) · ${data.profileCount} Profile`;
@@ -1910,11 +1921,12 @@ function mainMenu() {
   app.innerHTML = `
     <div class="main-menu">
       <div class="lobby-box lobby-strip" id="lobby-box" aria-live="polite">
-        <button type="button" class="strip-icon friends-indicator none-online" id="menu-friends-online" title="Keine Freunde online" aria-label="Keine Freunde online"><span class="strip-emoji" aria-hidden="true">👥</span><span class="friends-dot" aria-hidden="true"></span><span class="friends-count hidden" id="friends-online-count"></span></button>
+        <div class="strip-online-total none-online" id="lobby-online-total" title="Spieler online" aria-label="Spieler online"><span class="online-total-dot" aria-hidden="true"></span><span id="lobby-online-count">… online</span></div>
         <div class="strip-spacer"></div>
         <div class="strip-actions">
           <button type="button" class="strip-icon" id="menu-chat" title="Chat" aria-label="Chat öffnen">💬</button>
           <button type="button" class="strip-icon" id="menu-players" title="Sozialmenü" aria-label="Sozialmenü öffnen">👥</button>
+          <button type="button" class="strip-icon friends-indicator none-online" id="menu-friends-online" title="Keine Freunde online" aria-label="Keine Freunde online"><span class="strip-emoji" aria-hidden="true">👥</span><span class="friends-dot" aria-hidden="true"></span><span class="friends-count hidden" id="friends-online-count"></span></button>
           <button type="button" class="strip-icon menu-close" id="menu-close" title="Spiel schließen" aria-label="Spiel schließen">✕</button>
         </div>
       </div>
@@ -2589,6 +2601,8 @@ function setupMenu() {
         Einfarben-Fluch (nur der Zahlenwert einer Karte zählt)</label>
       <label class="chk plusminus-row"><input type="checkbox" id="grossmagier" ${localStorage.getItem('wiz-grossmagier')==='1'?'checked':''}>
         Großmagier-Modus (Magier schlägt sogar den Urwyrm)</label>
+      <label class="chk plusminus-row"><input type="checkbox" id="trump-r1" ${localStorage.getItem('wiz-trump-r1')==='1'?'checked':''}>
+        Runde 1 mit Trumpf (Trumpfkarte wird aufgedeckt, eigene Karte sichtbar)</label>
       <label>Kartenset / Spielmodus</label>
       <div class="mode-grid">${Object.entries(MODES).map(([k,m])=>`
         <button type="button" class="mode-btn ${k===mode?'sel':''}" data-mode="${k}">
@@ -2629,8 +2643,8 @@ function setupMenu() {
     if (bidMode !== 'offen') pm.checked = false;
     else pm.checked = plusMinus;
     $('#bidmode-hint').textContent = bidMode === 'offen'
-      ? 'Runde 1 ist Hellsehen: eigene Karte an der Stirn, du siehst nur die anderen.'
-      : 'Kein Gleichstand geht nur bei Standard (Ansagen nacheinander) und ist hier aus. Runde 1 ist Hellsehen: eigene Karte an der Stirn.';
+      ? 'Alle sagen reihum an – jeder hört die Ansagen der anderen.'
+      : 'Kein Gleichstand geht nur bei Standard (Ansagen nacheinander) und ist hier aus.';
   };
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
     mode = b.dataset.mode; localStorage.setItem('wiz-mode', mode);
@@ -2653,6 +2667,7 @@ function setupMenu() {
   $('#difficulty').onchange = () => { difficulty = $('#difficulty').value; localStorage.setItem('wiz-difficulty', difficulty); };
   $('#einfarbig').onchange = e => localStorage.setItem('wiz-einfarbig', e.target.checked ? '1' : '0');
   $('#grossmagier').onchange = e => localStorage.setItem('wiz-grossmagier', e.target.checked ? '1' : '0');
+  $('#trump-r1').onchange = e => localStorage.setItem('wiz-trump-r1', e.target.checked ? '1' : '0');
   refreshRounds();
   refreshBidMode();
   $('#create').onclick = async () => {
@@ -2661,7 +2676,7 @@ function setupMenu() {
       const specials = mode === 'custom'
         ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
       const d = await post('/api/tables', { name: ident.name, profile: ident.profile, playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
-        einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce, seriesGames:+$('#series-games').value });
+        einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, trumpFirstRound: $('#trump-r1').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce, seriesGames:+$('#series-games').value });
       tableId = d.tableId; token = d.token;
       saveSeat(tableId, token);
       pushBackGuard('/?t=' + tableId);
@@ -2949,7 +2964,7 @@ function tutorialTip() {
   const trickCards = (state.trick || []).map(x => CARDS[x.cardId]);
   const tips = [
     ['welcome', state.round === 1 && state.phase === 'bidding',
-      '🎓 Willkommen im Tutorial! 4 Spieler, 3 Runden, die Bots spielen auf der Stufe Lehrling und lassen sich Zeit. Runde 1 ist Hellsehen: Deine Karte klebt an deiner Stirn – du siehst nur die Karten der anderen.'],
+      '🎓 Willkommen im Tutorial! 4 Spieler, 3 Runden, die Bots spielen auf der Stufe Lehrling und lassen sich Zeit. In Runde 1 ist deine Karte verdeckt – du siehst nur die Karten der anderen.'],
     ['bid', state.phase === 'bidding' && !me.bidDone,
       '🎓 Ansage: Wie viele Stiche machst du diese Runde? Genau richtig gibt 20 Punkte plus 10 pro Stich, daneben kostet 10 pro Stich Abweichung.'],
     ['plusminus', state.phase === 'bidding' && state.forbiddenBid !== null && state.forbiddenBid !== undefined,
@@ -3125,7 +3140,7 @@ function renderGame() {
     else if (bidDiff > 0) { ansagenClass = 'over'; ansagenSub = `▲ schon ${bidDiff} zu viel`; }
     else ansagenSub = `${bidsDone} von ${state.playerCount} angesagt`;
   }
-  const forehead = (state.cardsThisRound || state.round)===1 && ['bidding','trumpChoice'].includes(state.phase);
+  const forehead = (state.cardsThisRound || state.round)===1 && !state.trumpFirstRound && ['bidding','trumpChoice'].includes(state.phase);
   const playOf = seat => state.trick.find(x => x.seat === seat);
   // Bei der Trumpfwahl die auslösende Karte größer + mit Namen zeigen,
   // statt nur „Kein Trumpf“ neben einem Mini-Bild.
@@ -3176,7 +3191,7 @@ function renderGame() {
         ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}${winner?'<span class="crown">👑</span>':''}</button>`;
     } else if (forehead && p.seat !== state.mySeat && p.hand.length) {
       const tag = tableLabel(p.hand[0]);
-      cardHtml = `<button type="button" class="seat-card zoomable" data-zoom-card="${p.hand[0]}" data-zoom-owner="Stirn-Karte von ${esc(displayName(p))}" aria-label="Stirn-Karte von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(p.hand[0])}" src="${cardImg(p.hand[0])}" alt="">
+      cardHtml = `<button type="button" class="seat-card zoomable" data-zoom-card="${p.hand[0]}" data-zoom-owner="Verdeckte Karte von ${esc(displayName(p))}" aria-label="Verdeckte Karte von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(p.hand[0])}" src="${cardImg(p.hand[0])}" alt="">
         ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}</button>`;
     }
     html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}${cardHtml}</div>`;
@@ -3406,7 +3421,7 @@ function choiceModal(id, title) {
     closeModal(); sfxOwnCard(id); act({type:'play',cardId:id,choice:b.dataset.playChoice});
   });
 }
-// Großansicht für Hand-, Tisch-, Stirn- und Trumpfkarten. Das Modal liegt
+// Großansicht für Hand-, Tisch-, verdeckte und Trumpfkarten. Das Modal liegt
 // über dem Spiel; Polling/Ansagen laufen dahinter weiter, Schließen per
 // ✕, Schließen-Button oder Antippen daneben.
 function cardZoom(id, why, owner) {

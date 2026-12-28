@@ -150,9 +150,13 @@ function createTable(opts = {}) {
   const tournamentStart = tournament ? Math.max(1, Math.min(2, fullRounds - 9)) : 1;
   const einfarbig = opts.einfarbig === true;       // Einfarben-Fluch
   const grossmagier = opts.grossmagier === true;   // Großmagier-Modus
+  // Option „Runde 1 mit Trumpf“: Runde 1 läuft wie jede andere Runde
+  // (Trumpfkarte aufgedeckt, eigene Karte sichtbar). Tutorial und
+  // Tages-Challenge bleiben immer beim Standard (verdeckte Karte).
+  const trumpFirstRound = opts.trumpFirstRound === true && !tutorial && !daily;
   const t = {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
-    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
+    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, trumpFirstRound, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], trickHistory:[], emotes:[], emoteSeq:0,
     daily, dailyDate: daily ? String(opts.dailyDate || '') : null, seed: opts.seed ? String(opts.seed) : null, rngState: opts.seed ? seedFromString(opts.seed) : null,
@@ -226,7 +230,9 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
   for (const p of t.players) { p.hand = []; p.bid = null; p.tricks = 0; p.newCardId = null; }
   for (let i=0;i<cardsThisRound(t);i++) for (const p of t.players) p.hand.push(deck.pop());
   t.deck = deck;
-  t.trumpCard = cardsThisRound(t) === 1 ? null : (deck.pop() || null);
+  // Runde 1 (1 Karte): Standard = keine Trumpfkarte, eigene Karte verdeckt.
+  // Mit der Option „Runde 1 mit Trumpf“ wird wie sonst eine Karte aufgedeckt.
+  t.trumpCard = (cardsThisRound(t) === 1 && !t.trumpFirstRound) ? null : (deck.pop() || null);
   t.trump = null;
   // Hausregel Trumpf (Dennis): Geber-Wahl NUR bei aufgedeckter Wolke/
   // Jongleur. Werwolf auf der Hand tauscht und wählt selbst (auch kein
@@ -244,9 +250,10 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
     // Wie bei Jongleur/Dieb: genommene Karte in der Hand als NEU markieren.
     holder.newCardId = taken;
     t.trumpCard = 'sonder-werwolf'; t.trump = null;
-    if (cardsThisRound(t) === 1) {
-      // Stirn-Karte: eigene Karte bleibt verdeckt, also auch keine Namens-Info
-      // an den Besitzer. Die NEU-Markierung erscheint, sobald die Hand offen ist.
+    if (cardsThisRound(t) === 1 && !t.trumpFirstRound) {
+      // Verdeckte Karte in Runde 1: eigene Karte bleibt verdeckt, also auch
+      // keine Namens-Info an den Besitzer. Die NEU-Markierung erscheint,
+      // sobald die Hand offen ist.
       emit(t, `Mondbestie! ${holder.name} hat die Mondbestie, tauscht mit dem Stapel und bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
     } else {
       emit(t, `Mondbestie! ${holder.name} nimmt ${cardLabel(CARDS[taken])} vom Stapel und bestimmt den Trumpf.`, taken, true, 6000, 0, true);
@@ -850,7 +857,7 @@ function estimatedNeed(t, viewerSeat, targetSeat) {
 function botBid(t, seat, rng, level) {
   level = level || t.difficulty || 'schatten';
   const p = t.players[seat];
-  if (cardsThisRound(t) === 1) {
+  if (cardsThisRound(t) === 1 && !t.trumpFirstRound) {
     // Hauskonvention (Dennis): In Runde 1 sagt man standardmäßig 1 an –
     // die eigene Stirn-Karte ist unbekannt und der Ausspieler gewinnt
     // den Stich überdurchschnittlich oft. Ausnahme: An anderen Stirnen
@@ -1229,12 +1236,12 @@ function sendEmote(t, seat, emoteId, now = Date.now()) {
 }
 // --- Ansicht für einen Spieler (Hände anderer bleiben geheim) ---
 function viewFor(t, seat) {
-  const forehead = cardsThisRound(t)===1 && (t.phase==='bidding'||t.phase==='trumpChoice');
+  const forehead = cardsThisRound(t)===1 && !t.trumpFirstRound && (t.phase==='bidding'||t.phase==='trumpChoice');
   return {
     id:t.id, phase:t.phase, round:t.round, totalRounds:t.totalRounds, playerCount:t.playerCount,
     mode:t.mode, modeLabel:t.modeLabel, specials:t.specials, deckSize:t.deckSize,
     bidMode:bidModeOf(t), bidModeLabel:BID_MODES[bidModeOf(t)].label, plusMinus:plusMinusOf(t),
-    tournament:!!t.tournament, einfarbig:!!t.einfarbig, grossmagier:!!t.grossmagier, difficulty:t.difficulty||'schatten', difficultyLabel:t.difficultyLabel||DIFFICULTIES[t.difficulty||'schatten'].label, tempo:t.tempo||'normal', tempoFactor:t.tempoFactor||1, announce:t.announce||'normal', announceFactor:t.announceFactor||1, tutorial:!!t.tutorial, cardsThisRound:cardsThisRound(t),
+    tournament:!!t.tournament, einfarbig:!!t.einfarbig, grossmagier:!!t.grossmagier, trumpFirstRound:!!t.trumpFirstRound, difficulty:t.difficulty||'schatten', difficultyLabel:t.difficultyLabel||DIFFICULTIES[t.difficulty||'schatten'].label, tempo:t.tempo||'normal', tempoFactor:t.tempoFactor||1, announce:t.announce||'normal', announceFactor:t.announceFactor||1, tutorial:!!t.tutorial, cardsThisRound:cardsThisRound(t),
     dealer:t.dealer, leader:t.leader, current:t.current, trump:t.trump, trumpCard:t.trumpCard,
     pot:t.pot, version:t.version, mySeat:seat, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,

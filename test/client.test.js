@@ -43,6 +43,19 @@ assert.ok(anleitungHtml.includes('<strong>Standard</strong> (Ansagen nacheinande
 assert.ok(!anleitungHtml.includes('<strong>Offen</strong>'), 'Anleitung: alter Offen-Modusname noch da');
 console.log('OK Client: Ansage-Modus „Standard – Ansagen nacheinander“');
 
+// Runde 1: keine Hellsehen-/Stirn-Formulierungen mehr in Hinweisen und
+// Anleitung (die Karte ist einfach verdeckt); neue Option „Runde 1 mit
+// Trumpf“ im Setup, wird an den Server durchgereicht.
+assert.ok(!appJs.includes('Hellsehen'), 'Hellsehen noch im Client');
+assert.ok(!appJs.includes('Stirn'), 'Stirn-Formulierung noch im Client');
+assert.ok(!anleitungHtml.includes('Hellsehen'), 'Hellsehen noch in der Anleitung');
+assert.ok(!anleitungHtml.includes('Stirn'), 'Stirn-Formulierung noch in der Anleitung');
+for (const marker of ['id="trump-r1"', 'Runde 1 mit Trumpf', 'wiz-trump-r1', 'trumpFirstRound'])
+  assert.ok(appJs.includes(marker), `Runde-1-Trumpf-Marker fehlt: ${marker}`);
+assert.ok(anleitungHtml.includes('Runde 1 mit Trumpf'), 'Anleitung: Option „Runde 1 mit Trumpf“ fehlt');
+assert.ok(serverJs.includes('trumpFirstRound'), 'Server reicht trumpFirstRound nicht durch');
+console.log('OK Client: Runde 1 ohne Hellsehen/Stirn, Option „Runde 1 mit Trumpf“ im Setup');
+
 // Anleitung neu strukturiert: Reiter oben, Spielprinzip zuerst, Menü-/App-
 // Inhalte ans Ende, alter Eigenwerbungs-Absatz gelöscht, kein Wizard-Name.
 {
@@ -73,7 +86,7 @@ console.log('OK Client: Ansage-Modus „Standard – Ansagen nacheinander“');
 }
 
 // Tischkarten antippbar: Großansicht mit Besitzer + Spezialregel-Button
-for (const marker of ['data-zoom-card', 'hat gespielt', 'Stirn-Karte von', 'Trumpfkarte',
+for (const marker of ['data-zoom-card', 'hat gespielt', 'Verdeckte Karte von', 'Trumpfkarte',
   'Spezialregel', 'special-rule-btn', 'bindZoomCards', 'Fluchweberin:', 'Bluttrinker:'])
   assert.ok(appJs.includes(marker), `Zoom-Marker fehlt: ${marker}`);
 console.log('OK Client: Tischkarten-Großansicht mit Spezialregel');
@@ -167,8 +180,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v74'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=74') && swJs.includes('/style.css?v=74'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v76'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=76') && swJs.includes('/style.css?v=76'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -833,6 +846,43 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   assert.ok(css.includes('.strip-icon{position:relative;flex:0 0 auto;width:36px;height:36px;min-height:36px'),
     'Symbol-Knöpfe haben keine feste einheitliche Größe');
   console.log('OK Client: Leiste nur Symbole (Chat/Spieler/X) + Freunde-Anzeige, kein Zahlen-Salat');
+}
+
+// Leiste neu sortiert (Dennis): Ganz links steht nur die Gesamtzahl der
+// Online-Spieler (klein und ruhig), das Freunde-Symbol sitzt rechts
+// direkt neben dem blauen Sozial-Symbol: Chat, Sozial, Freunde, X.
+{
+  const menuAt = appJs.indexOf('function mainMenu()');
+  const menuEnd = appJs.indexOf('function profileMenu()', menuAt);
+  const menuSrc = appJs.slice(menuAt, menuEnd);
+  const stripAt = menuSrc.indexOf('lobby-box lobby-strip');
+  const bannerAt = menuSrc.indexOf('${bannerHtml(false)}');
+  const stripSrc = menuSrc.slice(stripAt, bannerAt);
+  // Gesamtzahl links: eigenes Element vor allen Symbol-Knöpfen.
+  const totalAt = stripSrc.indexOf('id="lobby-online-total"');
+  assert.ok(totalAt >= 0 && stripSrc.includes('id="lobby-online-count"'),
+    'Online-Gesamtzahl fehlt links in der Leiste');
+  assert.ok(totalAt < stripSrc.indexOf('id="menu-chat"'),
+    'Online-Gesamtzahl steht nicht ganz links in der Leiste');
+  // Reihenfolge rechts: Chat → Sozial → Freunde → X, Freunde direkt
+  // neben dem Sozial-Symbol (nur ein Knopf dazwischen-freier Nachbar).
+  const order = ['menu-chat', 'menu-players', 'menu-friends-online', 'menu-close']
+    .map(id => stripSrc.indexOf(`id="${id}"`));
+  assert.ok(order.every(at => at >= 0), 'Symbol-Knopf in der Leiste fehlt');
+  assert.ok(order[0] < order[1] && order[1] < order[2] && order[2] < order[3],
+    'Reihenfolge in der Leiste falsch (Chat, Sozial, Freunde, X erwartet)');
+  const betweenSocialFriends = stripSrc.slice(order[1] + 'id="menu-players"'.length, order[2]);
+  assert.ok(!betweenSocialFriends.includes('id="menu-'),
+    'Zwischen Sozial- und Freunde-Symbol sitzt noch ein Knopf');
+  // Anzeige wird aus den Lobby-Daten gepflegt (onlinePlayers) und hat
+  // einen ruhigen Stil mit grünem Punkt.
+  assert.ok(appJs.includes('totalCount.textContent = `${data.onlinePlayers} online`'),
+    'Online-Gesamtzahl wird nicht aus den Lobby-Daten aktualisiert');
+  assert.ok(css.includes('.strip-online-total{flex:0 0 auto;display:flex;align-items:center'),
+    'Stil der Online-Gesamtzahl fehlt');
+  assert.ok(css.includes('.strip-online-total.has-online .online-total-dot{background:#5fd35f'),
+    'Grüner Punkt der Online-Gesamtzahl fehlt');
+  console.log('OK Client: Leiste – Gesamtzahl links, rechts Chat/Sozial/Freunde/X');
 }
 
 // Freunde-Online-Anzeige: grüner Punkt + Anzahl, wenn Freunde online

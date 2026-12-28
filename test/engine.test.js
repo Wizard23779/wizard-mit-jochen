@@ -168,6 +168,48 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(v.players[1].hand.length, 1, 'fremde Stirn-Karte sichtbar');
   console.log('OK Stirn-Karten Runde 1');
 }
+{ // Option „Runde 1 mit Trumpf“: Trumpfkarte wird aufgedeckt und bestimmt
+  // den Trumpf wie in jeder anderen Runde, eigene Karte ist sichtbar,
+  // Bots schätzen ihre Hand normal. Ohne Option bleibt Runde 1 verdeckt;
+  // Tutorial und Tages-Challenge erzwingen den Standard.
+  assert.strictEqual(E.createTable({ hostToken:'h' }).trumpFirstRound, false, 'Standard: Option aus');
+  assert.strictEqual(E.createTable({ tutorial:true, trumpFirstRound:true, hostToken:'h' }).trumpFirstRound, false, 'Tutorial bleibt Standard');
+  assert.strictEqual(E.createTable({ daily:true, dailyDate:'2026-12-28', trumpFirstRound:true, hostToken:'h' }).trumpFirstRound, false, 'Daily bleibt Standard');
+  const t = E.createTable({ playerCount: 4, rounds: 5, trumpFirstRound: true, hostToken: 'h' });
+  assert.strictEqual(t.trumpFirstRound, true);
+  E.startGame(t, rng(23));
+  assert.strictEqual(t.round, 1);
+  assert.ok(t.trumpCard, 'Runde 1: Trumpfkarte aufgedeckt');
+  const tc = E.CARDS[t.trumpCard];
+  if (tc && tc.kind === 'suit') assert.strictEqual(t.trump, tc.suit, 'Farb-Trumpfkarte bestimmt Trumpf wie sonst');
+  const v = E.viewFor(t, 0);
+  assert.strictEqual(v.trumpFirstRound, true, 'Ansicht meldet die Option');
+  assert.strictEqual(v.players[0].hand.length, 1, 'eigene Karte in Runde 1 sichtbar');
+  assert.strictEqual(v.players[0].foreheadHidden, false, 'eigene Karte nicht verdeckt');
+  assert.strictEqual(v.players[1].hand.length, 0, 'fremde Hände bleiben geheim');
+  // Bot kennt seine Karte: Mit Magier sagt er normal 1 an (keine Stirn-Regel)
+  const bt = E.createTable({ playerCount: 3, trumpFirstRound: true, hostToken: 'h' });
+  bt.phase = 'bidding'; bt.round = 1; bt.trump = 'rot'; bt.trumpCard = 'rot-05'; bt.leader = 0; bt.current = 0; bt.playedCards = [];
+  bt.players.forEach((p,i)=>{ p.claimed = true; p.isBot = true; p.hand = [['rot-zauberer'],['blau-02'],['gelb-03']][i]; p.bid = null; });
+  assert.strictEqual(E.botBid(bt, 0, rng(5)), 1, 'Bot mit Magier sagt in Runde 1 mit Trumpf 1 an');
+  // Komplette kurze Partie mit Option läuft mit Bots durch (kein Hänger)
+  const tg = E.createTable({ playerCount: 4, rounds: 5, trumpFirstRound: true, hostToken: 'h' });
+  const rg = rng(31);
+  tg.players[0].claimed = false;
+  E.startGame(tg, rg);
+  tg.players.forEach(p => { p.isBot = true; });
+  let guard = 0;
+  while (tg.phase !== 'gameEnd' && guard++ < 20000) {
+    if (E.botStep(tg, rg)) continue;
+    if (tg.phase === 'trickPause') E.finishTrick(tg);
+    else if (tg.phase === 'trickEnd') E.collectTrick(tg, rg);
+    else if (tg.phase === 'roundEnd') E.nextRound(tg, rg);
+    else throw new Error('Partie mit Runde-1-Trumpf hängt: ' + tg.phase);
+  }
+  assert.strictEqual(tg.phase, 'gameEnd', 'Partie mit Option muss enden');
+  assert.strictEqual(tg.history.length, 5);
+  console.log('OK Runde 1 mit Trumpf: Trumpfkarte + eigene Karte sichtbar, Bots normal, Partie läuft');
+}
 
 // 5) Spielmodi: Basis (60, keine Sonderkarten), Jubiläum (67), eigene Auswahl
 {

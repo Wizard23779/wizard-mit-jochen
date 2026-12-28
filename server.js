@@ -324,7 +324,7 @@ function cloneForRematch(old, requesterSeat, nextSeries) {
     playerCount: old.playerCount, totalRounds: old.tournament ? undefined : old.totalRounds,
     rounds: old.tournament ? 'turnier' : undefined,
     mode: old.mode, specials: old.specials, bidMode: old.bidMode, plusMinus: old.plusMinus,
-    einfarbig: old.einfarbig, grossmagier: old.grossmagier, difficulty: old.difficulty,
+    einfarbig: old.einfarbig, grossmagier: old.grossmagier, trumpFirstRound: old.trumpFirstRound, difficulty: old.difficulty,
     tempo: old.tempo, announce: old.announce, series,
   });
   tables.set(t.id, t); touch(t);
@@ -501,6 +501,7 @@ const server = http.createServer(async (req, res) => {
           profile: b.profile, playerCount: b.playerCount, rounds: b.rounds, mode: b.daily ? 'dennis' : b.mode, specials: b.specials,
           bidMode: b.daily ? 'offen' : b.bidMode, plusMinus: true,
           einfarbig: b.daily ? false : b.einfarbig, grossmagier: b.daily ? false : b.grossmagier,
+          trumpFirstRound: b.daily ? false : b.trumpFirstRound === true,
           difficulty: b.difficulty, tempo: b.tempo, announce: b.announce, tutorial: b.tutorial === true,
           daily: b.daily === true, dailyDate, seed: b.daily ? 'shadowtrick-daily-' + dailyDate : null,
           seriesGames: b.seriesGames });

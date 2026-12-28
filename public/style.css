@@ -576,6 +576,11 @@ table.scores.score-table td.score-player{text-align:left}
   background:rgba(14,10,4,.88);border:1px solid rgba(216,185,106,.75);border-radius:14px;
   box-shadow:0 8px 24px rgba(0,0,0,.6),inset 0 1px 0 rgba(247,227,161,.22)}
 .strip-spacer{flex:1 1 auto;min-width:0}
+.strip-online-total{flex:0 0 auto;display:flex;align-items:center;gap:6px;white-space:nowrap;
+  font-size:13.5px;line-height:1;color:#cfc0a0;padding:0 2px}
+.strip-online-total .online-total-dot{width:8px;height:8px;border-radius:50%;background:#777;flex:0 0 auto}
+.strip-online-total.has-online .online-total-dot{background:#5fd35f;box-shadow:0 0 6px #5fd35f}
+.strip-online-total.none-online{opacity:.6}
 .strip-actions{flex:0 0 auto;display:flex;gap:6px;align-items:center}
 .strip-icon{position:relative;flex:0 0 auto;width:36px;height:36px;min-height:36px;padding:0;margin:0;
   display:flex;align-items:center;justify-content:center;font-size:19px;line-height:1;
