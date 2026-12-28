@@ -1009,10 +1009,10 @@ async function startTutorial() {
     startPolling();
   } catch (e) { showErr(e); }
 }
-function musicToggleHtml() {
+function musicToggleHtml(compact) {
   const on = getOptions().music;
-  return `<button class="btn music-toggle ${on ? '' : 'off'}" id="music-toggle"
-    title="Musik an/aus" aria-label="Musik an/aus" aria-pressed="${on}">${on ? '🔊 Musik an' : '🔇 Musik aus'}</button>`;
+  return `<button class="btn music-toggle ${compact ? 'compact ' : ''}${on ? '' : 'off'}" id="music-toggle"
+    title="Musik an/aus" aria-label="Musik an/aus" aria-pressed="${on}">${compact ? (on ? '🔊' : '🔇') : (on ? '🔊 Musik an' : '🔇 Musik aus')}</button>`;
 }
 function bindMusicToggle() {
   const btn = $('#music-toggle');
@@ -1021,7 +1021,7 @@ function bindMusicToggle() {
     const on = !getOptions().music;
     localStorage.setItem('wiz-music', on ? '1' : '0');
     unlockAudio(); applyAudioOptions();
-    btn.outerHTML = musicToggleHtml();
+    btn.outerHTML = musicToggleHtml(btn.classList.contains('compact'));
     bindMusicToggle();
   };
 }
@@ -1353,29 +1353,51 @@ async function friendsMenu(query='') {
   $('#friend-q').onkeydown=e=>{ if(e.key==='Enter') load(e.target.value); };
   load(query);
 }
+// Extravaganter Portal-Übergang beim „Spiel starten“: Das Portal-Bild
+// zoomt auf, Nebel + Glut steigen, ein Goldring weitet sich, dann
+// blendet es ins Setup-Menü über. Knapp eine Sekunde, bei
+// „Animationen reduzieren“ geht es direkt und ohne Effekt weiter.
+let portalTransitionBusy = false;
+function portalToSetup() {
+  if (portalTransitionBusy) return;
+  if (motionReduced()) { setupMenu(); return; }
+  portalTransitionBusy = true;
+  const overlay = document.createElement('div');
+  overlay.id = 'portal-transition';
+  overlay.setAttribute('aria-hidden', 'true');
+  overlay.innerHTML = '<div class="portal-zoom"></div><div class="portal-fog"></div>'
+    + '<div class="portal-embers"></div><div class="portal-ring"></div>';
+  document.body.appendChild(overlay);
+  requestAnimationFrame(() => overlay.classList.add('run'));
+  setTimeout(() => {
+    setupMenu();
+    overlay.classList.add('fade-out');
+    setTimeout(() => { overlay.remove(); portalTransitionBusy = false; }, 380);
+  }, 880);
+}
 function mainMenu() {
   clearInterval(pollTimer); pollTimer = null;
   app.className = 'home'; document.body.className = 'menu-bg';
   applyReduceMotion();
   app.innerHTML = `
-    ${bannerHtml(false)}
     <div class="main-menu">
-      <div class="music-row">${musicToggleHtml()}</div>
-      <div class="lobby-box" id="lobby-box" aria-live="polite">
+      <div class="lobby-box lobby-strip" id="lobby-box" aria-live="polite">
         <div class="lobby-stats">
           <span><b id="lobby-online">–</b><small>Spieler online</small></span>
-          <span><b id="lobby-games">–</b><small>Spiele online</small></span>
+          <span><b id="lobby-games">–</b><small>Spiele</small></span>
           <span><b id="lobby-profiles">–</b><small>Profile</small></span>
         </div>
         <div class="lobby-actions">
           <button type="button" class="btn slim" id="menu-chat">💬 Chat</button>
           <button type="button" class="btn slim secondary" id="menu-players">👥 Spieler</button>
+          ${musicToggleHtml(true)}
         </div>
       </div>
+      ${bannerHtml(false)}
       <div id="invite-box" class="hidden"></div>
       <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
       <div class="hint hidden" id="rejoin-hint"></div>
-      <button class="btn main-btn primary" id="menu-play">▶ Spiel starten</button>
+      <button class="btn main-btn primary portal-play" id="menu-play"><span class="portal-play-label">▶ Spiel starten</span></button>
       <div class="menu-grid">
         <button class="btn main-btn" id="menu-profile">👤 Profil</button>
         <button class="btn main-btn" id="menu-ranking">🏆 Rangliste</button>
@@ -1389,7 +1411,7 @@ function mainMenu() {
       ${isStandaloneApp() ? '' : '<button class="btn main-btn menu-install" id="install-app">📱 App installieren</button>'}
       <div class="err" id="err"></div>
     </div>`;
-  $('#menu-play').onclick = setupMenu;
+  $('#menu-play').onclick = portalToSetup;
   $('#menu-chat').onclick = () => openLobby('chat');
   $('#menu-players').onclick = () => openLobby('profiles');
   $('#menu-profile').onclick = profileMenu;
@@ -1409,7 +1431,6 @@ function mainMenu() {
   startLobbyPolling();
   checkSavedTable();
 }
-
 function profileMenu() {
   // Erst Profil ansehen (mit Statistiken), Bearbeiten per Button.
   // Wer noch kein Profil hat, legt beim ersten Klick eins an.
