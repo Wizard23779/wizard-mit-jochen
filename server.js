@@ -234,7 +234,10 @@ function recordSeries(t) {
   for (const p of t.players) {
     const key = p.profileId || ((p.isGuest ? 'guest:' : 'bot:') + p.name);
     t.series.scores[key] = (t.series.scores[key] || 0) + (p.score || 0);
-    t.series.names[key] = p.name;
+    const prof = p.profileId ? ranking.players[p.profileId] : null;
+    const level = prof ? R.progressForXp(prof.xp || 0).level : null;
+    t.series.names[key] = p.isGuest ? p.name
+      : `${p.title ? p.title + ' ' : ''}${p.name}${level ? ' · Lv. ' + level : ''}`;
   }
   if (t.series.current >= t.series.games) {
     t.series.finished = true;
@@ -320,6 +323,19 @@ function noteCardPlayed(t) {
 function view(t, seat) {
   maybeRecordRanking(t);
   const v = E.viewFor(t, seat);
+  // Level/Ladder kommen aus dem serverseitigen Profil, nicht vom Client.
+  // Gäste und Bots haben kein Level; Bots behalten Titel + BOT-Badge.
+  for (const vp of v.players) {
+    const tp = t.players[vp.seat];
+    const prof = tp && tp.profileId ? ranking.players[tp.profileId] : null;
+    if (tp && tp.profileId && !vp.isGuest && !vp.isBot) {
+      const progress = R.progressForXp(prof ? prof.xp || 0 : 0);
+      vp.xp = progress.xp; vp.level = progress.level;
+      vp.ladderPoints = prof && prof.ladder ? prof.ladder.points : R.LADDER_START;
+    } else {
+      vp.xp = null; vp.level = null; vp.ladderPoints = null;
+    }
+  }
   v.paceWaitMs = Math.max(0, (t._paceUntil || 0) - Date.now());
   const pc = pace(t);
   v.tempoFactor = pc.delayFactor; v.announceFactor = pc.announce;
@@ -442,7 +458,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
       }
       if (req.method === 'GET' && parts[1] === 'ranking' && parts.length === 2)
-        return json(res, 200, R.leaderboard(ranking));
+        return json(res, 200, R.leaderboard(ranking, url.searchParams.get('profileId') || ''));
       if (req.method === 'POST' && parts[1] === 'profile' && parts.length === 2) {
         const b = await readBody(req);
         const prof = E.normalizeProfile(b.profile, b.name);

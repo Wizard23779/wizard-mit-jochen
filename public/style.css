@@ -675,3 +675,19 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 @media (max-width:350px){
   .lobby-strip .lobby-stats span:nth-child(2) small{display:none}
 }
+
+/* Titel vor Name, Level hinter Name + EP/Ladder */
+.profile-name{overflow-wrap:anywhere;line-height:1.15}
+.friend-name{min-width:0;overflow-wrap:anywhere}
+.friend-name small{color:#cfc0a0}
+.ranking-player span{min-width:0;overflow-wrap:anywhere}
+.level-box{background:rgba(36,27,13,.82);border:1px solid #8a713f;border-radius:13px;
+  padding:10px 12px;margin:10px 0;text-align:left}
+.level-head{display:flex;justify-content:space-between;gap:10px;font-size:18px;color:#f2d98c}
+.level-bar{height:14px;background:#120d05;border:1px solid #55431f;border-radius:999px;
+  overflow:hidden;margin:8px 0 6px}
+.level-bar span{display:block;height:100%;min-width:2px;border-radius:999px;
+  background:linear-gradient(90deg,#8a5a12,#f2c531,#ffe9a0)}
+.level-sub{font-size:14px;line-height:1.35;color:#e8dcc0}
+.score-panel .hint.award-box{background:rgba(58,44,18,.72);border:1px solid #8a713f;
+  border-radius:11px;padding:8px 10px;color:#f0e6d2;text-align:left}

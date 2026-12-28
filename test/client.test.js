@@ -129,7 +129,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v53'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v54'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=54') && swJs.includes('/style.css?v=54'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ['Musik: An', 'Musik: Aus', 'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Optionen/Klick-Marker fehlt: ${marker}`);
 assert.ok(!appJs.includes('musicToggleHtml') && !appJs.includes('id="music-toggle"'),
@@ -257,7 +258,7 @@ console.log('OK Client: Profil fix, Gast mit GAST-Badge');
 // Spielernamen am Tisch vollständig lesbar: breites Badge, Schrift wird
 // bei langen Namen kleiner und darf umbrechen – kein „...“ mehr.
 for (const marker of ['function badgeNameClass', 'name-short', 'name-medium',
-  'name-long', 'name-xlong', 'badgeNameClass(p.name)'])
+  'name-long', 'name-xlong', 'badgeNameClass(displayName(p))'])
   assert.ok(appJs.includes(marker), `Namens-Badge-Marker fehlt: ${marker}`);
 for (const marker of ['width:min(148px,44vw)', '.seat.side-left{transform:translate(-36%,-50%)}',
   '.seat.side-right{transform:translate(-64%,-50%)}', 'grid-template-columns:22px minmax(0,1fr)',
@@ -270,9 +271,10 @@ const bnc = appJs.match(/function badgeNameClass[\s\S]*?\n\}/);
 assert.ok(bnc, 'badgeNameClass gefunden');
 const bctx = {};
 vm.runInNewContext(bnc[0] + '; this.cls = badgeNameClass;', bctx);
-for (const n of ['Morgana','Tharok','Fenris','Lilith','Kael'])
-  assert.strictEqual(bctx.cls(n), 'name-short', `${n} nicht in großer Stufe`);
-assert.strictEqual(bctx.cls('Spielername123456789'), 'name-xlong', '20-Zeichen-Name nicht in kleinster Stufe');
+for (const n of ['Nebelfee Morgana','Mondjäger Tharok','Höllenhund Fenris','Fluchweberin Lilith','Schattenhand Kael'])
+  assert.ok(['name-short','name-medium'].includes(bctx.cls(n)), `${n} nicht lesbar gestuft`);
+assert.strictEqual(bctx.cls('Magierjäger Spielername123456789 · Lv. 10'), 'name-xlong',
+  'Titel + 20-Zeichen-Name + Level nicht in kleinster Stufe');
 console.log('OK Client: Spielernamen am Tisch vollständig lesbar');
 
 // Kein kurzer Neustart beim Spielstart: kein Auto-Reload bei neuem
@@ -377,3 +379,25 @@ console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Lis
     'Portal-Bild fehlt in public/');
   console.log('OK Client: Statusleiste bündig oben, Zauberer-Feuer nur im Startbutton');
 }
+
+
+// Titel vor Name, Level hinter Name, EP/Ladder-Anzeige.
+for (const marker of ['function displayName', 'Magierjäger Dennis · Lv. 7',
+  'displayName(m, { own:m.own })', 'displayName(p, { own:p.own })',
+  'displayName(r, { own:r.id===me.id })', 'displayName(state.players[a.seat])',
+  "['ladder','⚔️ Ladder · Online gegen Menschen']", "rankingMenu('ladder')",
+  'level-box', 'level-bar', 'EP gesamt', 'Ladderpunkte', 'Levelaufstieg',
+  '⭐ EP:', '⚔️ Ladder:', 'cacheOwnProgress', 'progressFromXp',
+  'Gast · ohne EP/Ladder', 'jeder Erfolg gibt +'])
+  assert.ok(appJs.includes(marker), `Titel/Level/Ladder-Marker fehlt: ${marker}`);
+for (const marker of ['.level-box{', '.level-bar{', '.level-bar span{', '.award-box'])
+  assert.ok(css.includes(marker), `Titel/Level/Ladder-Stil fehlt: ${marker}`);
+const dn = appJs.match(/function displayName[\s\S]*?\n\}/);
+assert.ok(dn, 'displayName gefunden');
+const dctx = {};
+vm.runInNewContext(dn[0] + '; this.fmt = displayName;', dctx);
+assert.strictEqual(dctx.fmt({ title:'Magierjäger', name:'Dennis', level:7 }),
+  'Magierjäger Dennis · Lv. 7');
+assert.strictEqual(dctx.fmt({ title:'Gast', name:'Kalle', isGuest:true, level:7 }), 'Kalle');
+assert.strictEqual(dctx.fmt({ title:'Nebelfee', name:'Morgana', isBot:true }), 'Nebelfee Morgana');
+console.log('OK Client: Titel vor Name, Level hinter Name, EP/Ladder');

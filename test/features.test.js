@@ -175,3 +175,91 @@ console.log('features.test.js OK');
     'Presence aus der Zukunft zählt als Geist');
   console.log('features.test.js Hauptmenü-Lobby OK');
 }
+
+// Titel/Level/Ladder: EP pro Spiel + Erfolge, Ladder nur gegen Menschen.
+{
+  const R = require('../ranking');
+  assert.deepStrictEqual([0,99,100,299,300,600,1000,4500].map(x=>R.levelFromXp(x)),
+    [1,1,2,2,3,4,5,10], 'Level-Kurve falsch');
+  assert.deepStrictEqual(R.progressForXp(160),
+    { xp:160, level:2, currentLevelXp:100, nextLevelXp:300, intoLevel:60,
+      neededForNext:140, progressPercent:30 }, 'Level-Fortschritt falsch');
+  assert.deepStrictEqual([3,4,5,6].map(n=>[1,2,n-1,n].map(p=>R.ladderDelta(n,p))),
+    [[25,0,0,-25],[30,10,-10,-30],[36,12,-12,-36],[42,14,-14,-42]],
+    'Ladder-Platzierungen falsch');
+  assert.strictEqual(R.ladderDelta(4,1,2), 20, 'Ladder-Gleichstand Sieger falsch');
+  assert.strictEqual(R.ladderDelta(4,3,2), -20, 'Ladder-Gleichstand Letzte falsch');
+
+  const store = R.emptyStore();
+  const online = { id:'ladder-1', phase:'gameEnd', difficulty:'schatten', playerCount:4, totalRounds:8,
+    players:[
+      {seat:0,claimed:true,isBot:false,profileId:'p1',name:'Dennis',title:'Magierjäger',score:100,stats:{exactRounds:3}},
+      {seat:1,claimed:true,isBot:false,profileId:'p2',name:'Sophia',title:'Nebelkind',score:80,stats:{exactRounds:1}},
+      {seat:2,claimed:true,isBot:false,isGuest:true,name:'Kalle',title:'Gast',score:60,stats:{exactRounds:8}},
+      {seat:3,claimed:true,isBot:true,name:'Tharok',title:'Mondjäger',score:0,stats:{exactRounds:8}},
+    ] };
+  const award = R.recordGame(store, online);
+  const a1 = award.awards.find(a=>a.profileId==='p1');
+  const a2 = award.awards.find(a=>a.profileId==='p2');
+  assert.strictEqual(a1.place, 1); assert.strictEqual(a2.place, 2);
+  assert.strictEqual(a1.xpGain, 111, 'EP Sieger: 36 Teilnahme + 50 Platz + 15 Ansagen + 10 Online');
+  assert.strictEqual(a2.xpGain, 81, 'EP Zweiter: 36 + 30 + 5 + 10');
+  assert.strictEqual(a1.ladder.delta, 30); assert.strictEqual(a1.ladder.pointsAfter, 1030);
+  assert.strictEqual(a2.ladder.delta, 10); assert.strictEqual(a2.ladder.pointsAfter, 1010);
+  assert.ok(!award.awards.some(a=>a.seat===2), 'Gast bekommt EP/Ladder');
+  assert.ok(!Object.values(store.players).some(p=>p.name==='Kalle'), 'Gast im Profil-Store');
+  // Erster Sieg gibt zusätzlich 50 EP und löst Levelaufstieg aus.
+  assert.strictEqual(award.achievements.find(a=>a.profileId==='p1').xpGain, 50);
+  assert.strictEqual(store.players.p1.xp, 161);
+  assert.strictEqual(R.progressForXp(store.players.p1.xp).level, 2);
+  assert.strictEqual(R.recordGame(store, online), null, 'EP/Ladder doppelt gewertet');
+  assert.strictEqual(store.players.p1.xp, 161, 'EP bei Doppelwertung verändert');
+
+  // Letzter gegen Menschen: mehr Minus, wenig Platzierungs-EP.
+  const lastGame = { id:'ladder-2', phase:'gameEnd', difficulty:'schatten', playerCount:4, totalRounds:5,
+    players:[
+      {seat:0,claimed:true,isBot:false,profileId:'p2',name:'Sophia',score:100,stats:{exactRounds:0}},
+      {seat:1,claimed:true,isBot:false,profileId:'p3',name:'Uwe',score:80,stats:{exactRounds:0}},
+      {seat:2,claimed:true,isBot:false,profileId:'p4',name:'Anna',score:60,stats:{exactRounds:0}},
+      {seat:3,claimed:true,isBot:false,profileId:'p1',name:'Dennis',title:'Magierjäger',score:0,stats:{exactRounds:0}},
+    ] };
+  const lastAward = R.recordGame(store, lastGame).awards.find(a=>a.profileId==='p1');
+  assert.strictEqual(lastAward.place, 4);
+  assert.strictEqual(lastAward.ladder.delta, -30);
+  assert.strictEqual(lastAward.ladder.pointsAfter, 1000);
+  assert.strictEqual(lastAward.xpParts.placement, 5);
+
+  // Bot-Spiel: EP ja, Ladder nein.
+  const beforeLadder = store.players.p1.ladder.points;
+  const botGame = { id:'bot-xp', phase:'gameEnd', difficulty:'schatten', playerCount:4, totalRounds:5,
+    players:[
+      {seat:0,claimed:true,isBot:false,profileId:'p1',name:'Dennis',score:100,stats:{exactRounds:2}},
+      {seat:1,claimed:true,isBot:true,name:'Tharok',score:0,stats:{}},
+      {seat:2,claimed:true,isBot:true,name:'Morgana',score:0,stats:{}},
+      {seat:3,claimed:true,isBot:true,name:'Fenris',score:0,stats:{}},
+    ] };
+  const botAward = R.recordGame(store, botGame).awards[0];
+  assert.strictEqual(botAward.ladder, null, 'Ladder gegen Bots gewertet');
+  assert.strictEqual(store.players.p1.ladder.points, beforeLadder);
+  assert.ok(botAward.xpGain > 0, 'Keine EP gegen Bots');
+
+  const board = R.leaderboard(store, 'p1');
+  assert.strictEqual(board.lists.ladder[0].points >= board.lists.ladder[1].points, true);
+  assert.strictEqual(board.profile.progress.level, R.levelFromXp(store.players.p1.xp));
+  assert.strictEqual(board.profile.ladder.points, beforeLadder);
+  const summary = R.profileSummary(store, 'p1');
+  assert.strictEqual(summary.level, board.profile.progress.level);
+  assert.ok(summary.places.ladder >= 1);
+
+  // Bestehende Profile: EP/Ladder-Spiele werden übernommen, nicht genullt.
+  const legacy = R.emptyStore();
+  legacy.players.old = { id:'old', name:'Alt', title:'Stammgast',
+    categories:{ online:{ points:500, games:2, wins:1 } },
+    achievements:{ 'first-win':1 }, counters:{ exactRounds:10 } };
+  const legacyBoard = R.leaderboard(legacy, 'old');
+  assert.strictEqual(legacy.players.old.xp, 140, 'Legacy-EP falsch');
+  assert.strictEqual(legacyBoard.profile.progress.level, 2);
+  assert.strictEqual(legacyBoard.lists.ladder[0].games, 2);
+  assert.strictEqual(legacyBoard.lists.ladder[0].points, 1000);
+  console.log('features.test.js Titel/Level/Ladder OK');
+}

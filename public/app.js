@@ -384,6 +384,8 @@ function getProfile() {
   const color = localStorage.getItem('wiz-color');
   const avatarImg = localStorage.getItem('wiz-avatar-img');
   const cardBack = localStorage.getItem('wiz-cardback');
+  const cachedLevel = parseInt(localStorage.getItem('wiz-level'), 10);
+  const cachedXp = parseInt(localStorage.getItem('wiz-xp'), 10);
   return {
     id,
     name: (localStorage.getItem('wiz-name') || '').trim(),
@@ -392,6 +394,8 @@ function getProfile() {
     title: (PROFILE_TITLES.includes(title) || UNLOCK_TITLES.includes(title)) ? title : PROFILE_TITLES[0],
     color: PROFILE_COLORS.includes(color) ? color : PROFILE_COLORS[0],
     cardBack: CARD_BACKS.some(x=>x[0]===cardBack) ? cardBack : 'standard',
+    level: Number.isFinite(cachedLevel) && cachedLevel > 0 ? cachedLevel : null,
+    xp: Number.isFinite(cachedXp) && cachedXp >= 0 ? cachedXp : null,
   };
 }
 // Selfie-Avatar: kleines JPEG als Data-URL (256x256, max. ~80 KB).
@@ -424,7 +428,7 @@ function identityFieldHtml() {
   if (hasProfile()) {
     const prof = getProfile();
     return `<div class="identity-fixed">${avatarHtml(prof.avatar, prof.color, 'small', prof.avatarImg)}
-        <b>${esc(prof.name || 'Spieler')}</b></div>`;
+        <b>${esc(displayName(prof))}</b></div>`;
   }
   return `<input id="name" value="${esc(getGuestName())}" placeholder="Name eingeben" maxlength="20">`;
 }
@@ -437,6 +441,33 @@ function identityFromField() {
   return gameIdentity(el ? el.value : undefined);
 }
 function guestChip(p) { return p && p.isGuest && !p.isBot ? '<span class="chip guest-chip">GAST</span>' : ''; }
+// Anzeige überall gleich: Titel vor dem Namen, Level hinter dem Namen,
+// z. B. „Magierjäger Dennis · Lv. 7“. Gäste nur Name + GAST-Badge,
+// Bots Titel + Name + BOT-Badge, ohne Level.
+function displayName(p, opts = {}) {
+  if (!p) return 'Spieler';
+  const name = p.name || 'Spieler';
+  if (p.isGuest && !p.isBot) return name + (opts.own ? ' (du)' : '');
+  const title = p.title && p.title !== 'Gast' ? p.title + ' ' : '';
+  const level = Number.isFinite(p.level) && p.level > 0 ? ` · Lv. ${p.level}` : '';
+  return `${title}${name}${level}${opts.own ? ' (du)' : ''}`;
+}
+function progressFromXp(xp) {
+  const clean = Math.max(0, Math.floor(Number(xp) || 0));
+  const level = Math.max(1, Math.floor((1 + Math.sqrt(1 + clean / 12.5)) / 2));
+  const currentLevelXp = level <= 1 ? 0 : 50 * (level - 1) * level;
+  const nextLevelXp = 50 * level * (level + 1);
+  return { xp:clean, level, currentLevelXp, nextLevelXp,
+    intoLevel:clean - currentLevelXp, neededForNext:nextLevelXp - clean,
+    progressPercent:Math.min(100, Math.round(100 * (clean - currentLevelXp) / (nextLevelXp - currentLevelXp))) };
+}
+function cacheOwnProgress(progress) {
+  if (!progress) return;
+  try {
+    if (Number.isFinite(progress.level)) localStorage.setItem('wiz-level', String(progress.level));
+    if (Number.isFinite(progress.xp)) localStorage.setItem('wiz-xp', String(progress.xp));
+  } catch {}
+}
 function saveProfile(prof) {
   try {
     localStorage.setItem('wiz-name', (prof.name || '').trim());
@@ -1098,10 +1129,11 @@ async function heartbeat() {
       return;
     }
     const out = await post('/api/presence', presencePayload());
+    cacheOwnProgress(out.progress);
     pendingInvites = out.invites || [];
     const box = $('#invite-box');
     if (box) {
-      box.innerHTML = pendingInvites.map(inv=>`<div class="invite-row">📩 <b>${esc(inv.fromName)}</b> lädt dich ein!
+      box.innerHTML = pendingInvites.map(inv=>`<div class="invite-row">📩 <b>${esc(displayName({ name:inv.fromName, title:inv.fromTitle, level:inv.fromLevel }))}</b> lädt dich ein!
         <button class="btn slim" data-join-invite="${esc(inv.tableId)}">Beitreten</button></div>`).join('');
       box.classList.toggle('hidden', !pendingInvites.length);
       box.querySelectorAll('[data-join-invite]').forEach(b=>b.onclick=()=>joinTableById(b.dataset.joinInvite));
@@ -1191,8 +1223,8 @@ function renderLobbyModal(data) {
       <div class="chat-row ${m.own ? 'own' : ''}">
         ${avatarHtml(m.avatar, m.color, 'chat-avatar', (profileById.get(m.profileId) || {}).avatarImg)}
         <div class="chat-main">
-          <div class="chat-meta"><b>${esc(m.name)}${m.own ? ' (du)' : ''}</b>
-            ${m.title ? `<span>${esc(m.title)}</span>` : ''}<time>${esc(chatTime(m.at))}</time></div>
+          <div class="chat-meta"><b>${esc(displayName(m, { own:m.own }))}</b>
+            <time>${esc(chatTime(m.at))}</time></div>
           <div class="chat-text">${esc(m.text)}</div>
         </div>
       </div>`).join('')
@@ -1204,8 +1236,8 @@ function renderLobbyModal(data) {
   if (profileList) {
     profileList.innerHTML = data.profiles.length ? data.profiles.map(p => `
       <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
-        <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(p.name)}${p.own?' (du)':''}</b>
-        <br><small>${esc(p.title || 'Ohne Titel')} · ${p.online ? 'Online' : 'Offline'}</small></span>
+        <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p, { own:p.own }))}</b>
+        <br><small>${p.online ? 'Online' : 'Offline'} · Ladder ${p.ladderPoints ?? 1000}</small></span>
         ${p.own ? '<span class="chip">DU</span>'
           : !hasProfile() ? ''
           : p.friend ? `<button class="btn slim" data-lobby-invite="${esc(p.id)}">Einladen</button>
@@ -1329,7 +1361,7 @@ function menuShell(title, inner) {
 }
 async function achievementsMenu() {
   if (!hasProfile()) {
-    menuShell('✨ Erfolge', '<div class="hint">Als Gast gibt es keine Erfolge. Leg dir im Profil eins an, dann zählen Siege, Titel und Kartenrücken.</div>');
+    menuShell('✨ Erfolge', '<div class="hint">Als Gast gibt es keine Erfolge, EP oder Ladder. Leg dir im Profil eins an, dann zählen Siege, Titel, Kartenrücken und Level.</div>');
     enterScreen('achievements'); return;
   }
   menuShell('✨ Erfolge', '<div id="ach-list"><div class="hint">Lade Erfolge …</div></div>');
@@ -1338,10 +1370,15 @@ async function achievementsMenu() {
     const data = await api('/api/achievements?profileId=' + encodeURIComponent(getProfile().id));
     const el = $('#ach-list'); if (!el) return;
     const done = data.achievements.filter(a=>a.unlocked).length;
-    el.innerHTML = `<div class="hint">${done} von ${data.achievements.length} Erfolgen freigeschaltet. Belohnungen wählst du im Profil (Titel/Kartenrücken).</div>` +
+    cacheOwnProgress(data.progress);
+    const progress = data.progress || progressFromXp(getProfile().xp || 0);
+    el.innerHTML = `<div class="level-box"><div class="level-head"><b>⭐ Level ${progress.level}</b><span>${progress.xp} EP</span></div>
+      <div class="level-bar"><span style="width:${progress.progressPercent}%"></span></div>
+      <div class="level-sub">Noch ${progress.neededForNext} EP bis Level ${progress.level + 1} · jeder Erfolg gibt +${data.achievementXp || 50} EP</div></div>
+      <div class="hint">${done} von ${data.achievements.length} Erfolgen freigeschaltet. Belohnungen wählst du im Profil (Titel/Kartenrücken).</div>` +
       data.achievements.map(a=>`<div class="achievement ${a.unlocked?'unlocked':'locked'}">
         <div class="ach-icon">${a.unlocked?a.icon:'🔒'}</div><div><b>${esc(a.name)}</b>
-        <div>${esc(a.desc)}</div><small>Belohnung: ${esc(a.reward)}${a.unlocked?' · ✓ freigeschaltet':''}</small></div></div>`).join('');
+        <div>${esc(a.desc)}</div><small>Belohnung: ${esc(a.reward)} · +${data.achievementXp || 50} EP${a.unlocked?' · ✓ freigeschaltet':''}</small></div></div>`).join('');
   } catch { const el=$('#ach-list'); if(el) el.innerHTML='<div class="err">Erfolge gerade nicht erreichbar.</div>'; }
 }
 async function dailyMenu() {
@@ -1364,7 +1401,7 @@ async function dailyMenu() {
     const data = await api('/api/daily'); const el=$('#daily-list'); if(!el) return;
     el.innerHTML = data.list.length ? `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Versuche</th></tr>
       ${data.list.map((r,i)=>`<tr class="${r.id===prof.id?'own-row':''}"><td>${i+1}</td>
-      <td class="ranking-player">${avatarHtml(r.avatar,r.color,'small',r.avatarImg)}<span>${esc(r.name)}${r.id===prof.id?' (du)':''}</span></td>
+      <td class="ranking-player">${avatarHtml(r.avatar,r.color,'small',r.avatarImg)}<span>${esc(displayName(r, { own:r.id===prof.id }))}</span></td>
       <td><b>${r.score}</b></td><td>${r.games}</td></tr>`).join('')}</table>`
       : '<div class="hint">Heute noch kein Ergebnis. Sei der Erste!</div>';
   } catch { const el=$('#daily-list'); if(el) el.innerHTML='<div class="err">Tages-Rangliste nicht erreichbar.</div>'; }
@@ -1386,8 +1423,8 @@ async function friendsMenu(query='') {
     <div class="err" id="err"></div>`);
   enterScreen('friends'); heartbeat();
   const row = p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
-    <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(p.name)}</b>
-    ${p.title?`<br><small>${esc(p.title)}</small>`:''}</span>
+    <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>
+    <br><small>${p.online ? 'Online' : 'Offline'} · Ladder ${p.ladderPoints ?? 1000}</small></span>
     ${p.friend?`<button class="btn slim" data-invite-friend="${p.id}">Einladen</button>
       <button class="btn slim secondary" data-remove-friend="${p.id}">Entfernen</button>`
       :`<button class="btn slim" data-add-friend="${p.id}">➕ Freund</button>`}</div>`;
@@ -1474,7 +1511,7 @@ function mainMenu() {
   $('#menu-chat').onclick = () => openLobby('chat');
   $('#menu-players').onclick = () => openLobby('profiles');
   $('#menu-profile').onclick = profileMenu;
-  $('#menu-ranking').onclick = () => rankingMenu('online');
+  $('#menu-ranking').onclick = () => rankingMenu('ladder');
   $('#menu-tutorial').onclick = startTutorial;
   $('#menu-daily').onclick = dailyMenu;
   $('#menu-achievements').onclick = achievementsMenu;
@@ -1503,8 +1540,8 @@ function profileMenu() {
     <div class="panel menu-panel">
       <h2 class="menu-heading">👤 Profil</h2>
       <div class="profile-head profile-view-head">${avatarHtml(prof.avatar, prof.color, 'big', prof.avatarImg)}
-        <div><div class="profile-name">${esc(prof.name || 'Spieler')}</div>
-        <div class="profile-title">${esc(prof.title)}</div></div></div>
+        <div><div class="profile-name" id="profile-display-name">${esc(displayName(prof))}</div>
+        <div class="profile-title" id="profile-level-line">${prof.level ? 'Level ' + prof.level : 'Level wird geladen …'}</div></div></div>
       <div id="profile-stats"><div class="hint">Lade Statistiken …</div></div>
       <button class="btn primary" id="prof-edit">✏️ Profil bearbeiten</button>
     </div>
@@ -1516,20 +1553,30 @@ function profileMenu() {
 }
 async function loadProfileStats(prof) {
   const el = $('#profile-stats');
-  let cats = {};
+  let cats = {}, serverProfile = null;
   try {
-    const data = await api('/api/ranking');
+    const data = await api('/api/ranking?profileId=' + encodeURIComponent(prof.id));
+    serverProfile = data.profile || null;
     for (const [key] of RANKING_TABS) {
       const list = (data.lists && data.lists[key]) || [];
       const idx = list.findIndex(r => r.id === prof.id);
       cats[key] = idx >= 0 ? { ...list[idx], place: idx + 1 } : null;
     }
-  } catch { /* offline: Nullen zeigen */ }
+  } catch { /* offline: Cache/Nullen zeigen */ }
   if (!el || !document.body.contains(el)) return;
-  const tot = { games:0, wins:0, points:0, bestPlace:null, bestStreak:0 };
+  const progress = (serverProfile && serverProfile.progress)
+    || progressFromXp(prof.xp || 0);
+  cacheOwnProgress(progress);
+  const ladder = (serverProfile && serverProfile.ladder)
+    || { points:1000, games:0, wins:0, seconds:0, lasts:0, bestPlace:null };
+  const headName = $('#profile-display-name');
+  if (headName) headName.textContent = displayName({ ...prof, level:progress.level });
+  const headLevel = $('#profile-level-line');
+  if (headLevel) headLevel.textContent = `Level ${progress.level} · ${progress.xp} EP · Ladder ${ladder.points}`;
+  const tot = { games:0, wins:0, bestPlace:null, bestStreak:0 };
   for (const key of Object.keys(cats)) {
     const c = cats[key]; if (!c) continue;
-    tot.games += c.games; tot.wins += c.wins; tot.points += c.points;
+    tot.games += c.games; tot.wins += c.wins;
     tot.bestStreak = Math.max(tot.bestStreak, c.bestStreak || 0);
     if (tot.bestPlace === null || c.place < tot.bestPlace) tot.bestPlace = c.place;
   }
@@ -1537,16 +1584,25 @@ async function loadProfileStats(prof) {
   const quote = tot.games ? Math.round(100 * tot.wins / tot.games) : 0;
   const stat = (v, label) => `<div class="profile-stat"><b>${v}</b><span>${label}</span></div>`;
   el.innerHTML = `
+    <div class="level-box">
+      <div class="level-head"><b>⭐ Level ${progress.level}</b><span>${progress.xp} EP</span></div>
+      <div class="level-bar"><span style="width:${progress.progressPercent}%"></span></div>
+      <div class="level-sub">${progress.intoLevel} / ${progress.nextLevelXp - progress.currentLevelXp} EP in diesem Level · noch ${progress.neededForNext} EP bis Level ${progress.level + 1}</div>
+    </div>
     <div class="profile-stats">
-      ${stat(tot.games, 'Spiele')}${stat(tot.wins, 'Siege')}${stat(losses, 'Niederlagen')}
-      ${stat(quote + '%', 'Siegquote')}${stat(tot.points, 'Ranglistenpunkte')}
+      ${stat(progress.level, 'Level')}${stat(progress.xp, 'EP gesamt')}
+      ${stat(ladder.points, 'Ladderpunkte')}${stat(tot.games, 'Spiele')}
+      ${stat(tot.wins, 'Siege')}${stat(losses, 'Niederlagen')}
+      ${stat(quote + '%', 'Siegquote')}
       ${stat(tot.bestPlace ? '#' + tot.bestPlace : '–', 'Bester Ranglistenplatz')}
       ${stat(tot.bestStreak || '–', 'Beste Siegesserie')}
     </div>
     <table class="scores profile-cat-table"><tr><th>Wertung</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Platz</th></tr>
     ${RANKING_TABS.map(([key,label]) => { const c = cats[key];
-      return `<tr><td>${label}</td><td><b>${c ? c.points : 0}</b></td><td>${c ? c.wins : 0}</td><td>${c ? c.games : 0}</td><td>${c ? '#' + c.place : '–'}</td></tr>`; }).join('')}
+      const points = key === 'ladder' ? ladder.points : (c ? c.points : 0);
+      return `<tr><td>${label}</td><td><b>${points}</b></td><td>${c ? c.wins : 0}</td><td>${c ? c.games : 0}</td><td>${c ? '#' + c.place : '–'}</td></tr>`; }).join('')}
     </table>
+    <div class="hint">EP gibt es pro Spiel für Teilnahme, Platzierung und genaue Ansagen, Erfolge geben je 50 EP. Ladder-Punkte gibt es nur gegen andere Spieler nach Platzierung.</div>
     ${tot.games ? '' : '<div class="hint">Noch keine gewerteten Spiele. Gewinne ein Spiel, dann füllt sich deine Statistik!</div>'}`;
 }
 function profileEditMenu(isNew) {
@@ -1606,8 +1662,8 @@ function profileEditMenu(isNew) {
   }).catch(()=>{});
   const refresh = () => {
     $('#profile-head').innerHTML = `${avatarHtml(draft.avatar, draft.color, 'big', draft.avatarImg)}
-      <div><div class="profile-name">${esc(draft.name || 'Spieler')}</div>
-      <div class="profile-title">${esc(draft.title)}</div></div>`;
+      <div><div class="profile-name">${esc(displayName(draft))}</div>
+      <div class="profile-title">${draft.level ? 'Level ' + draft.level : ''}</div></div>`;
     document.querySelectorAll('[data-avatar]').forEach(x =>
       x.classList.toggle('sel', !draft.avatarImg && x.dataset.avatar === draft.avatar));
     document.querySelectorAll('[data-color]').forEach(x =>
@@ -1805,7 +1861,7 @@ async function openSelfieCamera(onDone) {
   };
 }
 const RANKING_TABS = [
-  ['online','🌐 Online gegen Menschen'],
+  ['ladder','⚔️ Ladder · Online gegen Menschen'],
   ['bots-lehrling','🤖 Bots · Gaukler-Lehrling'],
   ['bots-schatten','🤖 Bots · Schatten-Spieler'],
   ['bots-bannkreis','🤖 Bots · Bannkreis-Meister'],
@@ -1823,25 +1879,29 @@ async function rankingMenu(tab) {
         <button type="button" class="ranking-tab ${k===tab?'sel':''}" data-ranking-tab="${k}">${label}</button>`).join('')}
       </div>
       <div id="ranking-list"><div class="hint">Lade Rangliste …</div></div>
-      <div class="hint">Punkte gibt es für gewonnene Spiele (Platz 1): 100 Basis + 20 je Spieler über 3 + 5 je Runde + Bonus (online 75, Bots: Lehrling 0, Schatten 50, Bannkreis 100) + Vorsprung-Bonus bis 50. Bots stehen nicht in der Liste, das Tutorial zählt nicht.</div>
+      <div class="hint">${tab === 'ladder'
+        ? 'Ladder startet bei 1000 Punkten und zählt nur gegen andere Spieler: Sieg +25 bis +42, 2. Platz 0 bis +14, Vorletzter 0 bis −14, Letzter −25 bis −42 (je nach Spielerzahl, Gleichstand gemittelt). EP und Level stehen hinter dem Namen.'
+        : 'Bot-Punkte gibt es für gewonnene Spiele (Platz 1): 100 Basis + 20 je Spieler über 3 + 5 je Runde + Bonus (Lehrling 0, Schatten 50, Bannkreis 100) + Vorsprung-Bonus bis 50.'}
+        Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.</div>
     </div>
     <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
   document.querySelectorAll('[data-ranking-tab]').forEach(b => b.onclick = () => rankingMenu(b.dataset.rankingTab));
   $('#back-main').onclick = mainMenu;
   enterScreen('ranking');
   try {
-    const data = await api('/api/ranking');
+    const data = await api('/api/ranking?profileId=' + encodeURIComponent(me.id));
+    if (data.profile) cacheOwnProgress(data.profile.progress);
     const list = (data.lists && data.lists[tab]) || [];
     const el = $('#ranking-list');
     if (!el) return;
     if (!list.length) {
-      el.innerHTML = `<div class="hint">Noch keine gewerteten Spiele in dieser Liste. Gewinne ein Spiel, dann stehst du hier${me.name ? ', ' + esc(me.name) : ''}!</div>`;
+      el.innerHTML = `<div class="hint">Noch keine gewerteten Spiele in dieser Liste. Gewinne ein Spiel, dann stehst du hier${me.name ? ', ' + esc(displayName(me)) : ''}!</div>`;
       return;
     }
     el.innerHTML = `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Quote</th></tr>
       ${list.map((r,i)=>`<tr class="${r.id===me.id?'own-row':''}">
         <td>${i+1}</td>
-        <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small', r.avatarImg)}<span>${esc(r.name)}${r.id===me.id?' (du)':''}${r.title?`<br><small>${esc(r.title)}</small>`:''}</span></td>
+        <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small', r.avatarImg)}<span>${esc(displayName(r, { own:r.id===me.id }))}<br><small>${r.xp || 0} EP${tab === 'ladder' ? '' : ' · Ladder ' + (r.ladderPoints ?? 1000)}</small></span></td>
         <td><b>${r.points}</b></td><td>${r.wins}</td><td>${r.games}</td><td>${r.winRate}%</td></tr>`).join('')}
       </table>`;
   } catch (e) {
@@ -2088,7 +2148,7 @@ async function checkSavedTable() {
     if (!document.body.contains(btn)) return; // Menü inzwischen verlassen
     saveSeat(cand.tableId, cand.token);
     const me = s.players && s.players[s.mySeat];
-    btn.textContent = `↩ Zurück ins Spiel${me ? ' (' + me.name + ')' : ''}`;
+    btn.textContent = `↩ Zurück ins Spiel${me ? ' (' + displayName(me) + ')' : ''}`;
     btn.classList.remove('hidden');
     btn.onclick = () => {
       tableId = cand.tableId; token = cand.token;
@@ -2273,14 +2333,14 @@ function isLeaderSeat(seat) {
 function leaderStatusText() {
   const leader = state.players[state.leader];
   if (!leader) return '';
-  return state.leader === state.mySeat ? 'Du spielst aus' : `${leader.name} spielt aus`;
+  return state.leader === state.mySeat ? 'Du spielst aus' : `${displayName(leader)} spielt aus`;
 }
-// Lange Profilnamen (bis 20 Zeichen) vollständig zeigen: Schrift wird
-// stufenweise kleiner und darf umbrechen, statt mit „...“ abzuschneiden.
+// Titel + Name + Level vollständig zeigen: Schrift wird stufenweise
+// kleiner und darf umbrechen, statt mit „...“ abzuschneiden.
 function badgeNameClass(name) {
   const len = String(name || '').length;
-  return len <= 8 ? 'name-short' : len <= 12 ? 'name-medium'
-    : len <= 16 ? 'name-long' : 'name-xlong';
+  return len <= 14 ? 'name-short' : len <= 21 ? 'name-medium'
+    : len <= 29 ? 'name-long' : 'name-xlong';
 }
 function badge(p) {
   const latestEmote = [...(state.emotes||[])].reverse().find(e=>e.seat===p.seat && Date.now()-e.at<6000);
@@ -2289,24 +2349,24 @@ function badge(p) {
   // BOT/GAST steht in der Ansage-Zeile, damit das Badge kompakt bleibt;
   // SPIELT AUS/GEBER bekommen ihre eigene, gut sichtbare Zeile.
   const chips = [
-    leader ? `<span class="chip leader-chip" title="${p.seat===state.mySeat ? 'Du spielst aus' : esc(p.name) + ' spielt aus'}">▶ SPIELT AUS</span>` : '',
+    leader ? `<span class="chip leader-chip" title="${p.seat===state.mySeat ? 'Du spielst aus' : esc(displayName(p)) + ' spielt aus'}">▶ SPIELT AUS</span>` : '',
     state.dealer===p.seat ? '<span class="chip">🂠 GEBER</span>' : '',
   ].join('');
   const identityChip = p.isBot ? '<span class="chip">BOT</span>' : guestChip(p);
   return `<div class="badge ${turn?'turn':''} ${leader?'leader':''} ${leader && p.seat===state.mySeat?'own-leader':''}">
     ${playerAvatarHtml(p,'small')}
-    <div class="bname ${badgeNameClass(p.name)}"><span class="bname-text" title="${esc(p.name)}">${esc(p.name)}</span><span class="bscore" title="Punkte">${p.score}</span></div>
+    <div class="bname ${badgeNameClass(displayName(p))}"><span class="bname-text" title="${esc(displayName(p))}">${esc(displayName(p))}</span></div>
     <div class="bbid">${p.bid!==null ? 'Ansage '+p.bid
       : p.bidDone ? (state.bidMode==='geheim' ? 'Ansage geheim' : 'Ansage ✓')
-      : 'Ansage –'} ${dots(p)} ${identityChip}</div>
+      : 'Ansage –'} ${dots(p)} ${identityChip} <span class="bscore" title="Punkte">${p.score} Pkt</span></div>
     ${chips ? `<div class="bchips">${chips}</div>` : ''}
     ${latestEmote ? `<div class="emote-bubble">${latestEmote.icon} ${esc(latestEmote.text)}</div>` : ''}
   </div>`;
 }
 function playerBox(p) { // Lobby-Kacheln
   return `<div class="player">${p.claimed ? playerAvatarHtml(p,'lobby') : ''}
-    <div class="pname">${esc(p.name)}${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</div>
-    <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast' : (p.title ? esc(p.title) : (p.isBot ? 'Bot' : 'Mensch'))) : 'frei – Bot füllt auf'}</div></div>`;
+    <div class="pname">${esc(displayName(p))}${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</div>
+    <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast · ohne EP/Ladder' : p.isBot ? 'Bot' : 'Ladder ' + (p.ladderPoints ?? 1000)) : 'frei – Bot füllt auf'}</div></div>`;
 }
 // ---------- Tutorial-Einblendungen ----------
 // Kleine Erklärungen, jede einmal pro Tutorial, wegklickbar.
@@ -2364,7 +2424,7 @@ function render() {
 function renderJoin() {
   app.className = 'home'; document.body.className = 'menu-bg';
   applyReduceMotion();
-  const seats = state.players.map(p => p.name).join(' · ');
+  const seats = state.players.map(p => displayName(p)).join(' · ');
   app.innerHTML = `${bannerHtml(true, `${state.playerCount} Spieler, ${state.totalRounds} Runden<br>${esc(modeText(state))}<br>Im Spiel: ${esc(seats)}`)}
     <div class="panel menu-panel">${identityFieldHtml()}
       <button class="btn" id="join">Spiel beitreten</button>
@@ -2409,7 +2469,7 @@ function trumpChoiceCardId() {
 }
 function trumpChoiceText() {
   const seat = state.pending.seat, me = state.mySeat;
-  const name = state.players[seat].name;
+  const name = displayName(state.players[seat]);
   if (state.pending.reason === 'werwolf')
     return seat === me ? 'Du hast den Werwolf und bestimmst den Trumpf – oder kein Trumpf.'
       : `${name} hat den Werwolf und bestimmt den Trumpf.`;
@@ -2427,30 +2487,30 @@ function statusText() {
   switch (state.phase) {
     case 'trumpChoice': return trumpChoiceText();
     case 'bidding': {
-      const starter = state.leader===me ? 'Du startest die Runde' : `${state.players[state.leader].name} startet die Runde`;
+      const starter = state.leader===me ? 'Du startest die Runde' : `${displayName(state.players[state.leader])} startet die Runde`;
       if (state.bidMode && state.bidMode !== 'offen') {
         const mine = state.players[me];
         if (!mine.bidDone) return `${starter} · ` + (state.bidMode === 'geheim'
           ? 'Wie viele Stiche machst du? (geheim – keiner sieht es)'
           : 'Wie viele Stiche machst du? (verdeckt – alle gleichzeitig)');
-        const waiting = state.players.filter(p=>!p.bidDone).map(p=>p.name).join(', ');
+        const waiting = state.players.filter(p=>!p.bidDone).map(p=>displayName(p)).join(', ');
         return waiting ? `${starter} · Angesagt ✓ – warte auf ${waiting} …` : `${starter} · Alle haben angesagt …`;
       }
-      return state.current===me ? `${starter} · Wie viele Stiche machst du?` : `${cur.name} sagt an … · ${starter}`;
+      return state.current===me ? `${starter} · Wie viele Stiche machst du?` : `${displayName(cur)} sagt an … · ${starter}`;
     }
     case 'playing': {
       if (state.current===me)
         return state.leader===me ? 'Du spielst aus – Karte antippen spielt sie direkt!' : 'Du bist dran – Karte antippen spielt sie direkt!';
-      return state.current===state.leader ? `${cur.name} spielt aus …` : `${cur.name} legt … · ${leaderStatusText()}`;
+      return state.current===state.leader ? `${displayName(cur)} spielt aus …` : `${displayName(cur)} legt … · ${leaderStatusText()}`;
     }
-    case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${state.players[state.pending.seat].name} tauscht eine Karte …`;
-    case 'wolkeChoice': return state.pending.seat===me ? 'Wolke! Du musst deine Vorhersage um 1 ändern.' : `${state.players[state.pending.seat].name} muss seine Vorhersage um 1 ändern …`;
+    case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${displayName(state.players[state.pending.seat])} tauscht eine Karte …`;
+    case 'wolkeChoice': return state.pending.seat===me ? 'Wolke! Du musst deine Vorhersage um 1 ändern.' : `${displayName(state.players[state.pending.seat])} muss seine Vorhersage um 1 ändern …`;
     case 'jongleurPass': return 'Jongleur! Jeder gibt eine Karte nach links.';
     case 'trickPause': return 'Stich liegt – kurz gucken …';
     case 'trickEnd': {
       const next = state.lastTrick && state.players[state.lastTrick.leader];
       if (!next) return 'Stich fertig.';
-      return state.lastTrick.leader===me ? 'Stich fertig · Du spielst als Nächster aus.' : `Stich fertig · ${next.name} spielt als Nächster aus.`;
+      return state.lastTrick.leader===me ? 'Stich fertig · Du spielst als Nächster aus.' : `Stich fertig · ${displayName(next)} spielt als Nächster aus.`;
     }
     case 'roundEnd': return `Runde ${state.round} fertig!`;
     case 'gameEnd': return 'Spiel vorbei!';
@@ -2530,7 +2590,7 @@ function renderGame() {
   if (state.pot && !['roundEnd','gameEnd'].includes(state.phase)) html += `<div class="pot">🌫 Nebel-Pott: ${state.pot}</div>`;
   if (state.paused) html += `<div class="pause-overlay"><div class="pause-box">
     <div class="pause-title">⏸ Pause</div>
-    <div class="pause-sub">${state.pausedBy!==null && state.players[state.pausedBy] ? esc(state.players[state.pausedBy].name) + ' hat pausiert.' : 'Das Spiel ist angehalten.'}</div>
+    <div class="pause-sub">${state.pausedBy!==null && state.players[state.pausedBy] ? esc(displayName(state.players[state.pausedBy])) + ' hat pausiert.' : 'Das Spiel ist angehalten.'}</div>
     <button class="btn" id="resume">▶ Weiter spielen</button>
     <button class="btn danger" id="pause-quit">✕ Spiel beenden</button></div></div>`;
   for (const p of ['roundEnd','gameEnd'].includes(state.phase) ? [] : state.players) {
@@ -2542,11 +2602,11 @@ function renderGame() {
       const winner = state.phase==='trickEnd' && state.lastTrick && state.lastTrick.winner===p.seat;
       const justPlayed = state.trick.length && state.trick[state.trick.length-1].seat===p.seat && ['playing','trickPause'].includes(state.phase);
       const tag = tableLabel(play.cardId, play);
-      cardHtml = `<button type="button" class="seat-card zoomable ${winner?'winner':''} ${justPlayed?'just-played':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(p.name)} hat gespielt" aria-label="${esc(cardLabel(play.cardId))} von ${esc(p.name)} groß ansehen"><img src="${cardImg(play.cardId)}" alt="">
+      cardHtml = `<button type="button" class="seat-card zoomable ${winner?'winner':''} ${justPlayed?'just-played':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><img src="${cardImg(play.cardId)}" alt="">
         ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}${winner?'<span class="crown">👑</span>':''}</button>`;
     } else if (forehead && p.seat !== state.mySeat && p.hand.length) {
       const tag = tableLabel(p.hand[0]);
-      cardHtml = `<button type="button" class="seat-card zoomable" data-zoom-card="${p.hand[0]}" data-zoom-owner="Stirn-Karte von ${esc(p.name)}" aria-label="Stirn-Karte von ${esc(p.name)} groß ansehen"><img src="${cardImg(p.hand[0])}" alt="">
+      cardHtml = `<button type="button" class="seat-card zoomable" data-zoom-card="${p.hand[0]}" data-zoom-owner="Stirn-Karte von ${esc(displayName(p))}" aria-label="Stirn-Karte von ${esc(displayName(p))} groß ansehen"><img src="${cardImg(p.hand[0])}" alt="">
         ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}</button>`;
     }
     html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}${cardHtml}</div>`;
@@ -2571,7 +2631,7 @@ function renderGame() {
   } else if (state.phase==='diebChoice' && state.pending.seat===state.mySeat) {
     html += `<div class="dieb-row"><span>Mit wem tauschen? Dann Karte antippen:</span><div class="choice-row">${
       state.players.filter(p=>p.seat!==state.mySeat&&p.handCount>0).map(p=>
-        `<button class="suit-blau" data-dieb-target="${p.seat}">${esc(p.name)}</button>`).join('')}</div></div>`;
+        `<button class="suit-blau" data-dieb-target="${p.seat}">${esc(displayName(p))}</button>`).join('')}</div></div>`;
   } else if (state.phase==='trickEnd') {
     html += `<button class="btn secondary slim" id="collect">Weiter</button>`;
   } else if (state.phase==='roundEnd') {
@@ -2615,21 +2675,48 @@ function scoreTable() {
   if (last) for (const r of last.rows) roundPts[r.seat] = r.points;
   const cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : 'zero';
   const fmt = v => v > 0 ? '+' + v : String(v);
-  const award = state.phase === 'gameEnd' && state.rankingAward && state.rankingAward.category !== 'daily'
-    ? `<div class="hint">🏆 Rangliste (${esc(state.rankingAward.categoryLabel)}): ${state.rankingAward.awards.filter(a=>a.won).map(a=>`${esc(state.players[a.seat].name)} +${a.points} Punkte`).join(', ') || 'kein Sieger'}</div>` : '';
+  const progressAwards = state.phase === 'gameEnd' && state.rankingAward
+    ? (state.rankingAward.awards || []) : [];
+  const achBySeat = {};
+  for (const a of state.achievementAward || []) {
+    achBySeat[a.seat] = achBySeat[a.seat] || { xpGain:0, xpAfter:0, levelBefore:null, levelAfter:null, levelUp:false, names:[] };
+    achBySeat[a.seat].xpGain += a.xpGain || 0; achBySeat[a.seat].xpAfter = Math.max(achBySeat[a.seat].xpAfter, a.xpAfter || 0);
+    if (achBySeat[a.seat].levelBefore === null) achBySeat[a.seat].levelBefore = a.levelBefore;
+    achBySeat[a.seat].levelAfter = a.levelAfter;
+    achBySeat[a.seat].levelUp = achBySeat[a.seat].levelUp || !!a.levelUp;
+    achBySeat[a.seat].names.push(...(a.unlockedNames || a.unlocked || []));
+  }
+  const award = state.phase === 'gameEnd' && state.rankingAward
+    && state.rankingAward.category.startsWith('bots-')
+    ? `<div class="hint">🏆 Rangliste (${esc(state.rankingAward.categoryLabel)}): ${state.rankingAward.awards.filter(a=>a.won).map(a=>`${esc(displayName(state.players[a.seat]))} +${a.points} Punkte`).join(', ') || 'kein Sieger'}</div>` : '';
+  const xpAward = progressAwards.length
+    ? `<div class="hint award-box">⭐ EP: ${progressAwards.map(a => {
+        const ach = achBySeat[a.seat] || { xpGain:0 };
+        const totalXp = (a.xpGain || 0) + ach.xpGain;
+        const levelAfter = Math.max(a.levelAfter || 1, ach.levelAfter || 1);
+        const levelBefore = Math.min(a.levelBefore || levelAfter,
+          ach.levelBefore === null || ach.levelBefore === undefined ? levelAfter : ach.levelBefore);
+        if (a.seat === state.mySeat) cacheOwnProgress({ xp:Math.max(a.xpAfter || 0, ach.xpAfter || 0), level:levelAfter });
+        return `${esc(displayName({ ...state.players[a.seat], level:levelAfter }))} +${totalXp} EP (Platz ${a.place})`
+          + (levelAfter > levelBefore ? ` · 🎉 Levelaufstieg Lv. ${levelBefore} → Lv. ${levelAfter}` : '');
+      }).join('<br>')}</div>` : '';
+  const ladderAwards = progressAwards.filter(a => a.ladder);
+  const ladderAward = ladderAwards.length
+    ? `<div class="hint award-box">⚔️ Ladder: ${ladderAwards.map(a =>
+        `${esc(displayName(state.players[a.seat]))} ${a.ladder.delta > 0 ? '+' : ''}${a.ladder.delta} → ${a.ladder.pointsAfter}`).join(' · ')}</div>` : '';
   const dailyAward = state.phase === 'gameEnd' && state.dailyAward
-    ? `<div class="hint">📅 Tages-Challenge: ${state.dailyAward.awards.map(a=>`${esc(state.players[a.seat].name)} ${a.score} Punkte (bestes Ergebnis ${a.best})`).join(', ')}</div>` : '';
+    ? `<div class="hint">📅 Tages-Challenge: ${state.dailyAward.awards.map(a=>`${esc(displayName(state.players[a.seat]))} ${a.score} Punkte (bestes Ergebnis ${a.best})`).join(', ')}</div>` : '';
   const achAward = state.phase === 'gameEnd' && state.achievementAward && state.achievementAward.length
-    ? `<div class="hint">✨ Neuer Erfolg: ${state.achievementAward.map(a=>`${esc(state.players[a.seat].name)}: ${a.unlocked.join(', ')}`).join(' · ')}</div>` : '';
+    ? `<div class="hint award-box">✨ Neuer Erfolg: ${state.achievementAward.map(a=>`${esc(displayName(state.players[a.seat]))}: ${esc((a.unlockedNames || a.unlocked).join(', '))} (+${a.xpGain || 0} EP)`).join(' · ')}</div>` : '';
   const seriesBox = state.series ? `<div class="hint">🏟️ Turnier Spiel ${state.series.current}/${state.series.games}: ${
     Object.entries(state.series.scores||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${esc(state.series.names[k]||k)} ${v}`).join(' · ') || 'noch keine Punkte'
     }${state.series.finished && state.series.winnerName ? `<br><b>Turniersieger: ${esc(state.series.winnerName)} 👑</b>` : ''}</div>` : '';
   const title = state.phase === 'gameEnd' ? 'Spiel vorbei – Punkte' : `Runde ${state.round} fertig – Punkte`;
-  return `<div class="panel score-panel"><h3>${title}</h3>${award}${dailyAward}${achAward}${seriesBox}
+  return `<div class="panel score-panel"><h3>${title}</h3>${award}${xpAward}${ladderAward}${dailyAward}${achAward}${seriesBox}
     <div class="score-scroll"><table class="scores score-table">
     <colgroup><col class="col-player"><col class="col-num"><col class="col-num"><col class="col-num"><col class="col-total"></colgroup>
     <thead><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Runde</th><th>Gesamt</th></tr></thead>
-    <tbody>${rows.map(p=>`<tr><td class="score-player"><span class="score-player-inner">${playerAvatarHtml(p,'small')}<span class="score-name">${esc(p.name)}</span>${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</span></td><td>${p.bid??'–'}</td><td>${p.tricks}</td><td class="${cls(roundPts[p.seat] ?? 0)}">${last?fmt(roundPts[p.seat] ?? 0):'–'}</td><td class="${cls(p.score)}"><b>${p.score}</b></td></tr>`).join('')}</tbody>
+    <tbody>${rows.map(p=>`<tr><td class="score-player"><span class="score-player-inner">${playerAvatarHtml(p,'small')}<span class="score-name">${esc(displayName(p))}</span>${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</span></td><td>${p.bid??'–'}</td><td>${p.tricks}</td><td class="${cls(roundPts[p.seat] ?? 0)}">${last?fmt(roundPts[p.seat] ?? 0):'–'}</td><td class="${cls(p.score)}"><b>${p.score}</b></td></tr>`).join('')}</tbody>
     </table></div></div>`;
 }
 let diebTarget = null;
@@ -2642,8 +2729,8 @@ function bindGame() {
     if (!lt) return modal('<p>Noch kein Stich gespielt.</p><button class="btn" onclick="closeModal()">Schließen</button>');
     const ltTitle = lt.round && lt.round !== state.round ? `Letzter Stich (Runde ${lt.round})` : 'Letzter Stich';
     modal(`<h3>${ltTitle}</h3><div class="trick">${lt.plays.map(play=>`
-      <button type="button" class="slot zoomable ${lt.winner===play.seat?'winner':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(state.players[play.seat].name)} hat gespielt" aria-label="${esc(cardLabel(play.cardId))} groß ansehen"><img src="${cardImg(play.cardId)}" alt="">
-      <span class="who">${esc(state.players[play.seat].name)}<br>${esc(cardLabel(play.cardId))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</span></button>`).join('')}</div>
+      <button type="button" class="slot zoomable ${lt.winner===play.seat?'winner':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(state.players[play.seat]))} hat gespielt" aria-label="${esc(cardLabel(play.cardId))} groß ansehen"><img src="${cardImg(play.cardId)}" alt="">
+      <span class="who">${esc(displayName(state.players[play.seat]))}<br>${esc(cardLabel(play.cardId))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</span></button>`).join('')}</div>
       <button class="btn" onclick="closeModal()">Schließen</button>`);
     bindZoomCards();
   };
@@ -2693,12 +2780,12 @@ function showHistory() {
   const rounds = state.history || [], tricks = state.trickHistory || [];
   const roundHtml = rounds.map(h=>`<h4>Runde ${h.round} – Ansagen & Punkte</h4>
     <table class="scores"><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Punkte</th><th>Gesamt</th></tr>
-    ${h.rows.map(r=>`<tr><td>${esc(r.name)}${r.isBot?' <span class="chip">BOT</span>':(guestChip(r)?' '+guestChip(r):'')}</td><td>${r.bid}</td><td>${r.tricks}</td><td>${r.points>0?'+':''}${r.points}</td><td><b>${r.score}</b></td></tr>`).join('')}</table>`).join('');
+    ${h.rows.map(r=>`<tr><td>${esc(displayName(state.players[r.seat] || r))}${r.isBot?' <span class="chip">BOT</span>':(guestChip(r)?' '+guestChip(r):'')}</td><td>${r.bid}</td><td>${r.tricks}</td><td>${r.points>0?'+':''}${r.points}</td><td><b>${r.score}</b></td></tr>`).join('')}</table>`).join('');
   const trickHtml = tricks.length ? `<h4>Stiche</h4>` + tricks.map((tr,i)=>`<div class="history-trick">
     <b>Runde ${tr.round}, Stich ${tricks.filter(x=>x.round===tr.round).indexOf(tr)+1}</b>
     ${tr.pot?` · Nebel-Pott ${tr.pot}`:''}<br>
-    ${tr.plays.map(pl=>`${esc(state.players[pl.seat].name)}: ${esc(cardLabel(pl.cardId))}${tr.winner===pl.seat?' 👑':''}`).join(' · ')}
-    <br><small>${tr.winner!==null&&tr.winner!==undefined?esc(state.players[tr.winner].name)+' gewinnt':'Niemand bekommt den Stich'}${tr.bids&&tr.bids.some(b=>b!==null)?' · Ansagen: '+tr.bids.map((b,seat)=>esc(state.players[seat].name)+' '+(b??'–')).join(', '):''}</small></div>`).join('')
+    ${tr.plays.map(pl=>`${esc(displayName(state.players[pl.seat]))}: ${esc(cardLabel(pl.cardId))}${tr.winner===pl.seat?' 👑':''}`).join(' · ')}
+    <br><small>${tr.winner!==null&&tr.winner!==undefined?esc(displayName(state.players[tr.winner]))+' gewinnt':'Niemand bekommt den Stich'}${tr.bids&&tr.bids.some(b=>b!==null)?' · Ansagen: '+tr.bids.map((b,seat)=>esc(displayName(state.players[seat]))+' '+(b??'–')).join(', '):''}</small></div>`).join('')
     : '<div class="hint">Noch keine Stiche gespielt.</div>';
   modal(`<h3>📜 Spielverlauf</h3><div class="history-box">${roundHtml}${trickHtml}</div>
     <button class="btn" onclick="closeModal()">Schließen</button>`, 'history-modal');
@@ -2730,7 +2817,7 @@ function handTap(id) {
   // Nicht dran / nicht spielbar: groß angucken mit Erklärung
   let why = '';
   if (myTurn) why = 'Diese Karte geht gerade nicht – du musst die ausgespielte Farbe bedienen.';
-  else if (state.phase==='playing') why = `Du bist nicht dran, ${state.players[state.current].name} legt gerade.`;
+  else if (state.phase==='playing') why = `Du bist nicht dran, ${displayName(state.players[state.current])} legt gerade.`;
   else if (state.phase==='bidding') why = 'Erst ansagen, dann wird gespielt.';
   cardZoom(id, why);
 }

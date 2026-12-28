@@ -1,14 +1,29 @@
 'use strict';
 // Ranglisten-Logik (rein, testbar). Bots werden nie gelistet, nur Menschen
-// mit Profil-ID. Getrennte Wertungen: online gegen Menschen und gegen Bots
-// je Schwierigkeit. Tutorial zählt nicht, jedes Spiel nur einmal.
+// mit Profil-ID. Getrennte Wertungen: Ladder gegen andere Spieler,
+// Sieg-Punkte online und gegen Bots je Schwierigkeit. Dazu EP/Level pro
+// Profil. Tutorial zählt nicht, jedes Spiel nur einmal.
 const CATEGORIES = {
-  online: 'Online gegen Menschen',
+  online: 'Online-Siege gegen Menschen',
   'bots-lehrling': 'Gegen Bots · Gaukler-Lehrling',
   'bots-schatten': 'Gegen Bots · Schatten-Spieler',
   'bots-bannkreis': 'Gegen Bots · Bannkreis-Meister',
 };
 const DIFFICULTY_BONUS = { lehrling: 0, schatten: 50, bannkreis: 100 };
+// EP/Level: Level 2 ab 100 EP, danach steigt die nötige EP je Level um
+// 100 (Level 3 ab 300, Level 4 ab 600, Level 5 ab 1000, Level 10 ab 4500).
+const ACHIEVEMENT_XP = 50;
+// Ladder: Start 1000 Punkte, Platzierung gegen mindestens einen anderen
+// Menschen. Sieg deutlich plus, 2. Platz wenig plus, Vorletzter minus,
+// Letzter mehr minus, Mitte neutral/klein. Bei Gleichstand wird der
+// Mittelwert der belegten Plätze genommen.
+const LADDER_START = 1000;
+const LADDER_DELTAS = {
+  3: [25, 0, -25],
+  4: [30, 10, -10, -30],
+  5: [36, 12, 0, -12, -36],
+  6: [42, 14, 4, -4, -14, -42],
+};
 
 const ACHIEVEMENTS = [
   { id:'first-win', icon:'🏆', name:'Erster Sieg', desc:'Gewinne dein erstes Spiel.', reward:'Titel „Erster Sieger“', title:'Erster Sieger' },
@@ -55,9 +70,123 @@ function ensureStore(store) {
   store.chatSeq = Number.isFinite(store.chatSeq)
     ? store.chatSeq
     : store.chat.reduce((max, m) => Math.max(max, Number(m && m.id) || 0), 0);
+  for (const prof of Object.values(store.players)) ensureProfileProgress(prof);
   return store;
 }
 function emptyStats() { return { points: 0, games: 0, wins: 0, bestStreak: 0, streak: 0 }; }
+function xpForLevel(level) {
+  const l = Math.max(1, Math.floor(level) || 1);
+  return l <= 1 ? 0 : 50 * (l - 1) * l;
+}
+function levelFromXp(xp) {
+  const clean = Math.max(0, Math.floor(Number(xp) || 0));
+  return Math.max(1, Math.floor((1 + Math.sqrt(1 + clean / 12.5)) / 2));
+}
+function progressForXp(xp) {
+  const clean = Math.max(0, Math.floor(Number(xp) || 0));
+  const level = levelFromXp(clean);
+  const currentLevelXp = xpForLevel(level);
+  const nextLevelXp = xpForLevel(level + 1);
+  const intoLevel = clean - currentLevelXp;
+  const neededForNext = nextLevelXp - clean;
+  const span = nextLevelXp - currentLevelXp;
+  return { xp: clean, level, currentLevelXp, nextLevelXp, intoLevel,
+    neededForNext, progressPercent: span ? Math.min(100, Math.round(100 * intoLevel / span)) : 100 };
+}
+function emptyLadder() {
+  return { points: LADDER_START, games: 0, wins: 0, seconds: 0, lasts: 0, bestPlace: null };
+}
+function ensureProfileProgress(prof) {
+  if (!prof || typeof prof !== 'object') return prof;
+  prof.categories = prof.categories || {};
+  prof.achievements = prof.achievements || {};
+  prof.counters = prof.counters || {};
+  if (!prof.ladder || typeof prof.ladder !== 'object') {
+    // Bestehende Online-Spiele übernehmen, Ladder-Punkte starten bei 1000.
+    const online = prof.categories.online || {};
+    prof.ladder = { ...emptyLadder(), games: online.games || 0, wins: online.wins || 0 };
+  } else {
+    const ladder = prof.ladder;
+    ladder.points = Number.isFinite(ladder.points) ? Math.max(0, Math.round(ladder.points)) : LADDER_START;
+    ladder.games = Math.max(0, Math.floor(ladder.games) || 0);
+    ladder.wins = Math.max(0, Math.floor(ladder.wins) || 0);
+    ladder.seconds = Math.max(0, Math.floor(ladder.seconds) || 0);
+    ladder.lasts = Math.max(0, Math.floor(ladder.lasts) || 0);
+    ladder.bestPlace = Number.isFinite(ladder.bestPlace) ? ladder.bestPlace : null;
+  }
+  if (!Number.isFinite(prof.xp)) {
+    // Einmalige Übernahme für Profile von vor dem Level-System, damit
+    // bisherige Spiele/Siege/Erfolge nicht bei Level 1 neu anfangen.
+    const tot = totalsOf(prof);
+    prof.xp = tot.games * 20 + tot.wins * 30
+      + Object.keys(prof.achievements).length * ACHIEVEMENT_XP
+      + (prof.counters.exactRounds || 0) * 2;
+  }
+  prof.xp = Math.max(0, Math.floor(prof.xp));
+  return prof;
+}
+function awardXp(prof, amount) {
+  ensureProfileProgress(prof);
+  const xpGain = Math.max(0, Math.round(Number(amount) || 0));
+  const xpBefore = prof.xp;
+  const levelBefore = levelFromXp(xpBefore);
+  prof.xp += xpGain;
+  const levelAfter = levelFromXp(prof.xp);
+  return { xpGain, xpBefore, xpAfter: prof.xp, levelBefore, levelAfter,
+    levelUp: levelAfter > levelBefore };
+}
+function placements(t) {
+  const scores = (t.players || []).map(p => p.score || 0);
+  const out = {};
+  for (const p of t.players || []) {
+    const score = p.score || 0;
+    out[p.seat] = {
+      place: 1 + scores.filter(s => s > score).length,
+      tieCount: scores.filter(s => s === score).length,
+      score,
+    };
+  }
+  return out;
+}
+function ladderDelta(playerCount, place, tieCount = 1) {
+  const table = LADDER_DELTAS[Math.min(6, Math.max(3, playerCount || 4))];
+  const start = Math.min(table.length, Math.max(1, place || table.length));
+  const count = Math.max(1, Math.min(tieCount || 1, table.length - start + 1));
+  const sum = table.slice(start - 1, start - 1 + count).reduce((a, b) => a + b, 0);
+  return Math.round(sum / count);
+}
+function gameXp(t, p, placeInfo) {
+  const rounds = Math.max(0, t.totalRounds || 0);
+  const place = placeInfo ? placeInfo.place : (t.playerCount || 4);
+  const participation = 20 + rounds * 2;
+  const placement = place === 1 ? 50
+    : place === 2 ? 30
+    : place >= (t.playerCount || 4) ? 5 : 15;
+  const exact = 5 * Math.min(rounds, Math.max(0, (p.stats && p.stats.exactRounds) || 0));
+  const humans = (t.players || []).filter(x => x.claimed && !x.isBot).length;
+  const bonus = t.daily || humans >= 2 ? 10 : 0;
+  return { total: participation + placement + exact + bonus,
+    participation, placement, exact, bonus };
+}
+function recordLadder(prof, t, placeInfo) {
+  const humans = (t.players || []).filter(p => p.claimed && !p.isBot).length;
+  if (humans < 2 || t.tutorial) return null;
+  ensureProfileProgress(prof);
+  const ladder = prof.ladder;
+  const pointsBefore = ladder.points;
+  const nominalDelta = ladderDelta(t.playerCount || (t.players || []).length,
+    placeInfo.place, placeInfo.tieCount);
+  ladder.points = Math.max(0, ladder.points + nominalDelta);
+  ladder.games += 1;
+  if (placeInfo.place === 1) ladder.wins += 1;
+  if (placeInfo.place === 2) ladder.seconds += 1;
+  if (placeInfo.place >= (t.playerCount || 4)) ladder.lasts += 1;
+  ladder.bestPlace = ladder.bestPlace === null
+    ? placeInfo.place : Math.min(ladder.bestPlace, placeInfo.place);
+  return { place: placeInfo.place, tieCount: placeInfo.tieCount,
+    delta: ladder.points - pointsBefore, nominalDelta,
+    pointsBefore, pointsAfter: ladder.points, games: ladder.games, wins: ladder.wins };
+}
 
 function categoryOf(t) {
   const humans = (t.players || []).filter(p => p.claimed && !p.isBot);
@@ -90,6 +219,7 @@ function upsertProfile(store, profile) {
   if (profile.color) p.color = String(profile.color).slice(0, 20);
   if (profile.cardBack) p.cardBack = String(profile.cardBack).slice(0, 30);
   p.achievements = p.achievements || {};
+  ensureProfileProgress(p);
   return p;
 }
 function totalsOf(prof) {
@@ -97,9 +227,14 @@ function totalsOf(prof) {
   for (const st of Object.values(prof.categories || {})) { tot.games += st.games||0; tot.wins += st.wins||0; tot.points += st.points||0; }
   return tot;
 }
-function unlock(prof, id, out) {
+function unlock(prof, id, out, details) {
   prof.achievements = prof.achievements || {};
-  if (!prof.achievements[id]) { prof.achievements[id] = Date.now(); out.push(id); }
+  if (!prof.achievements[id]) {
+    prof.achievements[id] = Date.now();
+    out.push(id);
+    const xp = awardXp(prof, ACHIEVEMENT_XP);
+    if (details) details.push({ id, ...xp });
+  }
 }
 function evaluateAchievements(store, t, opts = {}) {
   ensureStore(store);
@@ -108,42 +243,58 @@ function evaluateAchievements(store, t, opts = {}) {
   const result = [];
   for (const p of humans) {
     const prof = upsertProfile(store, { id:p.profileId, name:p.name, avatar:p.avatar, avatarImg:p.avatarImg, title:p.title, color:p.color, cardBack:p.cardBack });
-    const before = { ...prof.achievements }; const fresh = [];
+    const fresh = []; const freshDetails = [];
     const tot = totalsOf(prof); const st = p.stats || {}; const won = (p.score||0) === top;
-    if (won && tot.wins >= 1) unlock(prof,'first-win',fresh);
-    if ((st.maxExactBid||0) >= 10) unlock(prof,'exact-10',fresh);
-    if (st.bombeLast) unlock(prof,'bombe-last',fresh);
-    if (st.bannVsDrache) unlock(prof,'bann-drache',fresh);
-    if (st.feeVsDrache) unlock(prof,'fee-drache',fresh);
-    if (st.umkehrWin) unlock(prof,'umkehr-win',fresh);
-    if (st.nebelPotWin) unlock(prof,'nebel-pot',fresh);
-    if ((st.exactZero||0) >= 1) unlock(prof,'exact-zero',fresh);
-    if ((st.exactRounds||0) >= 5) unlock(prof,'exact-5',fresh);
-    if (tot.wins >= 10) unlock(prof,'wins-10',fresh);
-    if (t.daily && won) unlock(prof,'daily-win',fresh);
-    if (opts.seriesWinnerId && opts.seriesWinnerId === p.profileId) unlock(prof,'series-win',fresh);
+    if (won && tot.wins >= 1) unlock(prof,'first-win',fresh,freshDetails);
+    if ((st.maxExactBid||0) >= 10) unlock(prof,'exact-10',fresh,freshDetails);
+    if (st.bombeLast) unlock(prof,'bombe-last',fresh,freshDetails);
+    if (st.bannVsDrache) unlock(prof,'bann-drache',fresh,freshDetails);
+    if (st.feeVsDrache) unlock(prof,'fee-drache',fresh,freshDetails);
+    if (st.umkehrWin) unlock(prof,'umkehr-win',fresh,freshDetails);
+    if (st.nebelPotWin) unlock(prof,'nebel-pot',fresh,freshDetails);
+    if ((st.exactZero||0) >= 1) unlock(prof,'exact-zero',fresh,freshDetails);
+    if ((st.exactRounds||0) >= 5) unlock(prof,'exact-5',fresh,freshDetails);
+    if (tot.wins >= 10) unlock(prof,'wins-10',fresh,freshDetails);
+    if (t.daily && won) unlock(prof,'daily-win',fresh,freshDetails);
+    if (opts.seriesWinnerId && opts.seriesWinnerId === p.profileId) unlock(prof,'series-win',fresh,freshDetails);
     prof.counters = prof.counters || {};
-    if (!t.daily) prof.counters.exactRounds = (prof.counters.exactRounds||0) + (st.exactRounds||0);
+    // Erfolge können bei Turnierende + Spielwertung zweimal ausgewertet
+    // werden: genaue Ansagen (und damit EP-Erfolge) nur einmal je Spiel zählen.
+    prof.counters.exactCountedGames = prof.counters.exactCountedGames || {};
+    if (!t.daily && !(t.id && prof.counters.exactCountedGames[t.id])) {
+      prof.counters.exactRounds = (prof.counters.exactRounds||0) + (st.exactRounds||0);
+      if (t.id) prof.counters.exactCountedGames[t.id] = Date.now();
+      const counted = Object.keys(prof.counters.exactCountedGames);
+      if (counted.length > 500) {
+        counted.sort((a,b)=>prof.counters.exactCountedGames[a]-prof.counters.exactCountedGames[b]);
+        for (const id of counted.slice(0, counted.length - 500)) delete prof.counters.exactCountedGames[id];
+      }
+    }
     const cats = prof.categories || {};
     const bestStreak = Math.max(0, ...Object.values(cats).map(c=>c.bestStreak||0));
     const bestLoss = Math.max(0, ...Object.values(cats).map(c=>c.bestLossStreak||0));
-    if (bestStreak >= 3) unlock(prof,'streak-3',fresh);
-    if (bestStreak >= 5) unlock(prof,'streak-5',fresh);
-    if (bestStreak >= 10) unlock(prof,'streak-10',fresh);
-    if (bestLoss >= 3) unlock(prof,'loss-3',fresh);
-    if (bestLoss >= 5) unlock(prof,'loss-5',fresh);
-    if (bestLoss >= 10) unlock(prof,'loss-10',fresh);
-    if (tot.wins >= 25) unlock(prof,'wins-25',fresh);
-    if (tot.wins >= 50) unlock(prof,'wins-50',fresh);
-    if (((cats.online||{}).wins||0) >= 5) unlock(prof,'online-5',fresh);
-    if (((cats.online||{}).wins||0) >= 15) unlock(prof,'online-15',fresh);
-    if (((cats['bots-bannkreis']||{}).wins||0) >= 3) unlock(prof,'bannkreis-3',fresh);
-    if (((cats['bots-bannkreis']||{}).wins||0) >= 10) unlock(prof,'bannkreis-10',fresh);
-    if ((prof.counters.exactRounds||0) >= 25) unlock(prof,'exact-25',fresh);
-    if ((prof.counters.exactRounds||0) >= 100) unlock(prof,'exact-100',fresh);
-    if (tot.games >= 25) unlock(prof,'games-25',fresh);
-    if (tot.games >= 100) unlock(prof,'games-100',fresh);
-    if (fresh.length) result.push({ seat:p.seat, profileId:p.profileId, unlocked:fresh });
+    if (bestStreak >= 3) unlock(prof,'streak-3',fresh,freshDetails);
+    if (bestStreak >= 5) unlock(prof,'streak-5',fresh,freshDetails);
+    if (bestStreak >= 10) unlock(prof,'streak-10',fresh,freshDetails);
+    if (bestLoss >= 3) unlock(prof,'loss-3',fresh,freshDetails);
+    if (bestLoss >= 5) unlock(prof,'loss-5',fresh,freshDetails);
+    if (bestLoss >= 10) unlock(prof,'loss-10',fresh,freshDetails);
+    if (tot.wins >= 25) unlock(prof,'wins-25',fresh,freshDetails);
+    if (tot.wins >= 50) unlock(prof,'wins-50',fresh,freshDetails);
+    if (((cats.online||{}).wins||0) >= 5) unlock(prof,'online-5',fresh,freshDetails);
+    if (((cats.online||{}).wins||0) >= 15) unlock(prof,'online-15',fresh,freshDetails);
+    if (((cats['bots-bannkreis']||{}).wins||0) >= 3) unlock(prof,'bannkreis-3',fresh,freshDetails);
+    if (((cats['bots-bannkreis']||{}).wins||0) >= 10) unlock(prof,'bannkreis-10',fresh,freshDetails);
+    if ((prof.counters.exactRounds||0) >= 25) unlock(prof,'exact-25',fresh,freshDetails);
+    if ((prof.counters.exactRounds||0) >= 100) unlock(prof,'exact-100',fresh,freshDetails);
+    if (tot.games >= 25) unlock(prof,'games-25',fresh,freshDetails);
+    if (tot.games >= 100) unlock(prof,'games-100',fresh,freshDetails);
+    if (fresh.length) result.push({ seat:p.seat, profileId:p.profileId, unlocked:fresh,
+      unlockedNames:fresh.map(id => (ACHIEVEMENTS.find(a=>a.id===id)||{}).name || id),
+      xpGain:freshDetails.reduce((sum,d)=>sum+d.xpGain,0),
+      xpBefore:freshDetails[0].xpBefore, xpAfter:freshDetails[freshDetails.length-1].xpAfter,
+      levelBefore:freshDetails[0].levelBefore, levelAfter:freshDetails[freshDetails.length-1].levelAfter,
+      levelUp:freshDetails.some(d=>d.levelUp), details:freshDetails });
   }
   return result;
 }
@@ -169,7 +320,8 @@ function dailyLeaderboard(store, date) {
   ensureStore(store);
   const day = store.daily[date] || {};
   return { date, list:Object.values(day).map(e=>{ const p=store.players[e.profileId]||{};
-    return { id:e.profileId, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'', score:e.score, games:e.games||1 };
+    const progress = progressForXp(p.xp || 0);
+    return { id:e.profileId, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'', xp:progress.xp, level:progress.level, score:e.score, games:e.games||1 };
   }).sort((a,b)=>b.score-a.score || a.name.localeCompare(b.name)) };
 }
 function achievementsFor(store, profileId) {
@@ -178,7 +330,10 @@ function achievementsFor(store, profileId) {
   return { achievements: ACHIEVEMENTS.map(a=>({ ...a, unlocked:!!unlocked[a.id], unlockedAt:unlocked[a.id]||null })),
     unlockedTitles: ACHIEVEMENTS.filter(a=>a.title&&unlocked[a.id]).map(a=>a.title),
     titles: ACHIEVEMENTS.filter(a=>a.title).map(a=>({ title:a.title, desc:a.desc, unlocked:!!unlocked[a.id] })),
-    unlockedCardBacks: ['standard', ...ACHIEVEMENTS.filter(a=>a.cardBack&&unlocked[a.id]).map(a=>a.cardBack)] };
+    unlockedCardBacks: ['standard', ...ACHIEVEMENTS.filter(a=>a.cardBack&&unlocked[a.id]).map(a=>a.cardBack)],
+    achievementXp: ACHIEVEMENT_XP,
+    progress: progressForXp(p.xp || 0),
+    ladder: p.ladder ? { ...p.ladder } : emptyLadder() };
 }
 function prunePresence(store, now = Date.now()) {
   ensureStore(store);
@@ -192,7 +347,11 @@ function prunePresence(store, now = Date.now()) {
 function publicProfile(store, id, now = Date.now()) {
   const p = store.players[id]; if (!p) return null;
   const seen = Number((store.presence||{})[id] || 0);
+  ensureProfileProgress(p);
+  const progress = progressForXp(p.xp);
   return { id:p.id, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'',
+    xp:progress.xp, level:progress.level, ladderPoints:p.ladder.points,
+    ladderGames:p.ladder.games, ladderWins:p.ladder.wins,
     online: seen > 0 && seen <= now + PRESENCE_TTL_MS && now - seen < PRESENCE_TTL_MS,
     achievements:Object.keys(p.achievements||{}).length };
 }
@@ -201,7 +360,7 @@ function heartbeat(store, profile, now = Date.now()) {
   const p = upsertProfile(store, profile); if (!p) return null;
   store.presence[p.id] = now;
   const invites = store.invites.filter(i=>i.to===p.id && now-i.at < 3600e3);
-  return { ok:true, invites };
+  return { ok:true, invites, profile:publicProfile(store, p.id, now), progress:progressForXp(p.xp), ladder:{ ...p.ladder } };
 }
 function friendsData(store, profileId, query, now = Date.now()) {
   ensureStore(store); prunePresence(store, now);
@@ -220,7 +379,12 @@ function setFriend(store, profileId, friendId, add) {
 function addInvite(store, fromId, toId, tableId) {
   ensureStore(store);
   if (!store.players[toId] || !tableId) return null;
-  const inv = { id:Date.now().toString(36)+Math.random().toString(36).slice(2,7), from:fromId, fromName:(store.players[fromId]||{}).name||'Spieler', to:toId, tableId:String(tableId), at:Date.now() };
+  const from = store.players[fromId] || {};
+  if (from.id) ensureProfileProgress(from);
+  const inv = { id:Date.now().toString(36)+Math.random().toString(36).slice(2,7), from:fromId,
+    fromName:from.name||'Spieler', fromTitle:from.title||'',
+    fromLevel:from.id ? progressForXp(from.xp).level : null,
+    to:toId, tableId:String(tableId), at:Date.now() };
   store.invites = store.invites.filter(i=>!(i.to===toId&&i.tableId===inv.tableId)&&Date.now()-i.at<3600e3);
   store.invites.push(inv); return inv;
 }
@@ -238,6 +402,8 @@ function publicChatMessage(store, message, profileId) {
     // bei jeder Nachricht wiederholen (Polling bleibt schlank).
     avatarImg: '',
     title: current.title || message.title || '',
+    level: current.level || message.level || 1,
+    xp: current.xp || message.xp || 0,
     color: current.color || message.color || '',
     text: message.text,
     at: message.at,
@@ -285,6 +451,8 @@ function addChatMessage(store, profile, text, now = Date.now()) {
     name: prof.name || 'Spieler',
     avatar: prof.avatar || null,
     title: prof.title || '',
+    level: progressForXp(prof.xp).level,
+    xp: prof.xp,
     color: prof.color || '',
     text: clean,
     at: now,
@@ -296,24 +464,46 @@ function addChatMessage(store, profile, text, now = Date.now()) {
   return publicChatMessage(store, message, prof.id);
 }
 // Wertet ein beendetes Spiel genau einmal. Rückgabe: Award-Info oder null.
+// EP gibt es für Teilnahme, Platzierung, genaue Ansagen und Online/Tages-
+// Bonus; Erfolge geben zusätzlich ACHIEVEMENT_XP. Ladder nur gegen andere
+// Menschen, Gäste/Bots bekommen keine EP/Ladder.
 function recordGame(store, t) {
   ensureStore(store);
   if (!store || !t || t.tutorial || t.phase !== 'gameEnd') return null;
-  if (t.daily) {
-    const dailyAward = recordDaily(store, t);
-    const achievements = dailyAward ? evaluateAchievements(store, t) : [];
-    return dailyAward ? { category:'daily', categoryLabel:'Tägliche Herausforderung', points:0, awards:[], dailyAward, achievements } : null;
-  }
-  if (store.countedGames[t.id]) return null;
   const humans = (t.players || []).filter(p => p.claimed && !p.isBot && p.profileId);
   if (!humans.length) return null;
+  const placeMap = placements(t);
+  const awardProgress = p => {
+    const prof = upsertProfile(store, { id:p.profileId, name:p.name, avatar:p.avatar,
+      avatarImg:p.avatarImg, title:p.title, color:p.color, cardBack:p.cardBack });
+    const xpParts = gameXp(t, p, placeMap[p.seat]);
+    const xp = awardXp(prof, xpParts.total);
+    const ladder = recordLadder(prof, t, placeMap[p.seat]);
+    return { prof, place:placeMap[p.seat].place, tieCount:placeMap[p.seat].tieCount,
+      xpGain:xp.xpGain, xpParts, xpBefore:xp.xpBefore, xpAfter:xp.xpAfter,
+      levelBefore:xp.levelBefore, levelAfter:xp.levelAfter, levelUp:xp.levelUp, ladder };
+  };
+  if (t.daily) {
+    const dailyAward = recordDaily(store, t);
+    if (!dailyAward) return null;
+    for (const award of dailyAward.awards) {
+      const p = humans.find(x => x.seat === award.seat);
+      if (p) Object.assign(award, awardProgress(p), { won:placeMap[p.seat].place === 1 });
+      delete award.prof;
+    }
+    const achievements = evaluateAchievements(store, t);
+    return { category:'daily', categoryLabel:'Tägliche Herausforderung', points:0,
+      awards:dailyAward.awards, dailyAward, achievements };
+  }
+  if (store.countedGames[t.id]) return null;
   const category = categoryOf(t);
   const scores = t.players.map(p => p.score || 0).sort((a, b) => b - a);
   const top = scores[0], second = scores.length > 1 ? scores[1] : top;
   const points = winPoints(t, top, second);
   const awards = [];
   for (const p of humans) {
-    const prof = upsertProfile(store, { id: p.profileId, name: p.name, avatar: p.avatar, avatarImg: p.avatarImg, title: p.title, color: p.color, cardBack: p.cardBack });
+    const progress = awardProgress(p);
+    const prof = progress.prof; delete progress.prof;
     if (!prof.categories[category]) prof.categories[category] = emptyStats();
     const st = prof.categories[category];
     st.games += 1;
@@ -322,7 +512,8 @@ function recordGame(store, t) {
       st.bestStreak = Math.max(st.bestStreak || 0, st.streak); st.lossStreak = 0; }
     else { st.streak = 0; st.lossStreak = (st.lossStreak || 0) + 1;
       st.bestLossStreak = Math.max(st.bestLossStreak || 0, st.lossStreak); }
-    awards.push({ seat: p.seat, profileId: p.profileId, won, points: won ? points : 0 });
+    awards.push({ seat:p.seat, profileId:p.profileId, won,
+      points:won ? points : 0, ...progress });
   }
   store.countedGames[t.id] = Date.now();
   // Alte Spiel-IDs ausmisten, damit die Datei nicht endlos wächst.
@@ -332,21 +523,63 @@ function recordGame(store, t) {
     for (const id of ids.slice(0, ids.length - 2000)) delete store.countedGames[id];
   }
   const achievements = evaluateAchievements(store, t);
-  return { category, categoryLabel: CATEGORIES[category], points, awards, achievements };
+  return { category, categoryLabel:CATEGORIES[category], points, awards, achievements };
 }
-function leaderboard(store) { ensureStore(store);
-  const out = {};
+function profileSummary(store, profileId, now = Date.now()) {
+  ensureStore(store);
+  const prof = store.players[profileId];
+  if (!prof) return null;
+  ensureProfileProgress(prof);
+  const board = leaderboard(store);
+  const places = {};
+  for (const [key, list] of Object.entries(board.lists)) {
+    const idx = list.findIndex(r => r.id === profileId);
+    places[key] = idx >= 0 ? idx + 1 : null;
+  }
+  return { ...publicProfile(store, profileId, now), progress:progressForXp(prof.xp),
+    ladder:{ ...prof.ladder }, categories:prof.categories || {}, places,
+    totals:totalsOf(prof) };
+}
+function leaderboard(store, profileId = '') {
+  ensureStore(store);
+  const base = p => {
+    ensureProfileProgress(p);
+    const progress = progressForXp(p.xp);
+    return { id:p.id, name:p.name || 'Spieler', avatar:p.avatar,
+      avatarImg:p.avatarImg || '', title:p.title || '', color:p.color || '',
+      cardBack:p.cardBack || 'standard', xp:progress.xp, level:progress.level,
+      ladderPoints:p.ladder.points, ladderGames:p.ladder.games, ladderWins:p.ladder.wins,
+      achievements:Object.keys(p.achievements || {}).length };
+  };
+  const out = {
+    ladder: Object.values(store.players || {})
+      .filter(p => { ensureProfileProgress(p); return p.ladder.games > 0; })
+      .map(p => ({ ...base(p), points:p.ladder.points, games:p.ladder.games,
+        wins:p.ladder.wins, seconds:p.ladder.seconds, lasts:p.ladder.lasts,
+        bestPlace:p.ladder.bestPlace, bestStreak:(p.categories.online || {}).bestStreak || 0,
+        winRate:p.ladder.games ? Math.round(100 * p.ladder.wins / p.ladder.games) : 0 }))
+      .sort((a,b)=>b.points-a.points || b.wins-a.wins || b.winRate-a.winRate || a.name.localeCompare(b.name)),
+  };
   for (const cat of Object.keys(CATEGORIES)) {
     out[cat] = Object.values(store.players || {})
       .filter(p => p.categories && p.categories[cat] && p.categories[cat].games > 0)
       .map(p => {
         const st = p.categories[cat];
-        return { id: p.id, name: p.name || 'Spieler', avatar: p.avatar, avatarImg: p.avatarImg || '', title: p.title || '', color: p.color || '', cardBack:p.cardBack||'standard', achievements:Object.keys(p.achievements||{}).length,
-          points: st.points, games: st.games, wins: st.wins, bestStreak: st.bestStreak || 0,
-          winRate: st.games ? Math.round(100 * st.wins / st.games) : 0 };
+        return { ...base(p), points:st.points, games:st.games, wins:st.wins,
+          bestStreak:st.bestStreak || 0,
+          winRate:st.games ? Math.round(100 * st.wins / st.games) : 0 };
       })
-      .sort((a, b) => b.points - a.points || b.wins - a.wins || b.winRate - a.winRate || a.name.localeCompare(b.name));
+      .sort((a,b)=>b.points-a.points || b.wins-a.wins || b.winRate-a.winRate || a.name.localeCompare(b.name));
   }
-  return { categories: CATEGORIES, lists: out };
+  const result = { categories:{ ladder:'⚔️ Ladder · Online gegen Menschen', ...CATEGORIES },
+    lists:out, ladderStart:LADDER_START, ladderDeltas:LADDER_DELTAS,
+    achievementXp:ACHIEVEMENT_XP };
+  if (profileId && store.players[profileId]) {
+    const prof = store.players[profileId];
+    ensureProfileProgress(prof);
+    result.profile = { ...publicProfile(store, profileId), progress:progressForXp(prof.xp),
+      ladder:{ ...prof.ladder }, categories:prof.categories || {}, totals:totalsOf(prof) };
+  }
+  return result;
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_DELTAS, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, addInvite, lobbyData, addChatMessage };
