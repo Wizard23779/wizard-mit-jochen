@@ -500,14 +500,26 @@ function dots(p) {
   for (let i = p.bid; i < p.tricks; i++) h += `<span class="dot over"></span>`;
   return `<span class="dots">${h}</span>`;
 }
+function isLeaderSeat(seat) {
+  // Ausspieler des aktuellen Stichs; in Trumpfwahl/Ansage ist das zugleich
+  // der Rundenstarter. Am Runden-/Spielende gibt es noch keinen nächsten
+  // Ausspieler, deshalb dort kein Symbol (Krone zeigt den Stich-Gewinner).
+  return state.leader === seat && !['lobby','roundEnd','gameEnd'].includes(state.phase);
+}
+function leaderStatusText() {
+  const leader = state.players[state.leader];
+  if (!leader) return '';
+  return state.leader === state.mySeat ? 'Du spielst aus' : `${leader.name} spielt aus`;
+}
 function badge(p) {
   const turn = state.current === p.seat && ['bidding','playing'].includes(state.phase);
+  const leader = isLeaderSeat(p.seat);
   const chips = [
+    leader ? `<span class="chip leader-chip" title="${p.seat===state.mySeat ? 'Du spielst aus' : esc(p.name) + ' spielt aus'}">▶ SPIELT AUS</span>` : '',
     state.dealer===p.seat ? '<span class="chip">🂠 GEBER</span>' : '',
-    state.leader===p.seat && state.phase!=='lobby' ? '<span class="chip">▶ START</span>' : '',
     p.isBot ? '<span class="chip">BOT</span>' : '',
   ].join('');
-  return `<div class="badge ${turn?'turn':''}">
+  return `<div class="badge ${turn?'turn':''} ${leader?'leader':''} ${leader && p.seat===state.mySeat?'own-leader':''}">
     <div class="bname">${esc(p.name)} <span class="bscore">${p.score}</span></div>
     <div class="bbid">${p.bid!==null ? 'Ansage '+p.bid
       : p.bidDone ? (state.bidMode==='geheim' ? 'Ansage geheim' : 'Ansage ✓')
@@ -593,22 +605,31 @@ function statusText() {
   switch (state.phase) {
     case 'trumpChoice': return trumpChoiceText();
     case 'bidding': {
+      const starter = state.leader===me ? 'Du startest die Runde' : `${state.players[state.leader].name} startet die Runde`;
       if (state.bidMode && state.bidMode !== 'offen') {
         const mine = state.players[me];
-        if (!mine.bidDone) return state.bidMode === 'geheim'
+        if (!mine.bidDone) return `${starter} · ` + (state.bidMode === 'geheim'
           ? 'Wie viele Stiche machst du? (geheim – keiner sieht es)'
-          : 'Wie viele Stiche machst du? (verdeckt – alle gleichzeitig)';
+          : 'Wie viele Stiche machst du? (verdeckt – alle gleichzeitig)');
         const waiting = state.players.filter(p=>!p.bidDone).map(p=>p.name).join(', ');
-        return waiting ? `Angesagt ✓ – warte auf ${waiting} …` : 'Alle haben angesagt …';
+        return waiting ? `${starter} · Angesagt ✓ – warte auf ${waiting} …` : `${starter} · Alle haben angesagt …`;
       }
-      return state.current===me ? 'Wie viele Stiche machst du?' : `${cur.name} sagt an …`;
+      return state.current===me ? `${starter} · Wie viele Stiche machst du?` : `${cur.name} sagt an … · ${starter}`;
     }
-    case 'playing': return state.current===me ? 'Du bist dran – Karte antippen spielt sie direkt!' : `${cur.name} legt …`;
+    case 'playing': {
+      if (state.current===me)
+        return state.leader===me ? 'Du spielst aus – Karte antippen spielt sie direkt!' : 'Du bist dran – Karte antippen spielt sie direkt!';
+      return state.current===state.leader ? `${cur.name} spielt aus …` : `${cur.name} legt … · ${leaderStatusText()}`;
+    }
     case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${state.players[state.pending.seat].name} tauscht eine Karte …`;
     case 'wolkeChoice': return state.pending.seat===me ? 'Wolke! Du musst deine Vorhersage um 1 ändern.' : `${state.players[state.pending.seat].name} muss seine Vorhersage um 1 ändern …`;
     case 'jongleurPass': return 'Jongleur! Jeder gibt eine Karte nach links.';
     case 'trickPause': return 'Stich liegt – kurz gucken …';
-    case 'trickEnd': return 'Stich fertig.';
+    case 'trickEnd': {
+      const next = state.lastTrick && state.players[state.lastTrick.leader];
+      if (!next) return 'Stich fertig.';
+      return state.lastTrick.leader===me ? 'Stich fertig · Du spielst als Nächster aus.' : `Stich fertig · ${next.name} spielt als Nächster aus.`;
+    }
     case 'roundEnd': return `Runde ${state.round} fertig!`;
     case 'gameEnd': return 'Spiel vorbei!';
     default: return '';

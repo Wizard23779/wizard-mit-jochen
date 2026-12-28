@@ -49,3 +49,12 @@ console.log('OK Client: Gaukler/Magier ohne Farbzusatz');
 assert.ok(appJs.includes('Einfarben-Fluch aktiv – nur der Zahlenwert zählt'), 'Modus-Hinweis im Spiel fehlt');
 assert.ok(appJs.includes('mode-strip'), 'Modus-Leiste im Spiel fehlt');
 console.log('OK Client: aktiver Einfarben-Fluch im Spiel sichtbar');
+
+// Ausspieler-Symbol: deutliches Badge + Status, auch in der Ansage-Phase
+for (const marker of ['▶ SPIELT AUS', 'leader-chip', 'isLeaderSeat', 'Du spielst aus',
+  'startet die Runde', 'spielt als Nächster aus', 'own-leader'])
+  assert.ok(appJs.includes(marker), `Ausspieler-Marker fehlt: ${marker}`);
+assert.ok(!appJs.includes('▶ START'), 'altes START-Badge noch da');
+const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
+assert.ok(css.includes('.chip.leader-chip') && css.includes('.badge.leader'), 'Ausspieler-Stil fehlt');
+console.log('OK Client: Ausspieler-Symbol am Badge und im Status');
