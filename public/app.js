@@ -1820,7 +1820,7 @@ function profileEditMenu(isNew) {
     if (!f) return;
     try {
       draft.avatarImg = await imageFileToAvatar(f);
-      $('#prof-selfie-hint').textContent = '✓ Bild als Avatar übernommen – automatisch im Shadowtrick-Look.';
+      $('#prof-selfie-hint').textContent = '✓ Bild als Avatar übernommen – Original, ohne Filter.';
       $('#prof-err').textContent = '';
       refresh();
     } catch { $('#prof-err').textContent = 'Bild konnte nicht gelesen werden. Versuch ein anderes Bild oder ein Selfie.'; }
@@ -1838,8 +1838,10 @@ let selfieStream = null;
 function stopSelfieCamera() {
   if (selfieStream) { selfieStream.getTracks().forEach(t => t.stop()); selfieStream = null; }
 }
-// Automatischer SHADOWTRICK-Filter: dunkler, mehr Kontrast, warm-golden,
-// fester düsterer Hintergrund, Gesicht per weicher Ellipsen-Maske freigestellt.
+// Automatischer SHADOWTRICK-Filter NUR für Selfies: dunkler, mehr Kontrast,
+// warm-golden, fester düsterer Hintergrund, Gesicht per weicher
+// Ellipsen-Maske freigestellt. Hochgeladene Bilder laufen NICHT hier durch,
+// sie werden per cropUploadToAvatar() im Original übernommen.
 let avatarBgPromise = null;
 function loadAvatarBg() {
   if (!avatarBgPromise) avatarBgPromise = new Promise(res => {
@@ -1912,17 +1914,29 @@ async function cropToAvatar(source, w, h) {
   while (url.length > 80000 && q > 0.3) { q -= 0.15; url = c.toDataURL('image/jpeg', q); }
   return url;
 }
+// Hochgeladenes Bild („Bild wählen“): Original übernehmen – KEIN Filter,
+// KEIN Hintergrund ersetzen/entfernen. Nur quadratisch zuschneiden und
+// auf 256x256 bringen; rund angezeigt wird es per CSS wie jeder Avatar.
+function cropUploadToAvatar(source, w, h) {
+  const size = Math.min(w, h), c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const x = c.getContext('2d');
+  x.drawImage(source, (w - size) / 2, (h - size) / 2, size, size, 0, 0, 256, 256);
+  let q = 0.82, url = c.toDataURL('image/jpeg', q);
+  while (url.length > 80000 && q > 0.3) { q -= 0.15; url = c.toDataURL('image/jpeg', q); }
+  return url;
+}
 async function imageFileToAvatar(file) {
   try {
     const bmp = await createImageBitmap(file);
-    return await cropToAvatar(bmp, bmp.width, bmp.height);
+    return cropUploadToAvatar(bmp, bmp.width, bmp.height);
   } catch {
     const url = URL.createObjectURL(file);
     try {
       const img = await new Promise((res, rej) => {
         const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url;
       });
-      return await cropToAvatar(img, img.naturalWidth, img.naturalHeight);
+      return cropUploadToAvatar(img, img.naturalWidth, img.naturalHeight);
     } finally { URL.revokeObjectURL(url); }
   }
 }

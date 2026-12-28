@@ -129,8 +129,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v65'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=65') && swJs.includes('/style.css?v=65'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v66'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=66') && swJs.includes('/style.css?v=66'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -259,6 +259,26 @@ for (const marker of ['loadAvatarBg', 'avatar-bg-feuerberge.webp', 'contrast(1.2
   'automatisch im Shadowtrick-Look'])
   assert.ok(appJs.includes(marker), `Selfie-Filter-Marker fehlt: ${marker}`);
 console.log('OK Client: Automatischer Selfie-Filter');
+
+// Getrennte Verarbeitung: Upload = Original ohne Filter/Hintergrund,
+// Selfie = Filter + Feuerberge-Hintergrund.
+for (const marker of ['function cropUploadToAvatar', 'cropUploadToAvatar(bmp', 'cropUploadToAvatar(img',
+  '✓ Bild als Avatar übernommen – Original, ohne Filter.'])
+  assert.ok(appJs.includes(marker), `Upload-Original-Marker fehlt: ${marker}`);
+assert.ok(!appJs.includes('Bild als Avatar übernommen – automatisch im Shadowtrick-Look'),
+  'Upload-Hinweis darf keinen Shadowtrick-Look mehr versprechen');
+assert.ok(appJs.includes('✓ Selfie-Avatar übernommen – automatisch im Shadowtrick-Look.'),
+  'Selfie-Hinweis mit Shadowtrick-Look fehlt');
+{ // Upload-Funktion darf keinerlei Filter-/Hintergrund-Verarbeitung enthalten
+  const start = appJs.indexOf('function cropUploadToAvatar');
+  const end = appJs.indexOf('async function imageFileToAvatar');
+  const uploadFn = appJs.slice(start, end);
+  for (const banned of ['filter', 'loadAvatarBg', 'getImageData', 'destination-in', 'avatar-bg-feuerberge'])
+    assert.ok(!uploadFn.includes(banned), `Upload-Funktion enthält verbotene Verarbeitung: ${banned}`);
+  // Selfie-Pfad nutzt weiter die gestylte Verarbeitung
+  assert.ok(appJs.includes('cropToAvatar(video'), 'Selfie nutzt nicht mehr cropToAvatar (mit Filter)');
+}
+console.log('OK Client: Upload ohne Filter, Selfie mit Filter getrennt');
 
 // Neue eigene Kartenrücken-Designs statt echter Kartenmotive.
 for (const marker of ['rueck-drachen-schwarz.webp','rueck-bannkreis-gold.webp','rueck-glut.webp',
