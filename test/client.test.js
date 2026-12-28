@@ -129,8 +129,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v64'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=64') && swJs.includes('/style.css?v=64'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v65'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=65') && swJs.includes('/style.css?v=65'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -551,18 +551,27 @@ for (const good of ['${p.ladderPoints ?? 50} Punkte', '${ladder.points} Punkte',
   assert.ok(appJs.includes(good), `Punkte-Anzeige fehlt: ${good}`);
 console.log('OK Client: Punkte-Anzeige statt Ladder-Zahl');
 
-// Eigenes Liga-Menü: Button im Hauptmenü, alle Stufen mit Grenzen,
-// eigener Stand mit Aufstiegs-Abstand und Abstiegs-Puffer, eigene Logos.
-for (const marker of ['id="menu-leagues"', "$('#menu-leagues').onclick = leaguesMenu",
-  'function leaguesMenu', "enterScreen('leagues')", 'function leagueMenuHtml',
-  'function leagueStages', 'function leagueLogo', 'DU BIST HIER',
+// Gemeinsames Menü „Rangliste & Liga“: EIN Button im Hauptmenü statt
+// getrennter Rangliste/Ligen, eigener Stand oben, Reiter für Ladder,
+// Bot-Listen, Tages-Rangliste und Liga-Stufen (alle 15 Stufen mit
+// Grenzen, Aufstiegs-Abstand, Abstiegs-Puffer und eigenen Logos).
+for (const marker of ['id="menu-ranking"', '>🏆 Rangliste & Liga</button>',
+  "$('#menu-ranking').onclick = () => rankingMenu('ladder')",
+  'function rankingMenu', "enterScreen('ranking')",
+  'function leagueMenuHtml', 'function leagueStatusHtml', 'function leagueStagesHtml',
+  'id="league-status"', 'function leagueStages', 'function leagueLogo', 'DU BIST HIER',
   'Punkte</b> bis zum Aufstieg', 'rutschst du auf', 'Puffer:',
-  'id="profile-leagues"', 'id="ranking-leagues"', 'Liga-Menü: alle Stufen & Punkte',
-  "'leagues','achievements'"])
-  assert.ok(appJs.includes(marker), `Liga-Menü-Marker fehlt: ${marker}`);
+  "'daily','📅 Tages-Rangliste'", "'leagues','💎 Liga-Stufen'",
+  'id="profile-leagues"', '🏆 Rangliste & Liga: alle Stufen & Punkte',
+  "() => rankingMenu('leagues')", 'function rankingHint', "'ranking','achievements'"])
+  assert.ok(appJs.includes(marker), `Rangliste&Liga-Marker fehlt: ${marker}`);
+// Keine getrennten Menüs/Buttons mehr für Rangliste und Ligen.
+for (const gone of ['id="menu-leagues"', 'function leaguesMenu', 'id="ranking-leagues"',
+  "enterScreen('leagues')", '💎 Liga-Menü: alle Stufen & Punkte'])
+  assert.ok(!appJs.includes(gone), `getrenntes Liga-Menü noch da: ${gone}`);
 for (const marker of ['.league-logo svg{', '.league-row{', '.league-row.current',
-  '.league-group-head{', '.chip.league-here{', '.league-status-head{'])
-  assert.ok(css.includes(marker), `Liga-Menü-Stil fehlt: ${marker}`);
+  '.league-group-head{', '.chip.league-here{', '.league-status-head{', '.ranking-scroll{'])
+  assert.ok(css.includes(marker), `Rangliste&Liga-Stil fehlt: ${marker}`);
 const lgm = appJs.match(/const LEAGUE_DEFS[\s\S]*?function leagueOf/);
 assert.ok(lgm, 'Liga-Helfer für Menü-Test gefunden');
 const mctx = {};
@@ -584,4 +593,4 @@ for (const id of ['bronze', 'silber', 'gold', 'diamant', 'obsidian']) {
   const svg = mctx.logo(id);
   assert.ok(svg.includes('<svg') && svg.includes('league-logo'), `Liga-Logo fehlt: ${id}`);
 }
-console.log('OK Client: Liga-Menü mit Stufen, Grenzen, Aufstieg/Abstieg und Logos');
+console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufstieg/Abstieg, Logos');
