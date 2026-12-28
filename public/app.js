@@ -2034,11 +2034,28 @@ function renderGame() {
   const n = state.playerCount;
   const bidsSum = state.players.reduce((s,p)=>s+(p.bid||0),0);
   const bidsDone = state.players.filter(p=>p.bidDone).length;
-  const ansagenText = state.bidMode === 'geheim'
-    ? 'Ansagen geheim'
-    : state.bidMode === 'verdeckt' && state.phase === 'bidding'
-      ? `Ansagen ${bidsDone}/${state.playerCount} abgegeben`
-      : `Ansagen ${bidsSum}/${state.cardsThisRound || state.round}`;
+  // Obere Leiste: Runde + Ansagen-Summe groß und klar. Summe nur zeigen,
+  // wenn die Regeln sie hergeben (verdeckt erst nach dem Aufdecken, geheim
+  // erst am Rundenende – vorher nur eigene Ansage bzw. Abgabe-Zähler).
+  const tricksThisRound = state.cardsThisRound || state.round;
+  const allBid = bidsDone >= state.playerCount;
+  const bidsRevealed = ['roundEnd','gameEnd'].includes(state.phase);
+  const bidDiff = bidsSum - tricksThisRound;
+  let ansagenMain, ansagenSub, ansagenClass = '';
+  if (state.bidMode === 'geheim' && !bidsRevealed) {
+    ansagenMain = 'geheim';
+    ansagenSub = me.bidDone ? `Deine Ansage: ${me.bid}` : 'noch nicht angesagt';
+  } else if (state.bidMode === 'verdeckt' && state.phase === 'bidding') {
+    ansagenMain = `${bidsDone} von ${state.playerCount}`;
+    ansagenSub = 'verdeckt abgegeben';
+  } else {
+    ansagenMain = bidsDone ? `${bidsSum} von ${tricksThisRound}` : `– von ${tricksThisRound}`;
+    if (allBid && bidDiff > 0) { ansagenClass = 'over'; ansagenSub = `▲ ${bidDiff} zu viel`; }
+    else if (allBid && bidDiff < 0) { ansagenClass = 'under'; ansagenSub = `▼ ${-bidDiff} zu wenig`; }
+    else if (allBid) { ansagenClass = 'exact'; ansagenSub = 'genau aufgegangen'; }
+    else if (bidDiff > 0) { ansagenClass = 'over'; ansagenSub = `▲ schon ${bidDiff} zu viel`; }
+    else ansagenSub = `${bidsDone} von ${state.playerCount} angesagt`;
+  }
   const forehead = (state.cardsThisRound || state.round)===1 && ['bidding','trumpChoice'].includes(state.phase);
   const playOf = seat => state.trick.find(x => x.seat === seat);
   // Bei der Trumpfwahl die auslösende Karte größer + mit Namen zeigen,
@@ -2050,10 +2067,14 @@ function renderGame() {
     ? (trumpDisplayCard.kind === 'zauberer' ? 'Magier' : trumpDisplayCard.name)
     : (state.trump ? SUIT_LABEL[state.trump] : 'Kein Trumpf');
   let html = `<div class="topbar">
-    <div class="roundbox">R${state.round}/${state.totalRounds} · <span class="ansagen ${state.bidMode==='offen' && bidsSum>(state.cardsThisRound || state.round)?'over':''}">${ansagenText}</span></div>
-    ${trumpDisplayId
-      ? `<button type="button" class="trumpbox zoomable ${choosing?'choice':''}" data-zoom-card="${trumpDisplayId}" data-zoom-owner="Trumpfkarte" aria-label="Trumpfkarte groß ansehen"><img src="${cardImg(trumpDisplayId)}" alt="${esc(trumpLabel)}"><span>${esc(trumpLabel)}</span></button>`
-      : `<div class="trumpbox"><span>${esc(trumpLabel)}</span></div>`}
+    <div class="game-info">
+      <div class="info-box round-info"><span class="info-label">Runde</span><strong>${state.round}<small>/${state.totalRounds}</small></strong></div>
+      <div class="info-box bid-info ${ansagenClass}"><span class="info-label">Ansagen</span><strong>${ansagenMain}</strong><span class="bid-sub">${ansagenSub}</span></div>
+      ${trumpDisplayId
+        ? `<button type="button" class="trumpbox zoomable ${choosing?'choice':''}" data-zoom-card="${trumpDisplayId}" data-zoom-owner="Trumpfkarte" aria-label="Trumpfkarte groß ansehen"><span class="info-label">Trumpf</span><span class="trump-main"><img src="${cardImg(trumpDisplayId)}" alt="${esc(trumpLabel)}"><span>${esc(trumpLabel)}</span></span></button>`
+        : `<div class="trumpbox"><span class="info-label">Trumpf</span><span class="trump-main"><span>${esc(trumpLabel)}</span></span></div>`}
+    </div>
+    <div class="top-actions">
     <button class="iconbtn" id="scores" title="Punkte">🏆</button>
     <button class="iconbtn" id="lasttrick" title="Letzter Stich" aria-label="Letzter Stich"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="11" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" transform="rotate(8 13.5 10.5)"/><rect x="4" y="6" width="11" height="15" rx="2" fill="#241b0d" stroke="currentColor" stroke-width="1.8"/><path d="M12.5 10.2a3.4 3.4 0 1 1-3 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6.2 11.2l3.2 3.6 3.4-1.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" transform="translate(-.6 -.4)"/></svg></button>
     <button class="iconbtn" id="history" title="Spielverlauf" aria-label="Spielverlauf">📜</button>
@@ -2061,6 +2082,7 @@ function renderGame() {
     <button class="iconbtn" id="rules" title="Regeln">📖</button>
     <button class="iconbtn pause" id="pause" title="${state.paused?'Weiter':'Pause'}" aria-label="${state.paused?'Weiter':'Pause'}">${state.paused?'▶':'⏸'}</button>
     <button class="iconbtn quit" id="quit" title="Spiel beenden" aria-label="Spiel beenden">✕ Beenden</button>
+    </div>
   </div>
   ${(state.einfarbig || state.grossmagier) ? `<div class="mode-strip">${[
       state.einfarbig ? '⚠ Einfarben-Fluch aktiv – nur der Zahlenwert zählt' : null,

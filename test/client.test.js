@@ -129,12 +129,22 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v42'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v43'), 'SW-Cache-Version nicht erhöht');
 for (const marker of ['music-toggle', 'Musik an', 'Musik aus', 'Musik: An', 'Musik: Aus',
   'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Schalter/Klick-Marker fehlt: ${marker}`);
 assert.ok(css.includes('.music-toggle.off'), 'Musik-Aus-Zustand nicht gestylt');
 console.log('OK Client: Intro-Musik mit Crossfade ins Hauptmenü');
+
+// Obere Leiste im Spiel: Runde + Ansagen-Summe groß, Über-/Unteransage
+// farblich, verdeckte/geheime Ansagen nicht vorzeitig verraten.
+for (const marker of ['game-info', 'round-info', 'bid-info', 'top-actions',
+  'zu viel', 'zu wenig', 'genau aufgegangen', 'verdeckt abgegeben',
+  'Deine Ansage:', 'ansagenClass'])
+  assert.ok(appJs.includes(marker), `Topbar-Marker fehlt: ${marker}`);
+for (const marker of ['.bid-info.over', '.bid-info.under', '.bid-info.exact', '.top-actions'])
+  assert.ok(css.includes(marker), `Topbar-CSS fehlt: ${marker}`);
+console.log('OK Client: obere Leiste mit Runde/Ansagen/Trumpf');
 
 // Handy-Zurück: Wächter-Stapel in der Historie, Dialog im Spiel,
 // eine Ebene zurück in Untermenüs, Hauptmenü ohne Dialog, kein Rauswurf

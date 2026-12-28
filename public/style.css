@@ -43,17 +43,37 @@ button{font-family:inherit;cursor:pointer}
 .hidden{display:none!important}
 
 /* --- Spielansicht: füllt den Bildschirm, kein Scrollen --- */
-.topbar{display:flex;align-items:center;gap:4px;flex:0 0 auto;min-width:0}
-.roundbox{background:#171208;border:1px solid #8a713f;border-radius:9px;padding:5px 6px;font-size:12px;white-space:nowrap;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
-.roundbox .ansagen{color:#e6c877}.roundbox .ansagen.over{color:#ff7a5c;font-weight:bold}
-.trumpbox{display:flex;align-items:center;gap:5px;background:#171208;border:1px solid #8a713f;border-radius:9px;padding:2px 7px 2px 2px;font-size:12.5px;margin-left:auto;white-space:nowrap;flex:0 0 auto}
-.trumpbox img{width:28px;border-radius:4px;display:block}
+/* Obere Leiste: Zeile 1 große Info (Runde, Ansagen, Trumpf), Zeile 2 Buttons */
+.topbar{display:flex;flex-direction:column;gap:5px;flex:0 0 auto;min-width:0}
+.game-info{display:flex;align-items:stretch;gap:5px;min-width:0}
+.info-box{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;
+  background:#171208;border:1px solid #8a713f;border-radius:11px;padding:3px 10px 4px;white-space:nowrap}
+.info-label{font-size:10.5px;letter-spacing:1.6px;text-transform:uppercase;color:#b8a888;line-height:1.25}
+.info-box strong{font-size:21px;line-height:1.12;color:#f5eeda}
+.info-box strong small{font-size:14px;color:#b8a888}
+.round-info{flex:0 0 auto}
+.bid-info{flex:1 1 auto;min-width:0}
+.bid-info strong{color:#f2d98c}
+.bid-sub{font-size:12.5px;font-weight:bold;color:#cfc0a0;line-height:1.25}
+.bid-info.over{border-color:#e23b22;background:#2b1008}
+.bid-info.over strong,.bid-info.over .bid-sub{color:#ff8a6b}
+.bid-info.under{border-color:#4a7fb5;background:#0d1a2b}
+.bid-info.under strong,.bid-info.under .bid-sub{color:#8fc0f0}
+.bid-info.exact{border-color:#5fae5f;background:#12240f}
+.bid-info.exact strong,.bid-info.exact .bid-sub{color:#9fe09a}
+.trumpbox{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;
+  background:#171208;border:1px solid #8a713f;border-radius:11px;padding:3px 10px 4px;
+  font-size:17px;font-weight:bold;color:#f5eeda;white-space:nowrap;flex:0 0 auto}
+.game-info button.trumpbox{padding:3px 10px 4px}
+.trump-main{display:flex;align-items:center;gap:6px;line-height:1.12}
+.trumpbox img{width:24px;border-radius:4px;display:block}
 /* Trumpfwahl: auslösende Karte größer + Name, damit der Grund erkennbar ist */
-.trumpbox.choice{border-color:#e6c877;box-shadow:0 0 10px rgba(201,164,78,.65);font-weight:bold;color:#f2d98c}
-.trumpbox.choice img{width:38px;border:1px solid #e6c877}
-.iconbtn{background:#241b0d;border:1px solid #8a713f;color:#e6c877;border-radius:9px;padding:5px 7px;font-size:13px;flex:0 0 auto;line-height:1}
-.iconbtn svg{width:17px;height:17px;display:block}
-.iconbtn.quit{color:#ffe3d8;border-color:#b0533a;background:linear-gradient(#8a2d1a,#5f1d10);font-weight:bold;font-size:12.5px;padding:6px 8px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.55)}
+.trumpbox.choice{border-color:#e6c877;box-shadow:0 0 10px rgba(201,164,78,.65);color:#f2d98c}
+.trumpbox.choice img{width:32px;border:1px solid #e6c877}
+.top-actions{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-width:0}
+.iconbtn{background:#241b0d;border:1px solid #8a713f;color:#e6c877;border-radius:9px;padding:6px 8px;font-size:15px;flex:0 0 auto;line-height:1}
+.iconbtn svg{width:18px;height:18px;display:block}
+.iconbtn.quit{color:#ffe3d8;border-color:#b0533a;background:linear-gradient(#8a2d1a,#5f1d10);font-weight:bold;font-size:14px;padding:7px 10px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.55)}
 .mode-strip{flex:0 0 auto;margin-top:5px;text-align:center;font-size:12px;font-weight:bold;color:#f2d98c;background:#2b1d08;border:1px solid #8a713f;border-radius:8px;padding:3px 6px}
 .table{position:relative;flex:1 1 auto;min-height:0;margin-top:6px;border:1px solid #55431f;border-radius:18px;
   background:radial-gradient(ellipse at center,#33240f 0%,#211708 55%,#140e05 100%)}
@@ -268,15 +288,24 @@ body.menu-bg label{font-size:15px;letter-spacing:.4px}
 .card-info{color:#e8dcc0;font-size:15px;line-height:1.45}
 .card-why{color:#f0b9a6;font-size:14px}
 @media (max-width:400px){
-  .topbar{gap:3px}
-  .roundbox{font-size:11px;padding:4px 5px}
-  .trumpbox{font-size:11.5px;padding:2px 5px 2px 2px;gap:3px}
-  .trumpbox img{width:24px}
-  .trumpbox.choice img{width:34px}
-  .iconbtn{padding:5px 4px;font-size:12px}
-  .iconbtn svg{width:15px;height:15px}
-  .iconbtn.quit{font-size:12px;padding:6px 7px}
-  .roundbox{max-width:96px}
+  .game-info{gap:4px}
+  .info-box{padding:3px 7px 4px}
+  .info-box strong{font-size:19px}
+  .bid-sub{font-size:11.5px}
+  .trumpbox{font-size:15px;padding:3px 8px 4px}
+  .trumpbox img{width:21px}
+  .trumpbox.choice img{width:28px}
+  .top-actions{gap:3px}
+  .iconbtn{padding:6px 6px;font-size:14px}
+  .iconbtn svg{width:16px;height:16px}
+  .iconbtn.quit{font-size:13px;padding:7px 8px}
+}
+@media (max-height:760px){
+  .info-box strong{font-size:18px}
+  .info-label{font-size:9.5px}
+  .bid-sub{font-size:11px}
+  .trumpbox{font-size:15px}
+  .top-actions .iconbtn{padding:5px 7px}
 }
 
 /* --- Wiedereinstieg --- */
@@ -460,5 +489,4 @@ tr.own-row{background:rgba(242,197,49,.16);outline:1px solid rgba(242,197,49,.6)
 .end-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}.end-actions .btn{margin:0}
 @media (max-height:760px){.menu-grid .btn.main-btn{padding:9px 5px;font-size:15px}}
 .friend-search input{flex:1 1 auto;min-width:0;width:auto}
-.topbar{gap:3px}.iconbtn{padding:5px 5px}.roundbox{max-width:118px}
-@media (max-width:430px){.iconbtn{padding:5px 4px}.iconbtn.quit{padding:6px 6px}.roundbox{max-width:104px}}
+@media (max-width:430px){.top-actions{gap:3px}}
