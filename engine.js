@@ -583,7 +583,7 @@ function advanceAfterPlay(t, rng) {
     // lang komplett auf dem Tisch (Phase trickPause), dann ruft der Server
     // finishTrick() auf – erst dann Gewinner-Ansage und Einsammeln.
     t.phase = 'trickPause'; t.pending = { type:'trickPause' };
-    t.lastTrick = { plays:[...t.trick], winner:null, reason:null, cardId:null, pot:t.pot, round:t.round };
+    t.lastTrick = { plays:[...t.trick], winner:null, reason:null, cardId:null, pot:t.pot, round:t.round, trump:t.trump };
   }
   else t.current = (t.trick[t.trick.length-1].seat + 1) % t.playerCount;
   t.version++;
@@ -614,8 +614,8 @@ function finishTrick(t) {
   if (t.phase !== 'trickPause') throw new Error('Stich ist noch nicht fertig gespielt.');
   const res = trickResult(t);
   t.phase = 'trickEnd'; t.pending = { type:'trickEnd', result:res };
-  t.lastTrick = { plays:[...t.trick], winner:res.winner, reason:res.reason, cardId:res.cardId||null, leader:res.leader ?? res.winner, pot:t.pot, round:t.round };
-  (t.trickHistory || (t.trickHistory = [])).push({ round:t.round, plays:t.trick.map(x=>({...x})), winner:res.winner,
+  t.lastTrick = { plays:[...t.trick], winner:res.winner, reason:res.reason, cardId:res.cardId||null, leader:res.leader ?? res.winner, pot:t.pot, round:t.round, trump:t.trump };
+  (t.trickHistory || (t.trickHistory = [])).push({ round:t.round, plays:t.trick.map(x=>({...x})), winner:res.winner, trump:t.trump,
     reason:res.reason, cardId:res.cardId||null, leader:res.leader ?? res.winner, pot:t.pot,
     bids:t.players.map(p=>bidModeOf(t)==='geheim' ? null : p.bid) });
   const specialsInTrick = t.trick.map(x=>CARDS[x.cardId].special);
@@ -1069,7 +1069,7 @@ function botBid(t, seat, rng, level) {
     // Konkurrenz-Ansagen (nur bei offener Ansage lesbar) und die
     // Spielstand-Lage in späten Runden.
     const parts = estimateHandParts(t, p.hand, t.trump, seenCards(t, seat));
-    let dist = sharpenDist(parts.probs);
+    let dist = sharpenDist(parts.probs, 1.3);
     const cards = cardsThisRound(t);
     // Spielstärke-Aufschlag: Die Verteilung ist auf Feld-Spielweise
     // kalibriert – der Meister holt mit seinem Ausspiel (Stichsteuerung
@@ -1077,7 +1077,8 @@ function botBid(t, seat, rng, level) {
     // Grunddeck am meisten (gemessen +0,27 Stiche/Runde), mit vielen
     // Sonderkarten verwässert der Effekt. Ein Teil der Masse wandert
     // einen Stich nach oben, sonst sagt er systematisch zu niedrig an.
-    const premium = Math.min(0.3, cards * (t.specials && t.specials.length ? 0.012 : 0.05));
+    const premium = Math.min(0.3,
+      cards * (t.specials && t.specials.length ? 0.012 : 0.05));
     if (premium > 0) dist = dist.map((v,k) => (1 - premium) * v + premium * (k > 0 ? dist[k-1] : 0));
     const forbidden = forbiddenBid(t);
     const openBids = bidModeOf(t) === 'offen'
@@ -1362,19 +1363,19 @@ function simRollout(st, rng) {
     simApply(st, seat, mv, rng);
   }
 }
-// Bewertet die Kandidaten-Züge per Monte-Carlo und gibt den besten
-// zurück (oder null, wenn keine Simulation möglich ist).
-function mcBestMove(t, seat, rng, candMoves) {
+// Determinisierte Welten für die Monte-Carlo-Bewertung: Die unbekannten
+// Karten werden aus dem ungesehenen Pool an die Gegner verteilt – nur
+// mit öffentlichen Infos (eigene Hand, gespielte Karten, Trumpfkarte,
+// nachgewiesene Fehlfarben werden per Reparatur respektiert).
+function dealWorlds(t, seat, rng, count) {
   const p = t.players[seat];
-  if (p.bid === null || !candMoves.length) return null;
   const seen = seenCards(t, seat);
   const pool = unseenCards(t, seat).map(c => c.id);
   const needCards = t.players.reduce((s,x)=>s+x.hand.length,0) - p.hand.length;
   if (pool.length < needCards) return null;
-  const samples = p.hand.length <= 2 ? 24 : 16;
-  const sums = candMoves.map(() => 0);
   const voids = t.voidSuits || {};
-  for (let s = 0; s < samples; s++) {
+  const worlds = [];
+  for (let s = 0; s < count; s++) {
     const deck = shuffle(pool.slice(), rng);
     const hands = t.players.map(x => x.seat === seat ? [...p.hand] : []);
     let di = 0;
@@ -1411,26 +1412,41 @@ function mcBestMove(t, seat, rng, candMoves) {
     };
     let guardFix = 0;
     while (guardFix++ < 80 && fixOne()) {}
-    const seenSample = new Set([...seen, ...hands.flat()]);
+    worlds.push({ hands, seenSample: new Set([...seen, ...hands.flat()]) });
+  }
+  return worlds;
+}
+// Bewertet die Kandidaten-Züge per Monte-Carlo und gibt den besten
+// zurück (oder null, wenn keine Simulation möglich ist).
+function mcBestMove(t, seat, rng, candMoves) {
+  const p = t.players[seat];
+  if (p.bid === null || !candMoves.length) return null;
+  const samples = p.hand.length <= 2 ? 24 : 16;
+  const worlds = dealWorlds(t, seat, rng, samples);
+  if (!worlds) return null;
+  const sums = candMoves.map(() => 0);
+  let done = 0;
+  for (const w of worlds) {
     for (let mi = 0; mi < candMoves.length; mi++) {
       const st = {
         trump: t.trump, einfarbig: !!t.einfarbig, grossmagier: !!t.grossmagier,
         specials: t.specials, playerCount: t.playerCount, cardsRound: cardsThisRound(t),
         pot: t.pot, potWolke: !!t.potWolke, trick: t.trick.map(x => ({ ...x })), leader: t.leader,
-        phase: 'playing', current: seat, seenSample,
-        players: t.players.map((x,i) => ({ hand: [...hands[i]], bid: x.bid, tricks: x.tricks })),
+        phase: 'playing', current: seat, seenSample: w.seenSample,
+        players: t.players.map((x,i) => ({ hand: [...w.hands[i]], bid: x.bid, tricks: x.tricks })),
       };
       simApply(st, seat, candMoves[mi], rng);
       simRollout(st, rng);
       sums[mi] += roundScore(st.players[seat].tricks, st.players[seat].bid);
     }
+    done++;
   }
   let bestI = 0;
   for (let i = 1; i < candMoves.length; i++) if (sums[i] > sums[bestI]) bestI = i;
   // Kandidat 0 ist die analytisch beste Wahl: Die Simulation kippt sie
   // nur bei klarem Vorsprung (>= 2 Punkte im Schnitt) – bei Gleichstand
   // entscheidet die Analytik, nicht das Stichproben-Rauschen.
-  if (bestI !== 0 && sums[bestI] - sums[0] < samples * 2.0) return null;
+  if (bestI !== 0 && sums[bestI] - sums[0] < done * 2.0) return null;
   return candMoves[bestI];
 }
 function botPlay(t, seat, rng, level) {
@@ -1466,6 +1482,27 @@ function botPlay(t, seat, rng, level) {
     else moves.push({ cardId:id, choice:null });
   }
   if (level === 'lehrling' && rng() < 0.35) return moves[Math.floor(rng()*moves.length)];
+  // Gefährlichkeit eines Zuges = Stich-Wahrscheinlichkeit der Karte.
+  // Bei Wahl-Karten zählt die gewählte Form: Doppelgänger als Gaukler
+  // ist harmlos, als Magier ein Zwangsgewinner.
+  const moveDanger = move => {
+    const mc = CARDS[move.cardId];
+    if (mc.special === 'gestaltenwandler') return move.choice === 'zauberer' ? 0.92 : 0.0;
+    if (mc.kind === 'narr' || mc.special === 'fee' || mc.special === 'umkehr' || mc.special === 'farbwechsel') return 0.02;
+    const trumpA = mc.special === 'farbwechsel' ? move.choice : t.trump;
+    return estimateHandParts(t, [move.cardId], trumpA, seen).total;
+  };
+  // Ansage erfüllt (auch Ansage 0): Beim AUSSPIEL ist Stich-Vermeidung
+  // oberstes Ziel. Meister spielen konsequent ihre
+  // ungefährlichste Karte an, statt hohe Karten „abzuwerfen“ und damit
+  // ungewollt Stiche zu kassieren (Dennis-Befund: Bot sagt 0 an und
+  // spielt zweimal hohe Zahlenkarten aus). Stich-Wert wird immer relativ
+  // zur Ansage bewertet: Wer nichts mehr braucht, darf nichts gewinnen.
+  if (profi && need <= 0 && !t.trick.length && cardsThisRound(t) > 1) {
+    let safe = moves[0], safeD = Infinity;
+    for (const m of moves) { const d = moveDanger(m); if (d < safeD - 1e-9) { safeD = d; safe = m; } }
+    return safe;
+  }
   let best = moves[0], bestU = -Infinity;
   const scored = [];
   for (const move of moves) {
@@ -1524,7 +1561,7 @@ function botPlay(t, seat, rng, level) {
       // Bernoulli (pWin, Pott-Wert), Resthand als Poisson-Binomial.
       // Bluttrinker-Sonderfall: Gewinnt ein anderer den Stich, saugt der
       // Bluttrinker trotzdem einen Stich ab (außer Bannkreis im Stich).
-      const dist = sharpenDist(parts.probs);
+      const dist = sharpenDist(parts.probs, 1.3);
       const bannInTrick = [...t.trick, move].some(x => CARDS[x.cardId].special === 'bannkreis');
       const drainGain = (c.special === 'bluttrinker' && !nobodyWins && !bannInTrick) ? 1 : 0;
       // Sturmwirbel im Stich: Gewinnen wir ihn, dürfen wir unsere Ansage
@@ -1545,13 +1582,18 @@ function botPlay(t, seat, rng, level) {
       }
       u = ev * 1.6;
       // Muss-alles-gewinnen / darf-nichts-mehr: Verteilung kennt den
-      // Punktwert, aber die Richtung zusätzlich schärfen.
+      // Punktwert, aber die Richtung zusätzlich schärfen. Bei erfüllter
+      // Ansage (need<=0, auch schon drüber) zählt Stich-Vermeidung
+      // doppelt: Jeder weitere Stich kostet exakt 10 Punkte.
       if (need === tricksLeft && need > 0) u += pWin * 3;
-      if (need === 0) u -= pWin * 2;
-      // Gefährliche Karte loswerden, wenn wir nichts mehr brauchen;
+      if (need <= 0) u -= pWin * 6;
+      // Gefährliche Karte loswerden, wenn wir nichts mehr brauchen –
+      // aber nur, wenn sie den laufenden Stich NICHT gerade gewinnt:
+      // Eine Karte, die vorn liegt, ist kein „Abwurf“, sondern ein
+      // genommener Stich mit Hoffen aufs Überstechen.
       // Gewinnkarten sparen, wenn wir noch Stiche brauchen.
       const cardProb = estimateHandParts(t, [move.cardId], trumpAfter, seen).total;
-      u += need <= 0 ? cardProb * 0.9 : -cardProb * 0.25;
+      u += need <= 0 ? (iWinNow ? 0 : cardProb * 0.9) : -cardProb * 0.25;
     } else {
       const projected = p.tricks + pWin*potValue + Math.min(future, Math.max(0,tricksLeft-1));
       u = bidUtility(projected, p.bid, Math.max(1,tricksLeft)) * 1.6;
@@ -1561,7 +1603,9 @@ function botPlay(t, seat, rng, level) {
     if (!iWinNow && !nobodyWins && res.winner !== null) {
       const w = t.players[res.winner];
       const wNeed = estimatedNeed(t, seat, w.seat);
-      u += wNeed <= 0 ? 2.2 : -1.6;
+      // Wer seine Ansage erfüllt hat, lässt einen bedürftigen Gegner
+      // den Stich gern nehmen – kein Abzug fürs Abducken (Meister).
+      u += wNeed <= 0 ? 2.2 : (profi && need <= 0 ? 0 : -1.6);
       if (t.pot) u += wNeed <= 0 ? 1.5 : -2.5; // Pott an den Falschen = doppelt schlecht
     }
     if (nobodyWins) {
@@ -1621,7 +1665,7 @@ function botPlay(t, seat, rng, level) {
         const w = t.players[res.winner];
         const wNeed = estimatedNeed(t, seat, w.seat);
         const leaderScore = Math.max(...t.players.map(x=>x.score));
-        if (wNeed > 0 && w.score >= leaderScore && t.round > 2) u -= 2.5; // Führenden nicht ans Ziel lassen
+        if (need > 0 && wNeed > 0 && w.score >= leaderScore && t.round > 2) u -= 2.5; // Führenden nicht ans Ziel lassen (nur, wenn wir selbst noch Stiche brauchen – sonst ist Abducken wichtiger)
         if (wNeed > 0 && c.kind === 'zauberer') u += 1.8; // Magier gegen fremden hohen Trumpf
       }
       if (iWinNow && need > 0) {
@@ -1673,6 +1717,13 @@ function botPlay(t, seat, rng, level) {
   // Runde 1 ausgenommen: Dort kennt der Bot seine Karte nicht.
   if (profi && p.hand.length <= 3 && cardsThisRound(t) > 1 && p.bid !== null) {
     const cands = scored.slice().sort((a,b) => b.u - a.u).slice(0, 5).map(x => x.move);
+    // Ansage erfüllt: Der ungefährlichste Zug muss immer im
+    // Kandidaten-Set sein, sonst prüft die Simulation ihn nie gegen.
+    if (need <= 0) {
+      let safe = moves[0], safeD = Infinity;
+      for (const m of moves) { const d = moveDanger(m); if (d < safeD - 1e-9) { safeD = d; safe = m; } }
+      if (!cands.includes(safe)) cands.push(safe);
+    }
     const mc = mcBestMove(t, seat, rng, cands);
     if (mc) return mc;
   }

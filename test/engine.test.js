@@ -576,6 +576,37 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(E.botPlay(gm, 2, rng(1), 'bannkreis').cardId, 'rot-zauberer', 'Großmagier: Magier gegen Urwyrm');
   console.log('OK Bot-Verbesserungen: Abgabe, Bluttrinker-Absaugen, Großmagier');
 }
+{ // Ansage 0 / erfüllte Ansage (Dennis-Befund: Bot sagt 0 an und spielt
+  // hohe Zahlenkarten aus): Meister-Bots vermeiden Stiche
+  // konsequent – beim Ausspiel die ungefährlichste Karte, im Stich
+  // abducken, wann immer ein Abducken möglich ist.
+  function zeroScen(hand, bid, tricks, trump, trick, leaderSeat) {
+    const hands = [['blau-02'], ['blau-03'], hand];
+    const t = E.createTable({ playerCount: 3, hostToken: 'h', difficulty: 'bannkreis' });
+    t.phase = 'playing'; t.round = 5; t.trump = trump; t.pot = 0;
+    t.leader = leaderSeat; t.current = 2;
+    t.players.forEach((p, i) => { p.claimed = true; p.isBot = true; p.hand = [...hands[i]];
+      p.bid = [0, 0, bid][i]; p.tricks = [0, 0, tricks][i]; });
+    t.trick = trick; t.playedCards = trick.map(x => x.cardId);
+    return t;
+  }
+  for (const lvl of ['bannkreis']) {
+    // Ausspiel bei Ansage 0, kein Trumpf: niedrigste/ungefährlichste Karte
+    let t = zeroScen(['gelb-10', 'rot-03', 'blau-05'], 0, 0, null, [], 2);
+    assert.strictEqual(E.botPlay(t, 2, rng(1), lvl).cardId, 'rot-03', `${lvl}: Ansage 0 spielt niedrigste Karte aus`);
+    // Nur hohe Karten auf der Hand: die niedrigere von beiden
+    t = zeroScen(['gelb-13', 'gelb-11'], 0, 0, null, [], 2);
+    assert.strictEqual(E.botPlay(t, 2, rng(1), lvl).cardId, 'gelb-11', `${lvl}: Ansage 0 spielt von zwei hohen die niedrigere aus`);
+    // Erfüllte Ansage (1 von 1): ebenfalls ungefährlichste Karte ausspielen
+    t = zeroScen(['gelb-10', 'rot-03', 'blau-05'], 1, 1, null, [], 2);
+    assert.strictEqual(E.botPlay(t, 2, rng(1), lvl).cardId, 'rot-03', `${lvl}: erfüllte Ansage spielt niedrigste Karte aus`);
+    // Im Stich abducken: Blau 8 liegt, Bot hat Blau 10 (gewinnt) und
+    // Blau 5 (duckt) – bei Ansage 0 muss die 5 kommen.
+    t = zeroScen(['blau-10', 'blau-05', 'rot-02'], 0, 0, 'gruen', [{ seat: 0, cardId: 'blau-08' }], 0);
+    assert.strictEqual(E.botPlay(t, 2, rng(1), lvl).cardId, 'blau-05', `${lvl}: Ansage 0 duckt im Stich ab`);
+  }
+  console.log('OK Ansage 0/erfüllt: Meister spielen niedrig aus und ducken ab');
+}
 { // Bot-Ansage Runde 1 (Stirn-Karten, Hauskonvention Dennis): standardmäßig 1,
   // außer sichtbar gute Karten an anderen Stirnen oder +1/−1 verbietet die 1.
   function bidScen(hands, seat, bids = [null,null,null,null], leader = 0) {

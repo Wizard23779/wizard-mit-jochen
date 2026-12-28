@@ -134,6 +134,60 @@ function suitChoiceBadge(play) {
 function choiceSuffix(play) {
   return play && play.choice && SUIT_LABEL[play.choice] ? ` · Farbe: ${SUIT_LABEL[play.choice]}` : '';
 }
+// Abgeleitete Farbe für Dieb/Bluttrinker/Bannkreis ohne eigene Farbwahl:
+// Sie zählen als Wert in der Trumpffarbe, ohne Trumpf in der
+// aufgespielten Farbe. Liegt der Dieb als erste Karte und es gibt keinen
+// Trumpf, ist er noch farblos – die erste Zahlenkarte (oder Klingentänzer/
+// Sturmwirbel) danach legt die Farbe fest. Spiegel der Engine-Regeln
+// (ledSuit/effectiveSuit), damit am Tisch jederzeit sichtbar ist, als
+// welche Farbe die Karte gerade zählt (Dennis-Befund: Dieb ausgespielt,
+// keine Farbe erkennbar).
+function ledSuitOf(plays, trump, einfarbig) {
+  for (const play of (plays || [])) {
+    const c = CARDS[play.cardId];
+    if (!c) continue;
+    if (c.kind === 'suit') return einfarbig ? (trump || 'einfarbig') : c.suit;
+    if (c.special === 'jongleur' || c.special === 'wolke')
+      return einfarbig ? (trump || 'einfarbig') : play.choice;
+    if (c.special === 'bannkreis' || c.special === 'dieb' || c.special === 'bluttrinker') {
+      if (c.special === 'bannkreis' && play.choice && SUIT_LABEL[play.choice])
+        return einfarbig ? (trump || 'einfarbig') : play.choice;
+      if (trump) return trump;
+      if (einfarbig) return 'einfarbig';
+    }
+  }
+  return null;
+}
+function derivedSuitInfo(play, plays, trump, einfarbig) {
+  const c = play && CARDS[play.cardId];
+  if (!c || !['dieb','bluttrinker','bannkreis'].includes(c.special)) return null;
+  if (play.choice && SUIT_LABEL[play.choice]) return null; // eigene Wahl zeigt das normale Badge
+  if (einfarbig) return { einfarbig:true };
+  if (trump) return { suit:trump, trump:true };
+  const led = ledSuitOf(plays, trump, einfarbig);
+  if (led && SUIT_LABEL[led]) return { suit:led };
+  return { suit:null }; // noch farblos – erste Zahlenkarte legt die Farbe fest
+}
+function derivedSuitBadge(play, plays, trump, einfarbig) {
+  const info = derivedSuitInfo(play, plays, trump, einfarbig);
+  if (!info || info.einfarbig) return '';
+  if (info.suit) return `<span class="suit-choice-badge suit-${info.suit}"><i></i>${SUIT_LABEL[info.suit]}${info.trump ? ' · Trumpf' : ''}</span>`;
+  return '<span class="suit-choice-badge suit-none">Noch keine Farbe</span>';
+}
+function derivedSuitSuffix(play, plays, trump, einfarbig) {
+  const info = derivedSuitInfo(play, plays, trump, einfarbig);
+  if (!info || info.einfarbig) return '';
+  const val = CARDS[play.cardId].value;
+  if (info.suit) return ` · zählt als ${val} in ${SUIT_LABEL[info.suit]}${info.trump ? ' (Trumpf)' : ''}`;
+  return ' · noch keine Farbe – erste Zahlenkarte legt sie fest';
+}
+// Zoom-Attribut: abgeleitete Farbe (oder 'none' = noch farblos) für die
+// Großansicht von Dieb/Bluttrinker/Bannkreis ohne eigene Farbwahl.
+function derivedZoomSuit(play, plays, trump, einfarbig) {
+  const info = derivedSuitInfo(play, plays, trump, einfarbig);
+  if (!info || info.einfarbig) return '';
+  return info.suit || 'none';
+}
 async function api(path, opts) {
   const r = await fetch(path, opts);
   const d = await r.json().catch(() => ({}));
@@ -2920,6 +2974,27 @@ window.closeModal = () => { stopQrScanner(); stopLobbyChat(); stopDmPolling(); d
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 // ---------- Polling / Ansagen ----------
+// Revanche ist bestätigt und schon gestartet: automatisch an den
+// neuen Tisch wechseln (der eigene neue Zugang steht in der Ansicht).
+function followRematch(s) {
+  if (!s || !s.myRematch || !s.myRematch.tableId || s.myRematch.tableId === tableId) return false;
+  tableId = s.myRematch.tableId; token = s.myRematch.token; saveSeat(tableId, token);
+  state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
+  pushBackGuard('/?t=' + tableId); startPolling();
+  return true;
+}
+// Countdown-Anzeigen (Zug-Uhr + Revanche-Frist) lokal herunterzählen,
+// ohne auf das nächste Polling zu warten.
+setInterval(() => {
+  const tc = document.getElementById('turn-clock');
+  if (tc) {
+    const left = Math.max(0, Math.ceil((+tc.dataset.deadline - Date.now()) / 1000));
+    tc.textContent = tc.dataset.mine === '1' ? `⏱ Noch ${left} s für deinen Zug` : `⏱ ${tc.dataset.name} · noch ${left} s`;
+    tc.classList.toggle('urgent', left <= 10);
+  }
+  const vc = document.getElementById('vote-clock');
+  if (vc) vc.textContent = `noch ${Math.max(0, Math.ceil((+vc.dataset.deadline - Date.now()) / 1000))} s`;
+}, 250);
 function startPolling() {
   clearInterval(pollTimer);
   const tick = async () => {
@@ -2929,6 +3004,7 @@ function startPolling() {
       const s = await api(`/api/tables/${tickTable}?token=${encodeURIComponent(token || '')}`);
       if (tickTable !== tableId) return; // Tisch inzwischen gewechselt/verlassen
       if (!shouldApplyPoll(seq, pollSeq, s.version, lastVersion)) return; // veraltet
+      if (followRematch(s)) return; // Revanche startet – an den neuen Tisch wechseln
       pollGoneSince = null;
       if (s.mySeat !== null && s.mySeat !== undefined) saveSeat(tableId, token);
       // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
@@ -2997,6 +3073,7 @@ async function act(body) {
   try {
     const s = await post(`/api/tables/${actTable}/action`, { token, ...body });
     if (actTable !== tableId || s.version < lastVersion) return;
+    if (followRematch(s)) return; // Revanche startet – an den neuen Tisch wechseln
     state = s; lastVersion = state.version; queueEvents(state);
     observeAudioState(state); if (state.paused) freezeToast(); render(); pumpToast();
   } catch (e) { if (actTable === tableId) showErr(e); }
@@ -3259,7 +3336,9 @@ function trumpChoiceText() {
   return `${name} bestimmt den Trumpf (${c.name} aufgedeckt).`;
 }
 function statusText() {
-  if (state.paused) return '⏸ Pause – Weiter tippen, wenn alle bereit sind.';
+  if (state.paused) return state.pausedBy === state.mySeat
+    ? '⏸ Pause – nur du kannst fortsetzen.'
+    : `⏸ Pause – nur ${state.pausedBy !== null && state.players[state.pausedBy] ? displayName(state.players[state.pausedBy]) : 'der Pausierer'} kann fortsetzen.`;
   const me = state.mySeat, cur = state.players[state.current];
   switch (state.phase) {
     case 'trumpChoice': return trumpChoiceText();
@@ -3359,7 +3438,7 @@ function renderGame() {
     <button class="iconbtn" id="history" title="Spielverlauf" aria-label="Spielverlauf">📜</button>
     <button class="iconbtn" id="emotes" title="Emotes" aria-label="Emotes">💬</button>
     <button class="iconbtn" id="rules" title="Regeln">📖</button>
-    <button class="iconbtn pause" id="pause" title="${state.paused?'Weiter':'Pause'}" aria-label="${state.paused?'Weiter':'Pause'}">${state.paused?'▶':'⏸'}</button>
+    ${state.players.filter(p=>p.claimed && !p.isBot).length <= 1 ? `<button class="iconbtn pause" id="pause" title="${state.paused?'Weiter':'Pause'}" aria-label="${state.paused?'Weiter':'Pause'}">${state.paused?'▶':'⏸'}</button>` : ''}
     <button class="iconbtn quit" id="quit" title="Spiel beenden" aria-label="Spiel beenden">✕ Beenden</button>
     </div>
   </div>
@@ -3371,7 +3450,9 @@ function renderGame() {
   if (state.paused) html += `<div class="pause-overlay"><div class="pause-box">
     <div class="pause-title">⏸ Pause</div>
     <div class="pause-sub">${state.pausedBy!==null && state.players[state.pausedBy] ? esc(displayName(state.players[state.pausedBy])) + ' hat pausiert.' : 'Das Spiel ist angehalten.'}</div>
-    <button class="btn" id="resume">▶ Weiter spielen</button>
+    ${state.pausedBy===state.mySeat
+      ? '<button class="btn" id="resume">▶ Weiter spielen</button>'
+      : `<div class="pause-sub">Nur ${state.pausedBy!==null && state.players[state.pausedBy] ? esc(displayName(state.players[state.pausedBy])) : 'der Spieler, der pausiert hat'} kann die Pause beenden.</div>`}
     <button class="btn danger" id="pause-quit">✕ Spiel beenden</button></div></div>`;
   for (const p of ['roundEnd','gameEnd'].includes(state.phase) ? [] : state.players) {
     const rel = (p.seat - state.mySeat + n) % n;
@@ -3382,8 +3463,8 @@ function renderGame() {
       const winner = state.phase==='trickEnd' && state.lastTrick && state.lastTrick.winner===p.seat;
       const justPlayed = state.trick.length && state.trick[state.trick.length-1].seat===p.seat && ['playing','trickPause'].includes(state.phase);
       const tag = tableLabel(play.cardId, play);
-      cardHtml = `<button type="button" class="seat-card zoomable ${winner?'winner':''} ${justPlayed?'just-played':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">
-        ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}${suitChoiceBadge(play)}${winner?'<span class="crown">👑</span>':''}</button>`;
+      cardHtml = `<button type="button" class="seat-card zoomable ${winner?'winner':''} ${justPlayed?'just-played':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, state.trick, state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">
+        ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}${suitChoiceBadge(play)}${derivedSuitBadge(play, state.trick, state.trump, state.einfarbig)}${winner?'<span class="crown">👑</span>':''}</button>`;
     } else if (forehead && p.seat !== state.mySeat && p.hand.length) {
       const tag = tableLabel(p.hand[0]);
       cardHtml = `<button type="button" class="seat-card zoomable" data-zoom-card="${p.hand[0]}" data-zoom-owner="Verdeckte Karte von ${esc(displayName(p))}" aria-label="Verdeckte Karte von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(p.hand[0])}" src="${cardImg(p.hand[0])}" alt="">
@@ -3394,7 +3475,7 @@ function renderGame() {
   if (state.phase==='roundEnd' || state.phase==='gameEnd')
     html += `<div class="score-overlay" role="region" aria-label="Punkte-Tabelle">${scoreTable()}</div>`;
   html += `</div>
-  <div class="status ${state.phase==='trumpChoice'?'trump-choice':''}">${esc(statusText())}<span class="err" id="err"></span></div>
+  <div class="status ${state.phase==='trumpChoice'?'trump-choice':''}">${esc(statusText())}<span class="err" id="err"></span>${state.turnClock ? `<span class="turn-clock" id="turn-clock" data-deadline="${state.turnClock.deadline}" data-mine="${state.turnClock.seat===state.mySeat?1:0}" data-name="${esc(displayName(state.players[state.turnClock.seat]))}"></span>` : ''}${state.timeoutNote ? `<div class="timeout-note">⏱ Zeit um – Zug von ${esc(state.timeoutNote.name)} wurde automatisch gespielt.</div>` : ''}</div>
   <div class="actions">`;
   // Aktionen – fester Bereich, immer sichtbar
   if (state.phase==='trumpChoice' && state.pending.seat===state.mySeat) {
@@ -3422,11 +3503,31 @@ function renderGame() {
     html += `<button class="btn slim" id="next">Nächste Runde</button>`;
   } else if (state.phase==='gameEnd') {
     const seriesNext = state.series && !state.series.finished;
-    html += `<div class="end-actions">
-      ${seriesNext ? '<button class="btn slim primary" id="next-series">🏟️ Nächstes Turnierspiel</button>' : ''}
-      ${state.rematchId ? '<button class="btn slim primary" id="join-rematch">🔁 Revanche beitreten</button>'
-        : '<button class="btn slim primary" id="rematch">🔁 Revanche</button>'}
-      <button class="btn slim secondary" id="again">Neues Spiel</button></div>`;
+    const vote = state.rematchVote;
+    if (vote) {
+      // Revanche-Abstimmung läuft: Stand für alle sichtbar, wer noch
+      // nicht geantwortet hat, bekommt die Buttons. Bots zählen als dabei.
+      const nameOf = s => { const p = state.players[s]; return p ? esc(displayName(p)) : 'Spieler'; };
+      const myVote = vote.yes.includes(state.mySeat) ? 'yes' : vote.no.includes(state.mySeat) ? 'no' : null;
+      html += `<div class="end-actions vote-box">
+        <div class="vote-title">🔁 ${nameOf(vote.by)} möchte eine Revanche – gleiche Einstellungen, startet sofort.</div>
+        <div class="vote-line">✔ Dabei: ${vote.yes.map(nameOf).join(', ') || '–'}</div>
+        ${vote.no.length ? `<div class="vote-line">✖ Nicht dabei: ${vote.no.map(nameOf).join(', ')}</div>` : ''}
+        ${vote.waiting.length ? `<div class="vote-line">⏳ Warte auf: ${vote.waiting.map(nameOf).join(', ')} · <span id="vote-clock" data-deadline="${vote.deadline}"></span></div>` : ''}
+        ${myVote === null
+          ? '<div class="choice-row"><button class="btn slim primary" id="vote-yes">✔ Ja, dabei</button><button class="btn slim secondary" id="vote-no">✖ Nein</button></div>'
+          : `<div class="vote-line">Deine Antwort: ${myVote === 'yes' ? '✔ Dabei' : '✖ Nicht dabei'}</div>`}
+        <button class="btn slim secondary" id="again">Neues Spiel</button></div>`;
+    } else if (state.rematchGone) {
+      html += `<div class="end-actions"><div class="hint">Die Revanche startet ohne dich – ein Bot füllt deinen Platz.</div>
+        <button class="btn slim secondary" id="again">Neues Spiel</button></div>`;
+    } else {
+      html += `<div class="end-actions">
+        ${seriesNext ? '<button class="btn slim primary" id="next-series">🏟️ Nächstes Turnierspiel</button>' : ''}
+        ${state.rematchId ? '<button class="btn slim primary" id="join-rematch">🔁 Revanche beitreten</button>'
+          : '<button class="btn slim primary" id="rematch">🔁 Revanche</button>'}
+        <button class="btn slim secondary" id="again">Neues Spiel</button></div>`;
+    }
   }
   html += `</div>`;
   // Eigene Hand (Fächer, überlappt bei vielen Karten). Am Runden-/Spielende
@@ -3516,8 +3617,8 @@ function bindGame() {
     if (!lt) return modal('<p>Noch kein Stich gespielt.</p><button class="btn" onclick="closeModal()">Schließen</button>');
     const ltTitle = lt.round && lt.round !== state.round ? `Letzter Stich (Runde ${lt.round})` : 'Letzter Stich';
     modal(`<h3>${ltTitle}</h3><div class="trick">${lt.plays.map(play=>`
-      <button type="button" class="slot zoomable ${lt.winner===play.seat?'winner':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(state.players[play.seat]))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" aria-label="${esc(cardLabel(play.cardId))} groß ansehen"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">
-      <span class="who">${esc(displayName(state.players[play.seat]))}<br>${esc(cardLabel(play.cardId))}${esc(choiceSuffix(play))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</span>${suitChoiceBadge(play)}</button>`).join('')}</div>
+      <button type="button" class="slot zoomable ${lt.winner===play.seat?'winner':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(state.players[play.seat]))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, lt.plays, lt.trump !== undefined ? lt.trump : state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} groß ansehen"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">
+      <span class="who">${esc(displayName(state.players[play.seat]))}<br>${esc(cardLabel(play.cardId))}${esc(choiceSuffix(play))}${esc(derivedSuitSuffix(play, lt.plays, lt.trump !== undefined ? lt.trump : state.trump, state.einfarbig))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</span>${suitChoiceBadge(play)}${derivedSuitBadge(play, lt.plays, lt.trump !== undefined ? lt.trump : state.trump, state.einfarbig)}</button>`).join('')}</div>
       <button class="btn" onclick="closeModal()">Schließen</button>`);
     bindZoomCards();
   };
@@ -3547,6 +3648,8 @@ function bindGame() {
   const rem=$('#rematch'); if(rem) rem.onclick=()=>requestRematch('rematch');
   const ns=$('#next-series'); if(ns) ns.onclick=()=>requestRematch('nextSeries');
   const jr=$('#join-rematch'); if(jr) jr.onclick=()=>joinTableById(state.rematchId);
+  const vy=$('#vote-yes'); if(vy) vy.onclick=()=>act({type:'rematchVote',accept:true});
+  const vn=$('#vote-no'); if(vn) vn.onclick=()=>act({type:'rematchVote',accept:false});
   document.querySelectorAll('[data-card]').forEach(b=>b.onclick=()=>handTap(b.dataset.card));
   bindZoomCards();
   const pb=$('#pause'); if (pb) pb.onclick=()=>act({type:'pause',paused:!state.paused});
@@ -3579,7 +3682,7 @@ function showHistory() {
   const trickHtml = tricks.length ? `<h4>Stiche</h4>` + tricks.map((tr,i)=>`<div class="history-trick">
     <b>Runde ${tr.round}, Stich ${tricks.filter(x=>x.round===tr.round).indexOf(tr)+1}</b>
     ${tr.pot?` · Nebel-Pott ${tr.pot}`:''}<br>
-    ${tr.plays.map(pl=>`${esc(displayName(state.players[pl.seat]))}: ${esc(cardLabel(pl.cardId))}${esc(choiceSuffix(pl))}${tr.winner===pl.seat?' 👑':''}`).join(' · ')}
+    ${tr.plays.map(pl=>`${esc(displayName(state.players[pl.seat]))}: ${esc(cardLabel(pl.cardId))}${esc(choiceSuffix(pl))}${esc(derivedSuitSuffix(pl, tr.plays, tr.trump !== undefined ? tr.trump : state.trump, state.einfarbig))}${tr.winner===pl.seat?' 👑':''}`).join(' · ')}
     <br><small>${tr.winner!==null&&tr.winner!==undefined?esc(displayName(state.players[tr.winner]))+' gewinnt':'Niemand bekommt den Stich'}${tr.bids&&tr.bids.some(b=>b!==null)?' · Ansagen: '+tr.bids.map((b,seat)=>esc(displayName(state.players[seat]))+' '+(b??'–')).join(', '):''}</small></div>`).join('')
     : '<div class="hint">Noch keine Stiche gespielt.</div>';
   modal(`<h3>📜 Spielverlauf</h3><div class="history-box">${roundHtml}${trickHtml}</div>
@@ -3658,12 +3761,14 @@ function choiceModal(id, title, opts2 = {}) {
 // Großansicht für Hand-, Tisch-, verdeckte und Trumpfkarten. Das Modal liegt
 // über dem Spiel; Polling/Ansagen laufen dahinter weiter, Schließen per
 // ✕, Schließen-Button oder Antippen daneben.
-function cardZoom(id, why, owner, choiceSuit) {
+function cardZoom(id, why, owner, choiceSuit, derivedSuit) {
   const c = CARDS[id];
   const special = c && c.kind !== 'suit'; // Magier, Gaukler, alle Sonderkarten
   modal(`<button type="button" class="modal-x" onclick="closeModal()" aria-label="Schließen">✕</button>
     <img class="big${grayCardCls(id)}" src="${cardImg(id)}" alt=""><h3>${esc(cardLabel(id))}</h3>
     ${choiceSuit && SUIT_LABEL[choiceSuit] ? `<p class="card-owner">Gewählte Farbe: ${suitChoiceBadge({ choice:choiceSuit })}</p>` : ''}
+    ${derivedSuit && SUIT_LABEL[derivedSuit] ? `<p class="card-owner">Zählt als ${c.value} in: ${suitChoiceBadge({ choice:derivedSuit })}</p>` : ''}
+    ${derivedSuit === 'none' ? '<p class="card-owner">Noch keine Farbe – die erste Zahlenkarte legt fest, als welche Farbe diese Karte zählt.</p>' : ''}
     ${owner?`<p class="card-owner">${esc(owner)}</p>`:''}
     ${why?`<p class="card-why">${esc(why)}</p>`:''}
     ${special
@@ -3680,7 +3785,7 @@ function cardZoom(id, why, owner, choiceSuit) {
 }
 function bindZoomCards() {
   document.querySelectorAll('[data-zoom-card]').forEach(b => b.onclick = () =>
-    cardZoom(b.dataset.zoomCard, '', b.dataset.zoomOwner || '', b.dataset.zoomChoice || ''));
+    cardZoom(b.dataset.zoomCard, '', b.dataset.zoomOwner || '', b.dataset.zoomChoice || '', b.dataset.zoomDsuit || ''));
 }
 
 // ---------- Intro (nur Startseite, nicht bei Einladungslink) ----------

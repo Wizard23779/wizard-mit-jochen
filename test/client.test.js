@@ -258,9 +258,9 @@ for (const marker of ['.avatar{', '.avatar.big', '.avatar.small', '.avatar-grid'
   assert.ok(css.includes(marker), `Profil/Rangliste-Stil fehlt: ${marker}`);
 console.log('OK Client: Profil + Rangliste im Hauptmenü mit Avataren');
 
-// Schwierigkeitsstufen heißen nur noch Lehrling, Aufsteiger und
-// Bannkreis-Meister – in Setup, Optionen, Lobby/Rangliste und Anleitung.
-// Die internen Keys (lehrling/schatten/bannkreis) bleiben unverändert.
+// Schwierigkeitsstufen heißen Lehrling, Aufsteiger und
+// Bannkreis-Meister – in Setup, Optionen, Lobby/Rangliste und
+// Anleitung. Interne Keys: lehrling/schatten/bannkreis.
 {
   const engineJs = fs.readFileSync(path.join(__dirname, '..', 'engine.js'), 'utf8');
   const rankingJs = fs.readFileSync(path.join(__dirname, '..', 'ranking.js'), 'utf8');
@@ -284,11 +284,11 @@ console.log('OK Client: Profil + Rangliste im Hauptmenü mit Avataren');
     'Gaukler-Lehrling – Einsteiger', 'Schatten-Spieler – Aufsteiger', 'Bannkreis-Meister – Profi',
     'Einsteiger: Bots machen Fehler', 'Aufsteiger: solide Bots', 'Profi: Bots zählen',
     '(Einsteiger – Bots machen Fehler', '(Aufsteiger – solide Bots', '(Profi – Bots zählen',
-    'Schatten 50', 'Bannkreis 100)'])
-    assert.ok(!displaySources.includes(gone), `alte Schwierigkeits-Anzeige noch da: ${gone}`);
+    'Schatten 50', 'Bannkreis 100)', 'Erzmagier', 'erzmagier'])
+    assert.ok(!displaySources.includes(gone), `alte/unerwünschte Schwierigkeits-Anzeige noch da: ${gone}`);
   for (const key of ['value="lehrling"', 'value="schatten"', 'value="bannkreis"'])
     assert.ok(appJs.includes(key), `interner Schwierigkeits-Key fehlt: ${key}`);
-  console.log('OK Client: Schwierigkeitsstufen nur Lehrling, Aufsteiger, Bannkreis-Meister');
+  console.log('OK Client: Schwierigkeitsstufen Lehrling, Aufsteiger, Bannkreis-Meister');
 }
 
 // Profil-Ansicht, Selfie, Install-Erkennung alter APKs
@@ -741,6 +741,79 @@ console.log('OK Client: Private Nachrichten an Freunde');
   assert.ok(appJs.includes('stopDmPolling(); dmFriendId = null;'),
     'closeModal muss DM-Polling stoppen und dmFriendId zurücksetzen');
   console.log('OK Client: DM-Benachrichtigung feuert bei jeder neuen Nachricht');
+}
+
+// Dieb-Farbanzeige (Dennis: „kein Trumpf, er spielt Dieb – auf welche
+// Farbe ist das? Da steht nix“): Die abgeleitete Farbe (Trumpf oder
+// aufgespielte Farbe) steht direkt an der Tischkarte, auch in
+// Großansicht und letztem Stich. Solange der Dieb als Ausspiel ohne
+// Trumpf noch farblos ist, steht das ausdrücklich dabei – und sobald
+// die erste Zahlenkarte fällt, zieht die Anzeige auf diese Farbe um.
+// Hier läuft die echte Client-Logik (ledSuitOf/derivedSuit*) durch.
+{
+  const cardsJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'public', 'cards.json'), 'utf8'));
+  const parts = [];
+  for (const fn of ['ledSuitOf', 'derivedSuitInfo', 'derivedSuitBadge', 'derivedSuitSuffix', 'derivedZoomSuit']) {
+    const m = appJs.match(new RegExp(`function ${fn}\\([\\s\\S]*?\\n\\}`));
+    assert.ok(m, `${fn} in app.js gefunden`);
+    parts.push(m[0]);
+  }
+  const dctx = { CARDS: cardsJson, SUIT_LABEL: { rot: 'Rot', blau: 'Blau', gruen: 'Grün', gelb: 'Gelb' } };
+  vm.runInNewContext(parts.join('\n') + '; this.info = derivedSuitInfo; this.badge = derivedSuitBadge; this.suffix = derivedSuitSuffix; this.zoom = derivedZoomSuit;', dctx);
+  const dieb = { seat: 0, cardId: 'sonder-dieb', choice: null };
+  // (VM-Objekte: Felder einzeln vergleichen statt deepStrictEqual)
+  // 1) Dieb als Ausspiel, kein Trumpf: noch farblos
+  let info = dctx.info(dieb, [dieb], null, false);
+  assert.ok(info && info.suit === null && !info.trump, 'Dieb allein ohne Trumpf ist farblos');
+  assert.ok(dctx.badge(dieb, [dieb], null, false).includes('Noch keine Farbe'), 'Farblos-Badge am Tisch');
+  assert.ok(dctx.suffix(dieb, [dieb], null, false).includes('noch keine Farbe'), 'Farblos-Text im letzten Stich');
+  assert.strictEqual(dctx.zoom(dieb, [dieb], null, false), 'none', 'Zoom zeigt Farblos-Hinweis');
+  // 2) Erste Zahlenkarte (Rot 5) fällt: Dieb zählt ab jetzt als 7 in Rot
+  const trick2 = [dieb, { seat: 1, cardId: 'rot-05', choice: null }];
+  info = dctx.info(dieb, trick2, null, false);
+  assert.ok(info && info.suit === 'rot' && !info.trump, 'Erste Zahlenkarte setzt die Dieb-Farbe');
+  assert.ok(dctx.badge(dieb, trick2, null, false).includes('Rot'), 'Badge zeigt jetzt Rot');
+  assert.ok(dctx.suffix(dieb, trick2, null, false).includes('zählt als 7 in Rot'), 'Text: zählt als 7 in Rot');
+  assert.strictEqual(dctx.zoom(dieb, trick2, null, false), 'rot', 'Zoom zeigt Rot');
+  // 3) Klingentänzer-Farbwahl setzt die Farbe ebenfalls
+  const trick3 = [dieb, { seat: 1, cardId: 'sonder-jongleur', choice: 'gruen' }];
+  info = dctx.info(dieb, trick3, null, false);
+  assert.ok(info && info.suit === 'gruen', 'Klingentänzer-Wahl setzt Dieb-Farbe');
+  // 4) Mit Trumpf zählt der Dieb immer in Trumpffarbe
+  info = dctx.info(dieb, [dieb], 'blau', false);
+  assert.ok(info && info.suit === 'blau' && info.trump === true, 'Dieb zählt in Trumpffarbe');
+  assert.ok(dctx.suffix(dieb, [dieb], 'blau', false).includes('zählt als 7 in Blau (Trumpf)'), 'Trumpf-Text');
+  // 5) Dieb nicht als Ausspiel: Farbe der angespielten Karte
+  const trick5 = [{ seat: 0, cardId: 'gelb-03', choice: null }, { seat: 1, cardId: 'sonder-dieb', choice: null }];
+  info = dctx.info(trick5[1], trick5, null, false);
+  assert.ok(info && info.suit === 'gelb', 'Dieb folgt der angespielten Farbe');
+  // 6) Bannkreis mit eigener Farbwahl und normale Karten: keine Ableitung
+  assert.strictEqual(dctx.info({ seat: 0, cardId: 'sonder-bannkreis', choice: 'rot' }, [], null, false), null, 'Bannkreis-Wahl bleibt eigenes Badge');
+  assert.strictEqual(dctx.info({ seat: 0, cardId: 'rot-05', choice: null }, [], null, false), null, 'Zahlenkarte ohne Ableitung');
+  // Verdrahtung in Tischkarte, letztem Stich, Verlauf und Zoom
+  for (const marker of ['derivedSuitBadge(play, state.trick, state.trump, state.einfarbig)',
+    'derivedSuitBadge(play, lt.plays', 'derivedSuitSuffix(pl, tr.plays', 'data-zoom-dsuit', "dataset.zoomDsuit"])
+    assert.ok(appJs.includes(marker), `Dieb-Anzeige nicht verdrahtet: ${marker}`);
+  assert.ok(css.includes('.suit-choice-badge.suit-none'), 'Farblos-Badge-Stil fehlt');
+  console.log('OK Client: Dieb-Farbe steht an der Karte (farblos → erste Zahlenkarte setzt sie)');
+}
+
+// Revanche direkt + Bestätigung, Pause-Regeln, Zug-Uhr (Dennis):
+// Client-Marker für Abstimmungs-Box, Auto-Wechsel an den neuen Tisch,
+// Countdown-Anzeige und Timeout-Vermerk; Server-Marker für die Regeln.
+{
+  const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  for (const marker of ['id="vote-yes"', 'id="vote-no"', 'vote-box', 'rematchVote',
+    'function followRematch', 'myRematch', 'rematchGone', 'id="turn-clock"', 'turn-clock',
+    'wurde automatisch gespielt', 'Nur ${', 'kann die Pause beenden'])
+    assert.ok(appJs.includes(marker), `Revanche/Pause/Uhr-Marker fehlt in app.js: ${marker}`);
+  for (const marker of ['Pausieren geht nur in Spielen gegen Bots', 'kann die Pause beenden',
+    'TURN_MS', 'autoMove', 'turnClockTick', 'startRematchVote', 'resolveRematch', 'createRematchTableMulti'])
+    assert.ok(serverJs.includes(marker), `Revanche/Pause/Uhr-Marker fehlt in server.js: ${marker}`);
+  // Pause-Button wird in Spielen mit echten Mitspielern gar nicht gerendert
+  assert.ok(appJs.includes("state.players.filter(p=>p.claimed && !p.isBot).length <= 1 ? `<button class=\"iconbtn pause\""),
+    'Pause-Button muss bei echten Mitspielern fehlen');
+  console.log('OK Client: Revanche-Abstimmung, Pause nur gegen Bots, Zug-Uhr-Anzeige verdrahtet');
 }
 
 // Portal-Animation läuft sauber aus (Dennis): Nach dem Flammen-Übergang

@@ -422,6 +422,59 @@ function cloneForRematch(old, requesterSeat, nextSeries) {
   old.rematchId = t.id; old.version++; saveSoon();
   return { tableId:t.id, token:hostToken, seat:0 };
 }
+// Revanche mit bestätigten Mitspielern: neuer Tisch mit denselben
+// Einstellungen, die bestätigten Menschen sitzen in ihrer alten
+// Reihenfolge (neue Tokens), freie Plätze füllen Bots – und das Spiel
+// startet SOFORT, ohne Menü und ohne Lobby-Warterei.
+function createRematchTableMulti(old, yesSeats, nextSeries) {
+  const profOf = p => ({ id:p.profileId, guest:!!p.isGuest, name:p.name, avatar:p.avatar, avatarImg:p.avatarImg, title:p.title, color:p.color, cardBack:p.cardBack });
+  const series = nextSeries && old.series && !old.series.finished
+    ? { ...old.series, current: old.series.current + 1, scores:{...old.series.scores}, names:{...old.series.names} }
+    : (old.series ? { games:old.series.games, current:1, scores:{}, names:{}, finished:false, winner:null } : null);
+  const host = old.players[yesSeats[0]];
+  const hostToken = token();
+  const t = E.createTable({
+    hostName: host.name, hostToken, profile: profOf(host),
+    playerCount: old.playerCount, totalRounds: old.tournament ? undefined : old.totalRounds,
+    rounds: old.tournament ? 'turnier' : undefined,
+    mode: old.mode, specials: old.specials, bidMode: old.bidMode, plusMinus: old.plusMinus,
+    einfarbig: old.einfarbig, grossmagier: old.grossmagier, trumpFirstRound: old.trumpFirstRound, difficulty: old.difficulty,
+    tempo: old.tempo, announce: old.announce, series,
+  });
+  tables.set(t.id, t);
+  const seats = { [yesSeats[0]]: { token: hostToken, seat: 0 } };
+  for (const s of yesSeats.slice(1)) {
+    const tok = token();
+    const joined = E.joinTable(t, old.players[s].name, tok, profOf(old.players[s]));
+    seats[s] = { token: tok, seat: joined.seat };
+  }
+  old.rematchId = t.id; old.version++;
+  E.startGame(t); // Bots füllen auf, Spiel läuft direkt los
+  touch(t); saveSoon();
+  return { tableId: t.id, seats };
+}
+// Revanche-Abstimmung am Tisch: Bots zählen als dabei, jeder Mensch
+// muss selbst bestätigen. Wer ablehnt oder sich nicht meldet (30 s),
+// ist raus – die Revanche startet ohne ihn, ein Bot füllt auf.
+function startRematchVote(t, seat, type) {
+  t.rematchVote = { by: seat, type, yes: [seat], no: [], deadline: Date.now() + REMATCH_VOTE_MS };
+  t.version++;
+}
+function checkRematchResolve(t) {
+  const v = t.rematchVote; if (!v) return;
+  if (humanSeats(t).every(s => v.yes.includes(s) || v.no.includes(s))) resolveRematch(t);
+}
+function resolveRematch(t) {
+  const v = t.rematchVote; if (!v) return;
+  t.rematchVote = null;
+  const yes = humanSeats(t).filter(s => v.yes.includes(s));
+  if (!yes.length) { t.version++; return; }
+  const made = createRematchTableMulti(t, yes, v.type === 'nextSeries');
+  t.rematchSeats = made.seats;
+  t.rematchTableId = made.tableId;
+  t.rematchGone = true; // für alle, die nicht dabei sind (Client zeigt Hinweis)
+  t.version++; saveSoon();
+}
 // Bot-Takt: ruhiges Tempo, Ansagen abwarten.
 // Wichtig: Jeder Timer muss sich beim Feuern selbst löschen (t._timer = null),
 // sonst blockiert der abgelaufene Timer jeden weiteren Bot-Schritt und das
@@ -429,6 +482,13 @@ function cloneForRematch(old, requesterSeat, nextSeries) {
 // Client-Polling den Takt bei Bedarf neu (siehe GET unten).
 const BOT_MS = +process.env.SHADOWTRICK_BOT_MS || 2600; // nur für Tests verkürzbar
 const FAST = BOT_MS < 2600;
+// Zug-Uhr in Spielen mit echten Mitspielern: 60 s Ziehzeit pro Zug,
+// danach spielt der Server automatisch einen einfachen Bot-Zug.
+// Revanche-Bestätigung: 30 s Zeit, sich zu melden, sonst startet die
+// Revanche ohne den Spieler (Bot füllt auf).
+const TURN_MS = +process.env.SHADOWTRICK_TURN_MS || 60000;
+const REMATCH_VOTE_MS = +process.env.SHADOWTRICK_REMATCH_MS || 30000;
+const humanSeats = t => t.players.filter(p => p.claimed && !p.isBot).map(p => p.seat);
 // Pausen, damit man jede Karte auf dem Tisch sehen kann (Dennis: kein
 // Instant-Verlieren): nach jeder gespielten Karte 1,4 s, am Stichende
 // liegt der volle Stich 1,9 s, bevor Gewinner-Ansage/Einsammeln kommen.
@@ -483,6 +543,25 @@ function view(t, seat) {
   v.paceWaitMs = Math.max(0, (t._paceUntil || 0) - Date.now());
   const pc = pace(t);
   v.tempoFactor = pc.delayFactor; v.announceFactor = pc.announce;
+  // Zug-Uhr: nur in Spielen mit echten Mitspielern. Der Client zeigt
+  // den Countdown für den Spieler, der dran ist.
+  v.turnClock = null;
+  if (humanSeats(t).length >= 2 && !t.paused) {
+    const actor = turnActor(t);
+    if (actor !== null && t._turnSince) v.turnClock = { seat: actor, deadline: t._turnSince + TURN_MS, limit: Math.round(TURN_MS / 1000) };
+  }
+  v.timeoutNote = t.timeoutNote && Date.now() - t.timeoutNote.at < 20000 ? t.timeoutNote : null;
+  // Revanche-Abstimmung und fertige Revanche (eigener neuer Zugang).
+  v.rematchVote = null;
+  if (t.rematchVote) {
+    v.rematchVote = { by: t.rematchVote.by, type: t.rematchVote.type,
+      yes: t.rematchVote.yes, no: t.rematchVote.no,
+      waiting: humanSeats(t).filter(s => !t.rematchVote.yes.includes(s) && !t.rematchVote.no.includes(s)),
+      deadline: t.rematchVote.deadline };
+  }
+  v.myRematch = (seat !== null && seat !== undefined && t.rematchSeats && t.rematchSeats[seat])
+    ? { tableId: t.rematchTableId, token: t.rematchSeats[seat].token, seat: t.rematchSeats[seat].seat } : null;
+  v.rematchGone = !!t.rematchGone && !v.myRematch;
   return v;
 }
 // Wartezeit für neue Ansagen: erst Karte auf dem Tisch sehen (delay),
@@ -508,6 +587,74 @@ function holdForAnnouncements(t, beforeSeq) {
   const wait = announceWait(t, beforeSeq);
   if (!FAST && t.eventSeq > beforeSeq) t._holdUntil = Date.now() + wait;
   return wait;
+}
+// --- Zug-Uhr: nur in Spielen mit echten Mitspielern (mind. 2 Menschen).
+// Wer dran ist (Spielen, Ansagen, Trumpf-/Dieb-/Sturmwirbel-Wahl,
+// Klingentänzer-Weitergeben), hat TURN_MS Zeit. Danach spielt der
+// Server automatisch einen einfachen Bot-Zug für ihn (Aufsteiger-
+// Logik), damit das Spiel nicht hängt – im Spiel vermerkt.
+function turnActor(t) {
+  if (!t || t.paused || t.phase === 'lobby' || t.phase === 'gameEnd') return null;
+  const isHuman = s => { const p = t.players[s]; return !!p && p.claimed && !p.isBot; };
+  if (t.phase === 'playing') return isHuman(t.current) ? t.current : null;
+  if (t.phase === 'bidding') {
+    if ((t.bidMode || 'offen') === 'offen') return isHuman(t.current) ? t.current : null;
+    const p = t.players.find(x => x.claimed && !x.isBot && x.bid === null);
+    return p ? p.seat : null;
+  }
+  if (t.phase === 'trumpChoice' || t.phase === 'diebChoice' || t.phase === 'wolkeChoice')
+    return t.pending && isHuman(t.pending.seat) ? t.pending.seat : null;
+  if (t.phase === 'jongleurPass') {
+    const p = t.players.find(x => x.claimed && !x.isBot && !(x.seat in (t.pending.choices || {})));
+    return p ? p.seat : null;
+  }
+  return null;
+}
+function turnKey(t, actor) {
+  // Ändert sich bei jedem Spielfortschritt → die Uhr startet neu.
+  const bidsDone = t.players.filter(p => p.bid !== null).length;
+  const passDone = t.pending && t.pending.choices ? Object.keys(t.pending.choices).length : 0;
+  return [t.phase, actor, t.round, t.trick.length, bidsDone, passDone].join('|');
+}
+function autoMove(t, seat) {
+  const lvl = 'schatten'; // einfache Bot-Logik, nur für diesen einen Zug
+  const beforeSeq = t.eventSeq;
+  const trickBefore = t.trick.length;
+  if (t.phase === 'playing') { const m = E.botPlay(t, seat, Math.random, lvl); E.playCard(t, seat, m.cardId, m.choice); }
+  else if (t.phase === 'bidding') E.bid(t, seat, E.botBid(t, seat, Math.random, lvl));
+  else if (t.phase === 'trumpChoice') {
+    const p = t.players[seat]; const counts = {};
+    for (const h of p.hand) { const c = E.CARDS[h]; if (c.kind === 'suit') counts[c.suit] = (counts[c.suit] || 0) + 1; }
+    E.chooseTrump(t, seat, E.SUITS.reduce((b, s) => (counts[s] || 0) > (counts[b] || 0) ? s : b, E.SUITS[0]));
+  } else if (t.phase === 'diebChoice') {
+    const p = t.players[seat];
+    const tgt = t.players.filter(x => x.seat !== seat && x.hand.length).sort((a, b) => b.hand.length - a.hand.length)[0];
+    if (!tgt) return;
+    const give = p.hand.slice().sort((a, b) => (E.CARDS[a].value || 0) - (E.CARDS[b].value || 0))[0];
+    E.diebSwap(t, seat, tgt.seat, give);
+  } else if (t.phase === 'wolkeChoice') {
+    const p = t.players[seat];
+    E.wolkeAdjust(t, seat, p.bid >= E.cardsThisRound(t) ? -1 : p.bid <= 0 ? 1 : p.tricks >= p.bid ? 1 : -1);
+  } else if (t.phase === 'jongleurPass') {
+    const p = t.players[seat];
+    const give = p.hand.slice().sort((a, b) => (E.CARDS[a].value || 0) - (E.CARDS[b].value || 0))[0];
+    E.jongleurPass(t, seat, give);
+  } else return;
+  t.timeoutNote = { seat, name: t.players[seat].name, at: Date.now() };
+  if (t.trick.length > trickBefore || t.phase === 'trickPause' || t.phase === 'diebChoice') noteCardPlayed(t);
+  holdForAnnouncements(t, beforeSeq);
+  maybeRecordRanking(t);
+  t.version++;
+  touch(t);
+}
+function turnClockTick(t, now) {
+  if (humanSeats(t).length < 2) { t._turnKey = null; return; }
+  if (t.paused) { t._turnSince = now; return; } // Pause friert die Uhr ein
+  const actor = turnActor(t);
+  if (actor === null) { t._turnKey = null; return; }
+  const key = turnKey(t, actor);
+  if (t._turnKey !== key) { t._turnKey = key; t._turnSince = now; return; }
+  if (now - (t._turnSince || now) >= TURN_MS) { autoMove(t, actor); t._turnKey = null; t._turnSince = now; }
 }
 function schedule(t) {
   if (t.paused) return; // Pause: keine Bot-Schritte, kein Auto-Einsammeln
@@ -903,13 +1050,17 @@ const server = http.createServer(async (req, res) => {
         if (seat === null) return json(res, 403, { error: 'Kein Platz in diesem Spiel.' });
         const beforeSeq = t.eventSeq;
         if (b.type === 'pause') {
-          // Jeder Mensch am Tisch kann pausieren/fortsetzen (Server-Zustand).
+          // Pause nur in reinen Bot-Spielen (ein Mensch am Tisch) – und
+          // beenden/fortsetzen darf sie nur, wer sie ausgelöst hat.
           const want = b.paused !== undefined ? !!b.paused : !t.paused;
           if (want && !t.paused) {
+            if (humanSeats(t).length > 1) throw new Error('Pausieren geht nur in Spielen gegen Bots.');
             t.paused = true; t.pausedBy = seat; t._pausedAt = Date.now();
             clearTimeout(t._timer); t._timer = null; t._timerKind = null;
             t.version++;
           } else if (!want && t.paused) {
+            if (t.pausedBy !== null && t.pausedBy !== undefined && t.pausedBy !== seat)
+              throw new Error(`Nur ${t.players[t.pausedBy] ? t.players[t.pausedBy].name : 'der Spieler, der pausiert hat'} kann die Pause beenden.`);
             t.paused = false; t.pausedBy = null;
             // Alle Wartefristen (Ansage, Karten-Pause, Stichende-Pause) um
             // die Pausendauer verschieben, damit sie in der Pause einfrieren
@@ -930,8 +1081,34 @@ const server = http.createServer(async (req, res) => {
           if (b.type === 'nextSeries' && (!t.series || t.series.finished)) throw new Error('Kein nächstes Turnierspiel.');
           if (t.rematchId && tables.has(t.rematchId) && b.type === 'rematch')
             return json(res, 200, { ...view(t, seat), rematchId:t.rematchId });
-          const made = cloneForRematch(t, seat, b.type === 'nextSeries');
-          return json(res, 200, { ...view(t, seat), rematch:made });
+          if (humanSeats(t).length <= 1) {
+            // Reines Bot-Spiel: Revanche startet sofort mit denselben
+            // Einstellungen – direkt ins neue Spiel, kein Menü.
+            const made = cloneForRematch(t, seat, b.type === 'nextSeries');
+            const nt = tables.get(made.tableId);
+            if (nt && nt.phase === 'lobby') { E.startGame(nt); touch(nt); }
+            return json(res, 200, { ...view(t, seat), rematch:made });
+          }
+          // Echte Mitspieler am Tisch: Die müssen die Revanche erst
+          // bestätigen (Bots zählen als dabei). Wer ablehnt oder sich
+          // nicht meldet, ist raus – Bot füllt auf.
+          if (!t.rematchVote) startRematchVote(t, seat, b.type);
+          else if (!t.rematchVote.yes.includes(seat) && !t.rematchVote.no.includes(seat)) {
+            t.rematchVote.yes.push(seat); t.version++; checkRematchResolve(t);
+          }
+          touch(t);
+          return json(res, 200, view(t, seat));
+        }
+        if (b.type === 'rematchVote') {
+          const vote = t.rematchVote;
+          if (!vote) throw new Error('Keine Revanche-Abstimmung offen.');
+          if (!vote.yes.includes(seat) && !vote.no.includes(seat)) {
+            (b.accept ? vote.yes : vote.no).push(seat);
+            t.version++;
+            checkRematchResolve(t);
+          }
+          touch(t);
+          return json(res, 200, view(t, seat));
         }
         if (t.paused) throw new Error('Pause – erst auf Weiter tippen.');
         // Karten-Pause gilt auch Mensch gegen Mensch: nächste Karte erst,
@@ -991,6 +1168,17 @@ const server = http.createServer(async (req, res) => {
 setInterval(() => { const now = Date.now();
   for (const [id,t] of tables) if (now - (t.lastSeen||0) > 24*3600e3) { clearTimeout(t._timer); tables.delete(id); saveSoon(); }
 }, 3600e3).unref();
+// Zug-Uhr + Revanche-Abstimmungen: einmal pro Sekunde alle Tische
+// prüfen (Zeit um → Auto-Zug; Abstimmung abgelaufen → Revanche
+// startet mit den bis dahin bestätigten Spielern).
+setInterval(() => { const now = Date.now();
+  for (const t of tables.values()) {
+    try {
+      if (t.rematchVote && now > t.rematchVote.deadline) resolveRematch(t);
+      turnClockTick(t, now);
+    } catch (e) { console.error('uhr', e.message); }
+  }
+}, 1000).unref();
 
 loadState();
 loadRanking();

@@ -752,6 +752,16 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 .suit-choice-badge.suit-blau{border-color:#4a90d9}.suit-choice-badge.suit-blau i{background:#4a90d9}
 .suit-choice-badge.suit-gruen{border-color:#57b24a}.suit-choice-badge.suit-gruen i{background:#57b24a}
 .suit-choice-badge.suit-gelb{border-color:#e8c33a}.suit-choice-badge.suit-gelb i{background:#e8c33a}
+.suit-choice-badge.suit-none{border-color:#8a7a52;color:#d8c690;font-weight:normal}
+
+/* --- Zug-Uhr, Timeout-Vermerk, Revanche-Abstimmung --- */
+.turn-clock{display:inline-block;margin-left:10px;padding:1px 9px;border-radius:999px;background:rgba(10,8,5,.82);
+  border:1.5px solid #8a7a52;color:#e6c877;font-size:13px;font-weight:bold;white-space:nowrap}
+.turn-clock.urgent{border-color:#e0483e;color:#ff9a8a}
+.timeout-note{margin-top:4px;color:#e6c877;font-size:13.5px}
+.vote-box{flex-direction:column;align-items:stretch;gap:6px;text-align:left}
+.vote-title{font-weight:bold;color:#e6c877}
+.vote-line{font-size:14.5px}
 
 /* --- Hauptmenü: „Spiel beitreten“ nutzt exakt den Portal-Stil des
    Start-Buttons (.primary.portal-play inkl. Flammen-Übergang) –

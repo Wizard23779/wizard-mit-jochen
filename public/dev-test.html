@@ -255,9 +255,28 @@ function render() {
       <div class="hint">${p.handCount} Karten</div></div>`;
   }).join('');
   const winner = state.lastTrick && state.phase !== 'playing' ? state.lastTrick.winner : null;
+  // Abgeleitete Farbe für Dieb/Bluttrinker/Bannkreis ohne eigene Wahl
+  // (wie in der App): Trumpf oder aufgespielte Farbe, sonst „noch keine
+  // Farbe“, bis die erste Zahlenkarte sie festlegt.
+  const derivedSuffix = pl => {
+    const c = CARDS[pl.cardId];
+    if (!c || !['dieb','bluttrinker','bannkreis'].includes(c.special)) return '';
+    if (pl.choice && SUIT_LABEL[pl.choice]) return '';
+    if (state.einfarbig) return '';
+    if (state.trump) return ` · zählt als ${c.value} in ${SUIT_LABEL[state.trump]} (Trumpf)`;
+    let led = null;
+    for (const x of state.trick) {
+      const xc = CARDS[x.cardId];
+      if (xc.kind === 'suit') { led = xc.suit; break; }
+      if (xc.special === 'jongleur' || xc.special === 'wolke') { led = x.choice; break; }
+      if (xc.special === 'bannkreis' && x.choice) { led = x.choice; break; }
+      if (xc.special === 'bannkreis' || xc.special === 'dieb' || xc.special === 'bluttrinker') continue;
+    }
+    return led ? ` · zählt als ${c.value} in ${SUIT_LABEL[led]}` : ' · noch keine Farbe – erste Zahlenkarte legt sie fest';
+  };
   $('trick').innerHTML = state.trick.length
     ? state.trick.map(pl => `<div class="slot ${winner === pl.seat ? 'win' : ''}">
-        <img src="${cardImg(pl.cardId)}" alt="">${playerName(pl.seat)}<br>${cardLabel(pl.cardId)}${pl.choice && SUIT_LABEL[pl.choice] ? ' · ' + SUIT_LABEL[pl.choice] : ''}${pl.choice === 'zauberer' ? ' · Magier' : ''}${pl.choice === 'narr' ? ' · Gaukler' : ''}</div>`).join('')
+        <img src="${cardImg(pl.cardId)}" alt="">${playerName(pl.seat)}<br>${cardLabel(pl.cardId)}${pl.choice && SUIT_LABEL[pl.choice] ? ' · ' + SUIT_LABEL[pl.choice] : ''}${pl.choice === 'zauberer' ? ' · Magier' : ''}${pl.choice === 'narr' ? ' · Gaukler' : ''}${derivedSuffix(pl)}</div>`).join('')
     : '<span class="hint">Noch keine Karte im Stich.</span>';
   // Ansagen-Log
   const fresh = (state.events || []).filter(ev => ev.id > lastEventId);
