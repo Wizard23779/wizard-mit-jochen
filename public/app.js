@@ -195,17 +195,299 @@ function getOptions() {
   const difficulty = localStorage.getItem('wiz-difficulty') || 'schatten';
   const tempo = localStorage.getItem('wiz-tempo') || 'normal';
   const announce = localStorage.getItem('wiz-announce') || 'normal';
+  const vol = (key, def) => {
+    const v = parseInt(localStorage.getItem(key), 10);
+    return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : def;
+  };
   return {
     name: localStorage.getItem('wiz-name') || '',
     difficulty: ['lehrling','schatten','bannkreis'].includes(difficulty) ? difficulty : 'schatten',
     tempo: ['gemuetlich','normal','flott'].includes(tempo) ? tempo : 'normal',
     announce: ['kurz','normal','lang'].includes(announce) ? announce : 'normal',
     reduceMotion: localStorage.getItem('wiz-reduce-motion') === '1',
+    music: localStorage.getItem('wiz-music') !== '0',
+    musicVolume: vol('wiz-music-volume', 30),
+    sfx: localStorage.getItem('wiz-sfx') !== '0',
+    sfxVolume: vol('wiz-sfx-volume', 60),
   };
 }
 function applyReduceMotion() {
   document.body.classList.toggle('reduce-motion', getOptions().reduceMotion);
 }
+
+// ---------- Musik + Geräusche (alles selbst generiert, keine Samples) ----------
+// Dunkler Ambient-Loop (musik-dunkel.ogg/mp3, 72 s, nahtlos) läuft leise
+// im Menü und im Spiel. Karten- und Sonderkarten-Geräusche werden live
+// mit WebAudio synthetisiert. Start erst nach dem ersten Nutzer-Tap
+// (Autoplay-Regeln), Pause bei Tab-Wechsel, keine doppelte Wiedergabe.
+let musicEl = null, musicUnlocked = false, musicFadeTimer = null;
+let audioCtx = null, sfxMaster = null, noiseBuffer = null;
+function ensureMusic() {
+  if (musicEl) return musicEl;
+  musicEl = new Audio();
+  musicEl.loop = true;
+  musicEl.preload = 'auto';
+  musicEl.src = musicEl.canPlayType('audio/ogg; codecs="vorbis"') ? '/musik-dunkel.ogg' : '/musik-dunkel.mp3';
+  musicEl.volume = 0;
+  return musicEl;
+}
+function fadeMusicTo(target, done) {
+  const el = ensureMusic();
+  clearInterval(musicFadeTimer);
+  const step = () => {
+    const diff = target - el.volume;
+    if (Math.abs(diff) < 0.02) {
+      el.volume = target; clearInterval(musicFadeTimer);
+      if (done) done();
+      return;
+    }
+    el.volume = Math.max(0, Math.min(1, el.volume + Math.sign(diff) * 0.03));
+  };
+  musicFadeTimer = setInterval(step, 60); step();
+}
+function applyAudioOptions() {
+  const o = getOptions();
+  if (sfxMaster) sfxMaster.gain.value = o.sfx ? (o.sfxVolume / 100) * 0.9 : 0;
+  if (!musicUnlocked) return; // erst nach erstem Tap starten
+  const el = ensureMusic();
+  if (o.music && document.visibilityState === 'visible') {
+    if (el.paused) el.play().catch(() => {});
+    fadeMusicTo(o.musicVolume / 100);
+  } else if (!el.paused) {
+    fadeMusicTo(0, () => { if (!getOptions().music || document.visibilityState !== 'visible') el.pause(); });
+  }
+}
+function unlockAudio() {
+  if (!musicUnlocked) {
+    musicUnlocked = true;
+    ensureMusic();
+  }
+  if (!audioCtx) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        audioCtx = new AC();
+        sfxMaster = audioCtx.createGain();
+        const o = getOptions();
+        sfxMaster.gain.value = o.sfx ? (o.sfxVolume / 100) * 0.9 : 0;
+        sfxMaster.connect(audioCtx.destination);
+      }
+    } catch {}
+  }
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  applyAudioOptions();
+}
+window.addEventListener('pointerdown', unlockAudio);
+window.addEventListener('click', unlockAudio, true);
+window.addEventListener('keydown', unlockAudio);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    if (musicEl && !musicEl.paused) { clearInterval(musicFadeTimer); musicEl.pause(); }
+    if (audioCtx && audioCtx.state === 'running') audioCtx.suspend().catch(() => {});
+  } else {
+    if (audioCtx && audioCtx.state === 'suspended' && musicUnlocked) audioCtx.resume().catch(() => {});
+    applyAudioOptions(); // Musik fortsetzen, wenn eingeschaltet
+  }
+});
+// --- Synthese-Bausteine ---
+function sfxReady() {
+  const o = getOptions();
+  return o.sfx && o.sfxVolume > 0 && audioCtx && sfxMaster && document.visibilityState === 'visible';
+}
+function getNoise() {
+  if (noiseBuffer) return noiseBuffer;
+  const len = audioCtx.sampleRate * 2;
+  noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+  const d = noiseBuffer.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  return noiseBuffer;
+}
+// Ton mit Frequenzverlauf; opts: type, gain, attack, delay, vibrato
+function tone(f0, f1, dur, opts = {}) {
+  if (!sfxReady()) return;
+  const t0 = audioCtx.currentTime + (opts.delay || 0);
+  const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+  osc.type = opts.type || 'sine';
+  osc.frequency.setValueAtTime(Math.max(20, f0), t0);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + dur);
+  if (opts.vibrato) {
+    const lfo = audioCtx.createOscillator(), lg = audioCtx.createGain();
+    lfo.frequency.value = opts.vibrato; lg.gain.value = f0 * 0.03;
+    lfo.connect(lg); lg.connect(osc.frequency); lfo.start(t0); lfo.stop(t0 + dur);
+  }
+  const peak = opts.gain ?? 0.15, att = opts.attack ?? 0.01;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(peak, t0 + att);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(g); g.connect(sfxMaster);
+  osc.start(t0); osc.stop(t0 + dur + 0.05);
+}
+// Gefiltertes Rauschen; opts: type, f0, f1, q, gain, attack, delay
+function noiseHit(dur, opts = {}) {
+  if (!sfxReady()) return;
+  const t0 = audioCtx.currentTime + (opts.delay || 0);
+  const src = audioCtx.createBufferSource(); src.buffer = getNoise(); src.loop = true;
+  const flt = audioCtx.createBiquadFilter();
+  flt.type = opts.type || 'bandpass'; flt.Q.value = opts.q ?? 0.9;
+  flt.frequency.setValueAtTime(opts.f0 || 1200, t0);
+  flt.frequency.exponentialRampToValueAtTime(Math.max(30, opts.f1 || opts.f0 || 1200), t0 + dur);
+  const g = audioCtx.createGain(), peak = opts.gain ?? 0.12, att = opts.attack ?? 0.008;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(peak, t0 + att);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(flt); flt.connect(g); g.connect(sfxMaster);
+  src.start(t0, Math.random()); src.stop(t0 + dur + 0.05);
+}
+function bell(freq, dur = 0.7, gain = 0.08, delay = 0) {
+  tone(freq, freq, dur, { gain, delay, attack: 0.004 });
+  tone(freq * 2.01, freq * 2.01, dur * 0.6, { gain: gain * 0.4, delay, attack: 0.003 });
+  tone(freq * 2.99, freq * 2.99, dur * 0.35, { gain: gain * 0.18, delay, attack: 0.002 });
+}
+// --- Karten-Geräusche ---
+function sfxCard(delay = 0, gain = 0.16) { // Karte schlagen/wischen
+  noiseHit(0.13, { f0: 2400, f1: 650, q: 0.7, gain, delay });
+  tone(190, 110, 0.09, { gain: gain * 0.35, delay: delay + 0.02 });
+}
+function sfxFlip(delay = 0) { // Trumpfkarte aufdecken
+  noiseHit(0.22, { type: 'highpass', f0: 900, f1: 3200, gain: 0.10, delay });
+  bell(587, 0.8, 0.045, delay + 0.10);
+}
+function sfxShuffle() { // Mischen/Austeilen zu Rundenbeginn
+  for (let i = 0; i < 6; i++)
+    noiseHit(0.16, { f0: 1400 + Math.random() * 1400, f1: 700, q: 0.6, gain: 0.10, delay: i * 0.11 });
+}
+function sfxCollect() { // Stich einsammeln
+  for (let i = 0; i < 4; i++) sfxCard(i * 0.07, 0.11);
+  tone(150, 80, 0.22, { gain: 0.07, delay: 0.24 });
+}
+// --- Effekt-Geräusche je Sonderkarte (+ Magier/Gaukler) ---
+const SPECIAL_SFX = {
+  drache() { // tiefes Grollen
+    tone(58, 36, 1.1, { type: 'sawtooth', gain: 0.16, attack: 0.08, vibrato: 9 });
+    noiseHit(1.0, { type: 'lowpass', f0: 320, f1: 110, gain: 0.14, attack: 0.08 });
+  },
+  fee() { // helles Glitzern
+    [1568, 2093, 2637, 3136].forEach((f, i) => bell(f, 0.55, 0.05, i * 0.07));
+  },
+  bombe() { // dumpfer Knall, dezent
+    noiseHit(0.55, { type: 'lowpass', f0: 900, f1: 90, gain: 0.30, attack: 0.004 });
+    tone(95, 34, 0.6, { gain: 0.28, attack: 0.004 });
+  },
+  werwolf() { // Heulen
+    tone(392, 784, 0.55, { gain: 0.09, attack: 0.16, vibrato: 5 });
+    tone(784, 587, 0.65, { gain: 0.085, attack: 0.05, delay: 0.5, vibrato: 5 });
+  },
+  jongleur() { // Klingen/Wirbel
+    noiseHit(0.4, { f0: 700, f1: 3400, q: 2.2, gain: 0.07 });
+    [2217, 2960, 2489].forEach((f, i) => tone(f, f * 0.98, 0.16, { type: 'triangle', gain: 0.045, delay: 0.05 + i * 0.11 }));
+  },
+  wolke() { // Donner/Regen
+    noiseHit(1.1, { type: 'lowpass', f0: 420, f1: 90, gain: 0.16, attack: 0.06 });
+    noiseHit(0.8, { type: 'highpass', f0: 3800, f1: 3000, gain: 0.028, attack: 0.1, delay: 0.08 });
+  },
+  gestaltenwandler() { // Verwandlungs-Wisch
+    tone(220, 880, 0.32, { gain: 0.07 });
+    tone(880, 330, 0.36, { gain: 0.06, delay: 0.28 });
+    noiseHit(0.6, { f0: 500, f1: 2600, q: 3, gain: 0.05 });
+  },
+  bannkreis() { // magischer Ring/Klang
+    [293.7, 440, 587.3].forEach((f, i) => bell(f, 1.0, 0.06, i * 0.06));
+    tone(1200, 2400, 0.5, { gain: 0.025, attack: 0.12 });
+  },
+  umkehr() { // Krone/Trompete, rückwärts-artig anschwellend
+    [392, 523.3, 659.3].forEach((f, i) =>
+      tone(f, f, 0.34, { type: 'sawtooth', gain: 0.045, attack: 0.26, delay: i * 0.13 }));
+    bell(1046.5, 0.7, 0.05, 0.4);
+  },
+  farbwechsel() { // Farb-Wirbel: vier Töne aufwärts
+    [440, 554.4, 659.3, 880].forEach((f, i) => tone(f, f * 1.01, 0.3, { type: 'triangle', gain: 0.07, delay: i * 0.09 }));
+    noiseHit(0.45, { f0: 600, f1: 2800, q: 2.5, gain: 0.045 });
+  },
+  nebel() { // dumpfes Rauschen
+    noiseHit(1.2, { type: 'lowpass', f0: 650, f1: 180, gain: 0.13, attack: 0.3 });
+  },
+  dieb() { // Münzen/Sack
+    for (let i = 0; i < 5; i++)
+      tone(2600 + Math.random() * 1400, 2400, 0.14, { type: 'triangle', gain: 0.04, delay: i * 0.055 });
+    tone(130, 75, 0.18, { gain: 0.08, delay: 0.26 });
+  },
+  fluchweberin() { // dunkles Flüstern, fallende Glocken
+    [880, 698.5, 587.3].forEach((f, i) => bell(f, 0.8, 0.05, i * 0.16));
+    noiseHit(0.7, { f0: 1800, f1: 900, q: 4, gain: 0.03, attack: 0.15 });
+  },
+  bluttrinker() { // Herzschlag + dunkler Ton
+    tone(72, 44, 0.28, { gain: 0.20, attack: 0.01 });
+    tone(72, 44, 0.28, { gain: 0.15, attack: 0.01, delay: 0.34 });
+    tone(146.8, 138.6, 0.9, { type: 'triangle', gain: 0.06, attack: 0.15 });
+  },
+  zauberer() { // Magier: dunkler Zauber-Klang
+    [146.8, 220, 293.7, 349.2].forEach((f, i) =>
+      tone(f, f, 0.95, { type: 'triangle', gain: 0.055, attack: 0.22, delay: i * 0.05 }));
+    tone(1174.7, 587.3, 0.55, { gain: 0.03, attack: 0.06, delay: 0.1 });
+  },
+  narr() { // Gaukler: düstere Schellen
+    [1975.5, 1568, 2093, 1318.5].forEach((f, i) => bell(f, 0.32, 0.042, i * 0.085));
+    tone(220, 207.7, 0.4, { type: 'triangle', gain: 0.04, attack: 0.03, delay: 0.05 });
+  },
+};
+function sfxForCard(cardId) {
+  const c = CARDS[cardId];
+  const key = c ? (c.special || c.kind) : null;
+  sfxCard(0, key && SPECIAL_SFX[key] ? 0.10 : 0.16);
+  if (key && SPECIAL_SFX[key]) setTimeout(() => SPECIAL_SFX[key](), 55);
+}
+// Spielstand beobachten: neue Karten, Rundenbeginn, Trumpf, Einsammeln.
+// Erster gesehener Stand (Wiedereinstieg) macht keine Geräusche für Altes.
+let audioPrev = null;
+const audioPlayedKeys = new Set();
+function observeAudioState(s) {
+  if (!s || s.mySeat === null || s.mySeat === undefined) { audioPrev = null; return; }
+  const plays = (s.trick || []).map(p => `${s.round}:${p.cardId}`);
+  if (!audioPrev || audioPrev.id !== s.id) {
+    audioPrev = { id: s.id, round: s.round, phase: s.phase, trumpCard: s.trumpCard };
+    plays.forEach(k => audioPlayedKeys.add(k));
+    return;
+  }
+  if (s.round > audioPrev.round && s.phase !== 'lobby') {
+    sfxShuffle();
+    if (s.trumpCard) sfxFlip(0.55);
+    if (s.phase === 'trumpChoice' && s.pending && s.pending.reason === 'werwolf')
+      setTimeout(() => SPECIAL_SFX.werwolf(), 700);
+  } else if (s.trumpCard && s.trumpCard !== audioPrev.trumpCard && s.phase === 'trumpChoice') {
+    sfxFlip(0);
+    if (s.pending && s.pending.reason === 'werwolf') setTimeout(() => SPECIAL_SFX.werwolf(), 250);
+  }
+  for (const p of (s.trick || [])) {
+    const key = `${s.round}:${p.cardId}`;
+    if (!audioPlayedKeys.has(key)) { audioPlayedKeys.add(key); sfxForCard(p.cardId); }
+  }
+  if (audioPrev.phase === 'trickEnd' && s.phase !== 'trickEnd') sfxCollect();
+  audioPrev = { id: s.id, round: s.round, phase: s.phase, trumpCard: s.trumpCard };
+}
+function sfxOwnCard(cardId) { // eigene Karte sofort, State-Abgleich deduppt danach
+  if (state) audioPlayedKeys.add(`${state.round}:${cardId}`);
+  sfxForCard(cardId);
+}
+// Tasten-/Klick-Töne: kurzes dunkles Holz-/Stein-Klicken für Menü-Buttons,
+// Zurück, Ansage-Buttons und Auswahl. Karten haben ihr eigenes Geräusch.
+function sfxClick(kind = 'normal') {
+  const base = kind === 'back' ? 165 : kind === 'bid' ? 330 : 235;
+  noiseHit(0.045, { type: 'lowpass', f0: 1600, f1: 500, gain: 0.10 });
+  tone(base, base * 0.72, 0.07, { type: 'triangle', gain: 0.07, attack: 0.003 });
+}
+document.addEventListener('pointerdown', e => {
+  const btn = e.target.closest && e.target.closest('button');
+  if (!btn || btn.disabled) return;
+  if (btn.classList.contains('hcard') || btn.classList.contains('seat-card')
+      || btn.classList.contains('zoomable')) return; // Karten: eigenes Geräusch
+  if (btn.dataset && btn.dataset.bid !== undefined) return sfxClick('bid');
+  if (btn.id === 'back-main' || btn.id === 'quit' || btn.id === 'quit-home'
+      || btn.classList.contains('menu-back')) return sfxClick('back');
+  sfxClick('normal');
+});
+document.addEventListener('change', e => {
+  if (e.target.matches && e.target.matches('select, input[type="checkbox"]')) sfxClick('normal');
+});
 // ---------- Animations-Übergänge zwischen den Bildschirmen ----------
 // Deutliches Fade + Gleiten (ca. 520 ms, Buttons gestaffelt), Richtung nach Menü-Tiefe:
 // vorwärts (Hauptmenü -> Setup/Optionen -> Lobby -> Spiel) gleitet von
@@ -320,6 +602,14 @@ function optionsMenu() {
         <option value="normal" ${o.announce==='normal'?'selected':''}>Normal</option>
         <option value="lang" ${o.announce==='lang'?'selected':''}>Lang – in Ruhe lesen</option>
       </select>
+      <label class="chk plusminus-row"><input type="checkbox" id="opt-music" ${o.music?'checked':''}>
+        🎵 Dunkle Hintergrundmusik</label>
+      <label>Musik-Lautstärke <span id="opt-music-vol-label">${o.musicVolume}%</span></label>
+      <input type="range" id="opt-music-volume" min="0" max="100" step="5" value="${o.musicVolume}">
+      <label class="chk plusminus-row"><input type="checkbox" id="opt-sfx" ${o.sfx?'checked':''}>
+        🃏 Karten- und Effekt-Geräusche</label>
+      <label>Geräusche-Lautstärke <span id="opt-sfx-vol-label">${o.sfxVolume}%</span></label>
+      <input type="range" id="opt-sfx-volume" min="0" max="100" step="5" value="${o.sfxVolume}">
       <label class="chk plusminus-row"><input type="checkbox" id="opt-motion" ${o.reduceMotion?'checked':''}>
         Animationen reduzieren (ruhiger Hintergrund, keine Funken)</label>
       <div class="hint" id="opt-saved">Wird automatisch gespeichert und im Spiel-Setup als Standard übernommen.</div>
@@ -330,6 +620,25 @@ function optionsMenu() {
   $('#opt-difficulty').onchange = e => { localStorage.setItem('wiz-difficulty', e.target.value); saved(); };
   $('#opt-tempo').onchange = e => { localStorage.setItem('wiz-tempo', e.target.value); saved(); };
   $('#opt-announce').onchange = e => { localStorage.setItem('wiz-announce', e.target.value); saved(); };
+  $('#opt-music').onchange = e => {
+    localStorage.setItem('wiz-music', e.target.checked ? '1' : '0');
+    unlockAudio(); saved();
+  };
+  $('#opt-music-volume').oninput = e => {
+    localStorage.setItem('wiz-music-volume', e.target.value);
+    $('#opt-music-vol-label').textContent = e.target.value + '%';
+    unlockAudio(); saved();
+  };
+  $('#opt-sfx').onchange = e => {
+    localStorage.setItem('wiz-sfx', e.target.checked ? '1' : '0');
+    unlockAudio(); if (e.target.checked) sfxCard(); saved();
+  };
+  $('#opt-sfx-volume').oninput = e => {
+    localStorage.setItem('wiz-sfx-volume', e.target.value);
+    $('#opt-sfx-vol-label').textContent = e.target.value + '%';
+    unlockAudio(); saved();
+  };
+  $('#opt-sfx-volume').onchange = () => sfxCard(); // Probehören beim Loslassen
   $('#opt-motion').onchange = e => {
     localStorage.setItem('wiz-reduce-motion', e.target.checked ? '1' : '0');
     applyReduceMotion(); saved();
@@ -531,7 +840,7 @@ function startPolling() {
       // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
       if (!eventsReady) { eventsReady = true; for (const ev of s.events) shownEvents.add(ev.id); }
       else queueEvents(s);
-      if (s.version !== lastVersion) { lastVersion = s.version; state = s; if (s.paused) freezeToast(); render(); }
+      if (s.version !== lastVersion) { lastVersion = s.version; state = s; observeAudioState(s); if (s.paused) freezeToast(); render(); }
       else state = s;
       pumpToast();
     } catch (e) {
@@ -588,7 +897,7 @@ function pumpToast() {
   if (ev.delay) toastTimer = setTimeout(show, ev.delay * ((state && state.tempoFactor) || 1)); else show();
 }
 async function act(body) {
-  try { state = await post(`/api/tables/${tableId}/action`, { token, ...body }); lastVersion = state.version; queueEvents(state); if (state.paused) freezeToast(); render(); pumpToast(); }
+  try { state = await post(`/api/tables/${tableId}/action`, { token, ...body }); lastVersion = state.version; queueEvents(state); observeAudioState(state); if (state.paused) freezeToast(); render(); pumpToast(); }
   catch (e) { showErr(e); }
 }
 // Tisch lokal verlassen: Server-Tisch bleibt für die anderen bestehen.
@@ -598,6 +907,7 @@ function leaveGame(ask = true) {
     clearSeat(tableId);
     tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
     shownEvents.clear(); toastQueue = []; toastBusy = false; clearTimeout(toastTimer);
+    audioPrev = null; audioPlayedKeys.clear();
     $('#toast').classList.add('hidden'); closeModal();
     history.replaceState(null, '', '/');
     home(); // Beenden führt ins Hauptmenü zurück (Intro nur beim ersten Laden)
@@ -1009,11 +1319,11 @@ function handTap(id) {
   if (state.paused) return cardZoom(id, 'Pause – erst auf Weiter tippen, dann geht es weiter.');
   // Jongleur-Weitergeben: Antippen gibt die Karte direkt nach links
   if (state.phase==='jongleurPass' && !(state.pending.choices||[]).includes(state.mySeat)) {
-    act({type:'jongleur', cardId:id}); return;
+    sfxCard(); act({type:'jongleur', cardId:id}); return;
   }
   // Dieb-Tausch: Ziel schon gewählt -> Antippen tauscht direkt
   if (state.phase==='diebChoice' && state.pending.seat===state.mySeat) {
-    if (diebTarget!==null) { const target=diebTarget; diebTarget=null; act({type:'dieb',target,giveCardId:id}); }
+    if (diebTarget!==null) { const target=diebTarget; diebTarget=null; sfxCard(); act({type:'dieb',target,giveCardId:id}); }
     else cardZoom(id, 'Erst oben den Mitspieler wählen, mit dem du tauschst – dann Karte antippen.');
     return;
   }
@@ -1026,7 +1336,7 @@ function handTap(id) {
     // Direkt spielen; nur Auswahl-Karten öffnen direkt ihre Auswahl (ohne Großansicht)
     if (c.special==='jongleur'||c.special==='wolke'||c.special==='farbwechsel') return choiceModal(id, 'Farbe wählen:');
     if (c.special==='gestaltenwandler') return choiceModal(id, 'Als was spielst du ihn?');
-    act({type:'play', cardId:id}); return;
+    sfxOwnCard(id); act({type:'play', cardId:id}); return;
   }
   // Nicht dran / nicht spielbar: groß angucken mit Erklärung
   let why = '';
@@ -1045,7 +1355,7 @@ function choiceModal(id, title) {
     <div class="choice-row">${opts}</div>
     <button class="btn secondary" onclick="closeModal()">Abbrechen</button>`);
   document.querySelectorAll('[data-play-choice]').forEach(b=>b.onclick=()=>{
-    closeModal(); act({type:'play',cardId:id,choice:b.dataset.playChoice});
+    closeModal(); sfxOwnCard(id); act({type:'play',cardId:id,choice:b.dataset.playChoice});
   });
 }
 // Großansicht für Hand-, Tisch-, Stirn- und Trumpfkarten. Das Modal liegt

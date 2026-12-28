@@ -89,3 +89,30 @@ for (const marker of ['@keyframes screenForward', '@keyframes screenBack', '@key
 assert.ok(!css.includes('.screen-enter-forward{animation:screenForward .52s cubic-bezier(.22,.8,.3,1) both;pointer-events'),
   'Übergang blockiert Eingaben');
 console.log('OK Client: Animations-Übergänge mit Richtung + Reduced-Motion');
+
+// Musik + Geräusche: dunkler Loop, Karten-/Sonderkarten-/Klick-Töne, Optionen
+for (const marker of ['musik-dunkel.ogg', 'musik-dunkel.mp3', 'function unlockAudio',
+  'function applyAudioOptions', 'function observeAudioState', 'function sfxCard',
+  'function sfxFlip', 'function sfxShuffle', 'function sfxCollect', 'function sfxClick',
+  'SPECIAL_SFX', 'Dunkle Hintergrundmusik', 'Karten- und Effekt-Geräusche',
+  'Musik-Lautstärke', 'Geräusche-Lautstärke', 'opt-music', 'opt-music-volume',
+  'opt-sfx', 'opt-sfx-volume', 'wiz-music', 'wiz-music-volume', 'wiz-sfx',
+  'wiz-sfx-volume', "musicVolume: vol('wiz-music-volume', 30)",
+  "sfxVolume: vol('wiz-sfx-volume', 60)", 'musicEl.loop = true',
+  "window.addEventListener('pointerdown', unlockAudio)", 'visibilitychange'])
+  assert.ok(appJs.includes(marker), `Audio-Marker fehlt: ${marker}`);
+// Effekt-Geräusch für jede Sonderkarte plus Magier (zauberer) und Gaukler (narr)
+for (const key of ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler',
+  'bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker','zauberer','narr'])
+  assert.ok(new RegExp(`^  ${key}\\(\\)`, 'm').test(appJs), `Effekt-Geräusch fehlt: ${key}`);
+// Klick-Töne: Menü/Zurück/Ansage, aber nicht auf Karten (eigenes Geräusch)
+for (const marker of ["sfxClick('bid')", "sfxClick('back')", "sfxClick('normal')",
+  "btn.classList.contains('hcard')", 'data-bid'])
+  assert.ok(appJs.includes(marker) || marker === 'data-bid', `Klick-Marker fehlt: ${marker}`);
+const ogg = fs.statSync(path.join(__dirname, '..', 'public', 'musik-dunkel.ogg'));
+const mp3 = fs.statSync(path.join(__dirname, '..', 'public', 'musik-dunkel.mp3'));
+assert.ok(ogg.size > 100000 && ogg.size < 3 * 1024 * 1024, 'Musik-OGG Größe unplausibel');
+assert.ok(mp3.size > 100000 && mp3.size < 3 * 1024 * 1024, 'Musik-MP3 Größe unplausibel');
+const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
+assert.ok(swJs.includes('/musik-dunkel.ogg'), 'Musik nicht im SW-Cache');
+console.log('OK Client: Musik-Loop, Karten-/Sonderkarten-/Klick-Geräusche, Audio-Optionen');

@@ -285,6 +285,8 @@ body.menu-bg label{font-size:15px;letter-spacing:.4px}
 
 .plusminus-row{margin-top:10px;font-size:14px;white-space:normal}
 .plusminus-row input{flex:0 0 auto}
+/* Lautstärke-Regler in den Optionen */
+input[type=range]{padding:6px 2px;accent-color:#c9a44e;height:36px}
 #bidmode-hint{text-align:left}
 
 /* --- Tischkarten antippbar: Großansicht + Spezialregel --- */

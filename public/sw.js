@@ -1,10 +1,11 @@
 // SHADOWTRICK Service Worker
 // Strategie: HTML/JS/CSS/JSON network-first (immer frisch, Cache nur offline),
 // Kartenbilder/Icons cache-first (Dateinamen sind versioniert), API nie cachen.
-const CACHE = 'shadowtrick-v32';
-const CORE = ['/', '/index.html', '/app.js?v=32', '/style.css?v=32', '/cards.json',
+const CACHE = 'shadowtrick-v33';
+const CORE = ['/', '/index.html', '/app.js?v=33', '/style.css?v=33', '/cards.json',
   '/anleitung.html', '/manifest.webmanifest', '/icon-192-shadowtrick.png',
-  '/icon-512-shadowtrick.png', '/cards/rueckseite-shadowtrick.webp', '/menu-bg.webp'];
+  '/icon-512-shadowtrick.png', '/cards/rueckseite-shadowtrick.webp', '/menu-bg.webp',
+  '/musik-dunkel.ogg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(
@@ -46,6 +47,36 @@ self.addEventListener('fetch', e => {
         })
         .catch(() => caches.match(e.request).then(hit =>
           hit || (e.request.mode === 'navigate' ? caches.match('/index.html') : Response.error())))
+    );
+    return;
+  }
+
+  // Musik: cache-first, Range-Anfragen aus dem Cache beantworten
+  if (/\.(ogg|mp3)$/.test(url.pathname)) {
+    e.respondWith(
+      caches.match(url.pathname).then(hit => {
+        const range = e.request.headers.get('range');
+        if (hit && range) {
+          return hit.blob().then(blob => {
+            const m = /bytes=(\d*)-(\d*)/.exec(range);
+            const start = m && m[1] ? parseInt(m[1], 10) : 0;
+            const end = m && m[2] ? Math.min(parseInt(m[2], 10), blob.size - 1) : blob.size - 1;
+            return new Response(blob.slice(start, end + 1), {
+              status: 206,
+              headers: {
+                'Content-Type': blob.type || 'audio/ogg',
+                'Content-Range': `bytes ${start}-${end}/${blob.size}`,
+                'Accept-Ranges': 'bytes',
+                'Content-Length': String(end - start + 1),
+              },
+            });
+          });
+        }
+        return hit || fetch(e.request).then(r => {
+          if (r && r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(url.pathname, copy)); }
+          return r;
+        });
+      })
     );
     return;
   }
