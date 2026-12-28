@@ -627,45 +627,54 @@ table.scores.score-table td.score-player{text-align:left}
   background:linear-gradient(180deg,rgba(5,3,8,.18),rgba(5,3,8,.55) 78%),
     url('/portal-start.webp') center 42%/cover no-repeat #0b0714;
   border:1.5px solid rgba(216,185,106,.9);border-radius:16px;
-  box-shadow:0 10px 30px rgba(0,0,0,.75),0 0 22px rgba(110,70,200,.35),inset 0 0 0 1px rgba(0,0,0,.65),inset 0 -22px 30px rgba(0,0,0,.55);
-  text-shadow:0 2px 10px #000,0 0 16px rgba(150,110,255,.65)}
+  box-shadow:0 10px 30px rgba(0,0,0,.75),0 0 22px rgba(255,110,25,.32),inset 0 0 0 1px rgba(0,0,0,.65),inset 0 -22px 30px rgba(0,0,0,.55);
+  text-shadow:0 2px 10px #000,0 0 16px rgba(255,150,40,.55)}
 .portal-play-label{position:relative;z-index:2;display:inline-block;padding:5px 18px;border-radius:999px;
   background:rgba(8,5,2,.66);border:1px solid rgba(230,200,119,.65)}
 .portal-play:active{transform:scale(.985)}
-/* Dunkles Zauberer-Feuer nur im Button: zwei Farbflächen, animiert
-   ausschließlich mit transform/opacity. Kein Vollbild-Overlay, keine
-   Partikel, kein Filter und kein Layout-Wechsel – dadurch flüssig. */
+/* Echtes Feuer nur im Button: zwei Farbflächen in Rot/Orange/Gelb/Gold
+   wie Kerzen- und Lagerfeuer, dazu dunkler Rauch über dem Button-Inneren.
+   Kein Grün, Blau oder Violett. Animiert ausschließlich mit
+   transform/opacity/box-shadow. Kein Vollbild-Overlay, keine Partikel,
+   kein Filter und kein Layout-Wechsel – dadurch flüssig. */
 .portal-play::before,.portal-play::after{content:'';position:absolute;z-index:1;pointer-events:none;
   left:-8%;right:-8%;bottom:-58%;height:145%;opacity:0;transform-origin:50% 100%;
   border-radius:50% 50% 0 0;mix-blend-mode:screen}
 .portal-play::before{background:
-  radial-gradient(ellipse 18% 62% at 12% 100%,rgba(255,116,24,.96),transparent 68%),
-  radial-gradient(ellipse 22% 78% at 34% 100%,rgba(126,58,237,.94),transparent 70%),
-  radial-gradient(ellipse 20% 88% at 56% 100%,rgba(255,72,20,.96),transparent 70%),
-  radial-gradient(ellipse 22% 72% at 78% 100%,rgba(76,29,149,.96),transparent 70%),
-  radial-gradient(ellipse 16% 58% at 94% 100%,rgba(249,115,22,.92),transparent 68%)}
+  radial-gradient(ellipse 18% 62% at 12% 100%,rgba(255,90,10,.96),transparent 68%),
+  radial-gradient(ellipse 22% 78% at 34% 100%,rgba(198,38,4,.95),transparent 70%),
+  radial-gradient(ellipse 20% 88% at 56% 100%,rgba(255,60,8,.96),transparent 70%),
+  radial-gradient(ellipse 22% 72% at 78% 100%,rgba(158,24,2,.95),transparent 70%),
+  radial-gradient(ellipse 16% 58% at 94% 100%,rgba(255,120,20,.92),transparent 68%)}
 .portal-play::after{background:
   radial-gradient(ellipse 13% 48% at 23% 100%,rgba(255,214,102,.98),transparent 68%),
-  radial-gradient(ellipse 15% 58% at 48% 100%,rgba(196,141,255,.95),transparent 70%),
+  radial-gradient(ellipse 15% 58% at 48% 100%,rgba(255,232,150,.97),transparent 70%),
   radial-gradient(ellipse 13% 52% at 69% 100%,rgba(255,176,66,.98),transparent 68%),
-  radial-gradient(ellipse 12% 44% at 87% 100%,rgba(167,139,250,.94),transparent 68%)}
+  radial-gradient(ellipse 12% 44% at 87% 100%,rgba(255,158,38,.95),transparent 68%)}
 .portal-play.burning{opacity:1!important;pointer-events:none;animation:portalButtonBurn .9s ease-out both}
 .portal-play.burning::before{animation:wizardFlames .9s ease-out both;will-change:transform,opacity}
 .portal-play.burning::after{animation:wizardFlamesInner .9s .05s ease-out both;will-change:transform,opacity}
 .portal-play.burning .portal-play-label{animation:portalLabelBurn .9s ease-out both;will-change:transform,opacity}
-@keyframes portalButtonBurn{0%{transform:scale(.985)}45%{transform:scale(1.012)}100%{transform:scale(1)}}
+@keyframes portalButtonBurn{
+  0%{transform:scale(.985);box-shadow:0 10px 30px rgba(0,0,0,.75),0 0 10px rgba(255,110,25,.2)}
+  45%{transform:scale(1.012);box-shadow:0 10px 30px rgba(0,0,0,.75),0 0 30px rgba(255,120,25,.55),inset 0 14px 22px rgba(12,6,2,.45)}
+  100%{transform:scale(1);box-shadow:0 10px 30px rgba(0,0,0,.75),0 0 22px rgba(255,110,25,.4),inset 0 20px 26px rgba(12,6,2,.55)}}
 @keyframes wizardFlames{
   0%{opacity:0;transform:translateY(46%) scaleY(.42) skewX(-2deg)}
-  18%{opacity:1;transform:translateY(16%) scaleY(.9) skewX(2deg)}
-  48%{opacity:1;transform:translateY(0) scaleY(1.14) skewX(-2deg)}
-  78%{opacity:.96;transform:translateY(-10%) scaleY(1.24) skewX(1deg)}
-  100%{opacity:.72;transform:translateY(-18%) scaleY(1.32) skewX(-1deg)}}
+  16%{opacity:1;transform:translateY(18%) scaleY(.88) skewX(2deg)}
+  32%{opacity:1;transform:translateY(6%) scaleY(1.04) skewX(-3deg)}
+  48%{opacity:1;transform:translateY(0) scaleY(1.16) skewX(2deg)}
+  63%{opacity:.97;transform:translateY(-5%) scaleY(1.1) skewX(-1deg)}
+  78%{opacity:.96;transform:translateY(-10%) scaleY(1.26) skewX(1deg)}
+  100%{opacity:.72;transform:translateY(-18%) scaleY(1.34) skewX(-1deg)}}
 @keyframes wizardFlamesInner{
   0%{opacity:0;transform:translateY(50%) scaleY(.36) skewX(2deg)}
-  22%{opacity:1;transform:translateY(18%) scaleY(.88) skewX(-2deg)}
-  55%{opacity:1;transform:translateY(2%) scaleY(1.12) skewX(2deg)}
-  82%{opacity:.95;transform:translateY(-8%) scaleY(1.22) skewX(-1deg)}
-  100%{opacity:.68;transform:translateY(-15%) scaleY(1.3) skewX(1deg)}}
+  20%{opacity:1;transform:translateY(20%) scaleY(.86) skewX(-2deg)}
+  38%{opacity:1;transform:translateY(9%) scaleY(1.02) skewX(3deg)}
+  55%{opacity:1;transform:translateY(2%) scaleY(1.14) skewX(-2deg)}
+  70%{opacity:.96;transform:translateY(-4%) scaleY(1.08) skewX(1deg)}
+  84%{opacity:.95;transform:translateY(-9%) scaleY(1.24) skewX(-1deg)}
+  100%{opacity:.68;transform:translateY(-15%) scaleY(1.32) skewX(1deg)}}
 @keyframes portalLabelBurn{0%{opacity:1;transform:scale(1)}55%{opacity:.9;transform:scale(1.035)}100%{opacity:1;transform:scale(1)}}
 body.reduce-motion .portal-play.burning,body.reduce-motion .portal-play.burning::before,
 body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.burning .portal-play-label{animation:none!important}

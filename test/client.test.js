@@ -129,8 +129,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v60'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=60') && swJs.includes('/style.css?v=60'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v61'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=61') && swJs.includes('/style.css?v=61'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -395,6 +395,17 @@ console.log('OK Client: Hauptmenü-Lobby mit Online-Zähler, Chat und Profil-Lis
     '@keyframes wizardFlames', '@keyframes wizardFlamesInner',
     'body.reduce-motion .portal-play.burning', '.main-menu .btn.menu-close{'])
     assert.ok(css.includes(marker), `Statusleisten-/Flammen-CSS fehlt: ${marker}`);
+  // Echtes Feuer statt buntem Zauberfeuer: Flammen/Glow nur in
+  // Rot/Orange/Gelb/Gold, kein Violett, Grün oder Blau im Button-CSS.
+  const flameCss = css.slice(css.indexOf('.portal-play::before'),
+    css.indexOf('@keyframes portalLabelBurn'));
+  for (const bunt of ['126,58,237', '76,29,149', '196,141,255', '167,139,250',
+    '110,70,200', '150,110,255'])
+    assert.ok(!css.includes(bunt), `Bunte Zauberfarbe noch im Button-CSS: ${bunt}`);
+  for (const feuer of ['rgba(255,90,10', 'rgba(198,38,4', 'rgba(255,214,102',
+    'rgba(255,232,150', 'rgba(255,120,25'])
+    assert.ok(flameCss.includes(feuer) || css.includes(feuer),
+      `Echte Feuerfarbe fehlt: ${feuer}`);
   const portalFn = appJs.slice(appJs.indexOf('function portalToSetup(btn)'),
     appJs.indexOf('function mainMenu()'));
   assert.ok(!portalFn.includes('btn.disabled'),

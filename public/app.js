@@ -1518,8 +1518,8 @@ async function friendsMenu(query='') {
   $('#friend-q').onkeydown=e=>{ if(e.key==='Enter') load(e.target.value); };
   load(query);
 }
-// Kurzer Übergang nur im Startbutton: Er geht in dunklen
-// Zauberer-Flammen auf (CSS transform/opacity), dann Setup.
+// Kurzer Übergang nur im Startbutton: Er geht in echten
+// Flammen auf (CSS transform/opacity), dann Setup.
 // Kein Vollbild-Overlay und keine zusätzliche Setup-Animation.
 let portalTransitionBusy = false;
 function portalToSetup(btn) {
