@@ -1178,13 +1178,16 @@ function sfxOwnCard(cardId) { // eigene Karte sofort, State-Abgleich deduppt dan
 // Spielzeug-Ästhetik. Weltenfresser = riesiger Drachen-Schatten, der
 // über die Szene zieht, mit Glut und Verdunkelung; Riss = gleißender
 // Realitätsriss, der Luft-Partikel einsaugt; Roter Magier = dunkle,
-// realistische Flammen, die auflodern. Technik: eine Canvas-
+// realistische Flammen, die auflodern. Darstellung (Dennis'
+// Ergänzung): Die gespielte Karte kommt kurz GROSS in die
+// Bildschirmmitte (fxSpotlight), die Partikel laufen passend zum
+// Kartenbild um die große Karte. Technik: eine Canvas-
 // Partikel-Engine (Sog, Glut, Flammen, Nebel, Blätter, Sand, Tropfen,
 // Funken) plus wenige große DOM-Elemente für die Kino-Momente
 // (Drachen-Schatten, Riss, Mond, Lichtstrahlen). Dauer ca. 1,5–2 s,
 // blockiert nichts (pointer-events: none), per Tippen sofort
 // überspringbar, und bei „Animationen reduzieren“ (Option oder
-// System) bleibt alles aus.
+// System) bleibt alles aus – dann auch keine Großdarstellung.
 let fxLayer = null, fxTimers = [];
 function ensureFxLayer() {
   if (fxLayer && fxLayer.isConnected) return fxLayer;
@@ -1195,6 +1198,7 @@ function ensureFxLayer() {
 }
 function clearCardFx() {
   fxTimers.forEach(clearTimeout); fxTimers = [];
+  fxSpread = 1;
   fxParts.length = 0; fxWisps.length = 0;
   if (fxCtx && fxCanvas) fxCtx.clearRect(0, 0, innerWidth, innerHeight);
   if (fxLayer) fxLayer.querySelectorAll('.fx').forEach(el => el.remove());
@@ -1228,6 +1232,40 @@ function fxGlow(x, y, color, big) {
   // Weiches, dunkles Licht (Screen-Blend) – kein bunter Blitz.
   const g = fxEl('fx-glow' + (big ? ' big' : ''), x, y, { '--c': color });
   fxLater(() => g.remove(), 2100);
+}
+// ----- Großdarstellung der gespielten Karte -----
+// Dennis (Ergänzung): „Würde auch voll reichen, wenn die Karte ganz
+// groß in die Mitte kommt und drumherum dem Bild der Karte
+// entsprechend realistisch wirkende Partikel oder sowas da kommen.
+// Hauptsache realistisch düster und nicht son Comic-Kram.“ Also:
+// Gespielte Sonderkarte/Magier kommt kurz GROSS in die
+// Bildschirmmitte, die Partikel der Canvas-Engine laufen um die
+// große Karte herum. fxSpread weitet die Rezepte von der kleinen
+// Tischkarte auf die Großansicht aus (wird in playCardFx gesetzt
+// und danach wieder auf 1 zurückgestellt).
+let fxSpread = 1;
+function fxBigCardSize() {
+  // Muss zur CSS-Regel .fx-bigcard passen (min(64vw, 40vh, 300px)).
+  const w = Math.min(innerWidth * 0.64, innerHeight * 0.40, 300);
+  return { w, h: w / 0.719 };
+}
+function fxSpotlight(cardId, cx, cy) {
+  // Abdunkelung über die volle Fläche (bewusst ohne fxEl-Offset,
+  // damit sie nicht ab der Mitte versetzt liegt).
+  const dim = document.createElement('div');
+  dim.className = 'fx fx-spot-dim';
+  ensureFxLayer().appendChild(dim);
+  fxLater(() => dim.remove(), 2000);
+  const el = fxEl('fx-bigcard', cx, cy);
+  el.innerHTML = `<img class="${grayCardCls(cardId).trim()}" src="${cardImg(cardId)}" alt="">`;
+  fxLater(() => el.remove(), 2000);
+  return fxBigCardSize();
+}
+function fxFit(el, w, h) {
+  // DOM-Effekt auf die Größe der großen Karte ziehen.
+  el.style.width = Math.round(w) + 'px';
+  if (h) el.style.height = Math.round(h) + 'px';
+  return el;
 }
 function fxRgb(hex) {
   const n = parseInt(String(hex).slice(1), 16);
@@ -1471,10 +1509,11 @@ function fxFlames(x, y) {
   // Dunkle, realistische Flammen: lodern von der Karte auf, dazu
   // Rauch und Glut – keine Feuerbälle.
   const cols = ['255,96,22', '255,140,40', '190,34,8', '255,176,58'];
+  const fs = 0.85 + 0.4 * fxSpread;
   for (let i = 0; i < 18; i++)
-    fxAdd(fxP('flame', x + (fxRnd() - .5) * 54, y + 16 + fxRnd() * 10, {
+    fxAdd(fxP('flame', x + (fxRnd() - .5) * 54 * fxSpread, y + 16 + fxRnd() * 10, {
       vx: (fxRnd() - .5) * 12, vy: -(46 + fxRnd() * 66), life: 1 + fxRnd() * 0.7,
-      size: 44 + fxRnd() * 46, c: cols[i % cols.length], delay: fxRnd() * 0.22,
+      size: (44 + fxRnd() * 46) * fs, c: cols[i % cols.length], delay: fxRnd() * 0.22,
     }));
   for (let i = 0; i < 6; i++)
     fxAdd(fxP('smoke', x + (fxRnd() - .5) * 40, y - 6, {
@@ -1484,8 +1523,9 @@ function fxFlames(x, y) {
   fxEmbers(x, y, 9);
 }
 function fxEmbers(x, y, n, spread) {
+  const sp = Math.min((spread || 70) * fxSpread, Math.min(innerWidth, innerHeight) * 0.55);
   for (let i = 0; i < (n || 12); i++)
-    fxAdd(fxP('ember', x + (fxRnd() - .5) * (spread || 70), y + (fxRnd() - .5) * 30, {
+    fxAdd(fxP('ember', x + (fxRnd() - .5) * sp, y + (fxRnd() - .5) * 30, {
       vx: (fxRnd() - .5) * 16, vy: -(14 + fxRnd() * 34), life: 1.3 + fxRnd() * 0.8,
       size: 5 + fxRnd() * 6, c: fxRnd() < .6 ? '255,110,30' : '200,50,16', delay: fxRnd() * 0.35,
     }));
@@ -1493,51 +1533,52 @@ function fxEmbers(x, y, n, spread) {
 function fxSuction(x, y, rgb, n) {
   // Luft-Partikel werden sichtbar in den Punkt gesaugt (Riss, Dieb).
   for (let i = 0; i < (n || 30); i++) {
-    const ang = fxRnd() * Math.PI * 2, rad = 80 + fxRnd() * 130;
+    const ang = fxRnd() * Math.PI * 2, rad = Math.min((80 + fxRnd() * 130) * fxSpread, 340);
     fxAdd(fxP('suck', x + Math.cos(ang) * rad, y + Math.sin(ang) * rad * 0.8, {
       life: 1.5 + fxRnd() * 0.4, size: 8, c: rgb, tx: x, ty: y, delay: fxRnd() * 0.3,
     }));
   }
 }
 function fxMistAt(x, y, rgb, n, dark) {
+  const ms = 0.8 + 0.25 * fxSpread;
   for (let i = 0; i < (n || 6); i++)
-    fxAdd(fxP('mist', x + (fxRnd() - .5) * 120, y + (fxRnd() - .5) * 36, {
+    fxAdd(fxP('mist', x + (fxRnd() - .5) * 120 * fxSpread, y + (fxRnd() - .5) * 36, {
       vx: (fxRnd() - .5) * 22, vy: -(2 + fxRnd() * 6), life: 1.7 + fxRnd() * 0.5,
-      size: 110 + fxRnd() * 90, c: rgb, a: dark ? 0.3 : 0.15, delay: fxRnd() * 0.25,
+      size: (110 + fxRnd() * 90) * ms, c: rgb, a: dark ? 0.3 : 0.15, delay: fxRnd() * 0.25,
     }));
 }
 function fxColdWater(x, y) {
   // Dunkles Wasser: feine Tropfen fallen, kalter Nebel am Boden.
   for (let i = 0; i < 13; i++)
-    fxAdd(fxP('drop', x + (fxRnd() - .5) * 90, y - 60 - fxRnd() * 50, {
+    fxAdd(fxP('drop', x + (fxRnd() - .5) * 90 * fxSpread, y - 60 - fxRnd() * 50, {
       vy: 20 + fxRnd() * 40, life: 1 + fxRnd() * 0.5, size: 8, c: '150,190,225', delay: fxRnd() * 0.4,
     }));
-  fxMistAt(x, y + 14, '86,110,134', 6);
+  fxMistAt(x, y + 14 * fxSpread, '86,110,134', 6);
   fxMotes(x, y, '150,190,225', 7);
 }
 function fxForest(x, y) {
   // Wald: dunkle Blätter segeln herab, grüner Nebel, Sporen im Licht.
   const greens = ['46,74,32', '62,94,42', '34,54,24'];
   for (let i = 0; i < 13; i++)
-    fxAdd(fxP('leaf', x + (fxRnd() - .5) * 110, y - 40 - fxRnd() * 40, {
+    fxAdd(fxP('leaf', x + (fxRnd() - .5) * 110 * fxSpread, y - 40 - fxRnd() * 40, {
       vx: (fxRnd() - .5) * 14, vy: 12 + fxRnd() * 16, life: 1.6 + fxRnd() * 0.5,
       size: 5 + fxRnd() * 5, c: greens[i % greens.length],
       rot: fxRnd() * 6.3, vr: (fxRnd() - .5) * 5, delay: fxRnd() * 0.35,
     }));
-  fxMistAt(x, y + 10, '52,74,44', 5);
+  fxMistAt(x, y + 10 * fxSpread, '52,74,44', 5);
   fxMotes(x, y, '140,170,105', 6);
 }
 function fxSand(x, y) {
   // Sand: feine Körner wehen quer durchs Licht.
   for (let i = 0; i < 30; i++)
-    fxAdd(fxP('sand', x - 90 + fxRnd() * 60, y - 50 + fxRnd() * 90, {
+    fxAdd(fxP('sand', x - 90 * fxSpread + fxRnd() * 60 * fxSpread, y + (fxRnd() - .5) * 90 * fxSpread, {
       vx: 55 + fxRnd() * 60, vy: 26 + fxRnd() * 40, life: 1.1 + fxRnd() * 0.6,
       size: 1.6 + fxRnd() * 1.8, c: '222,190,110', delay: fxRnd() * 0.4,
     }));
 }
 function fxMotes(x, y, rgb, n) {
   for (let i = 0; i < (n || 10); i++)
-    fxAdd(fxP('mote', x + (fxRnd() - .5) * 130, y + (fxRnd() - .5) * 70, {
+    fxAdd(fxP('mote', x + (fxRnd() - .5) * 130 * fxSpread, y + (fxRnd() - .5) * 70 * fxSpread, {
       vx: (fxRnd() - .5) * 10, vy: (fxRnd() - .5) * 8, life: 1.4 + fxRnd() * 0.6,
       size: 8 + fxRnd() * 8, c: rgb, delay: fxRnd() * 0.3,
     }));
@@ -1556,13 +1597,13 @@ function fxSpiralDebris(x, y) {
     fxAdd(fxP('spiral', x, y, {
       life: 1.3 + fxRnd() * 0.5, size: 3 + fxRnd() * 4,
       c: fxRnd() < .5 ? '16,20,27' : '110,126,148',
-      ang: fxRnd() * Math.PI * 2, rad: 55 + fxRnd() * 75, cx: x, cy: y, delay: fxRnd() * 0.25,
+      ang: fxRnd() * Math.PI * 2, rad: (55 + fxRnd() * 75) * fxSpread, cx: x, cy: y, delay: fxRnd() * 0.25,
     }));
 }
 function fxBloodDrain(x, y) {
   // Dunkles Rot wird aus dem Stich zum Bluttrinker gezogen.
   for (let i = 0; i < 16; i++) {
-    const ang = fxRnd() * Math.PI * 2, rad = 60 + fxRnd() * 70;
+    const ang = fxRnd() * Math.PI * 2, rad = (60 + fxRnd() * 70) * fxSpread;
     fxAdd(fxP('blood', x + Math.cos(ang) * rad, y + Math.sin(ang) * rad * 0.7, {
       life: 1.3 + fxRnd() * 0.4, size: 12 + fxRnd() * 12, c: '150,16,22', tx: x, ty: y, delay: fxRnd() * 0.3,
     }));
@@ -1587,13 +1628,22 @@ function playCardFx(cardId, play, s) {
   // Nach dem Rendern ausführen, damit die Karte auf dem Tisch liegt.
   fxLater(() => {
     if (!state || state.id !== (s && s.id)) return;
-    const { x, y } = fxAnchor(cardId);
+    // Großdarstellung: Die gespielte Karte kommt groß in die
+    // Bildschirmmitte, alle Partikel/Effekte laufen um sie herum
+    // (fxSpread weitet die Rezepte auf die große Karte aus). Die
+    // Ebene fängt keine Tipps ab und das Spiel läuft dahinter
+    // weiter; bei „Animationen reduzieren“ passiert gar nichts
+    // (Guard oben in playCardFx).
+    fxSpread = 2.3;
+    const x = Math.round(innerWidth / 2), y = Math.round(innerHeight * 0.46);
+    const bc = fxSpotlight(cardId, x, y);
     if (c.kind === 'zauberer') {
       // Magier in Kartenfarbe – düster und atmosphärisch statt bunt.
       const suit = c.suit;
-      if (suit === 'rot') { // dunkle, realistische Flammen lodern auf
+      if (suit === 'rot') { // dunkle, realistische Flammen lodern
+        // am unteren Rand der großen Karte auf
         fxGlow(x, y, 'rgba(255,92,20,.42)', true);
-        fxFlames(x, y);
+        fxFlames(x, y + bc.h * 0.30);
       } else if (suit === 'blau') { // dunkles Wasser, kaltes Licht, Nebel
         fxGlow(x, y, 'rgba(110,160,205,.4)', true);
         fxColdWater(x, y);
@@ -1605,27 +1655,29 @@ function playCardFx(cardId, play, s) {
         fxGlow(x, y, 'rgba(240,214,140,.45)', true);
         fxSand(x, y);
       }
+      fxSpread = 1;
       return;
     }
-    if (c.kind !== 'special') return;
+    if (c.kind !== 'special') { fxSpread = 1; return; }
     switch (c.special) {
       case 'drache': { // Weltenfresser: Kino-Moment – ein gewaltiger
-        // Drachen-Schatten zieht über die Szene, Glut, Verdunkelung.
+        // Drachen-Schatten zieht über die Szene und die große Karte,
+        // Glut und Verdunkelung um die Karte.
         const cine = fxEl('fx-cine', innerWidth / 2, innerHeight / 2);
         fxLater(() => cine.remove(), 2100);
         const d = fxEl('fx-shadow-dragon', 0, 0);
         d.innerHTML = `<img src="${cardImg('sonder-drache')}" alt="">`;
         fxLater(() => d.remove(), 2100);
-        const ctr = fxAnchor(null);
-        fxGlow(ctr.x, ctr.y, 'rgba(190,40,10,.4)', true);
-        fxEmbers(ctr.x, ctr.y, 20, 240);
-        fxMistAt(ctr.x, ctr.y + 20, '14,10,10', 4, true);
+        fxGlow(x, y, 'rgba(190,40,10,.4)', true);
+        fxEmbers(x, y, 20, 240);
+        fxMistAt(x, y + bc.h * 0.34, '14,10,10', 4, true);
         break;
       }
-      case 'bombe': { // Riss: gleißender Realitätsriss, Partikel-Sog
+      case 'bombe': { // Riss: gleißender Realitätsriss auf der großen
+        // Karte, Partikel werden sichtbar in den Riss gesaugt.
         const glow = fxEl('fx-rift-glow', x, y); fxLater(() => glow.remove(), 2100);
         const r = fxEl('fx-rift', x, y); fxLater(() => r.remove(), 2000);
-        fxSuction(x, y, '206,182,255', 30);
+        fxSuction(x, y, '206,182,255', 34);
         fxMotes(x, y, '190,170,235', 8);
         break;
       }
@@ -1633,8 +1685,7 @@ function playCardFx(cardId, play, s) {
         // der Trumpf-Rahmen glüht in der neuen Farbe nach.
         const suit = play && play.choice;
         const col = SUIT_FX_COLORS[suit] || SUIT_FX_COLORS.gelb;
-        const ctr = fxAnchor(null);
-        const w = fxEl('fx-wash', ctr.x, ctr.y, { '--c': col[0] });
+        const w = fxEl('fx-wash', x, y, { '--c': col[0] });
         fxLater(() => w.remove(), 2000);
         fxGlow(x, y, col[0], true);
         fxMotes(x, y, fxRgb(col[0]), 10);
@@ -1646,35 +1697,35 @@ function playCardFx(cardId, play, s) {
         }
         break;
       }
-      case 'nebel': { // schwere, dunkle Nebelbänke über dem Stich
-        for (const cls of ['fx-fog a', 'fx-fog b']) { const f = fxEl(cls, x, y); fxLater(() => f.remove(), 2300); }
+      case 'nebel': { // schwere, dunkle Nebelbänke um die große Karte
+        for (const cls of ['fx-fog a', 'fx-fog b']) { const f = fxFit(fxEl(cls, x, y), bc.w * 1.15); fxLater(() => f.remove(), 2300); }
         fxMistAt(x, y, '120,130,145', 7);
         break;
       }
-      case 'umkehr': { // schwerer Goldring, der Stich dreht sich um
-        const r = fxEl('fx-ring spin', x, y); fxLater(() => r.remove(), 2100);
+      case 'umkehr': { // schwerer Goldring um die Karte, der Stich dreht sich um
+        const r = fxFit(fxEl('fx-ring spin', x, y), bc.w * 1.04, bc.w * 1.04); fxLater(() => r.remove(), 2100);
         fxGlow(x, y, 'rgba(196,164,90,.35)');
         fxMotes(x, y, '196,164,90', 8);
         document.querySelectorAll('.trick-layer .seat-card').forEach(el => el.classList.add('fx-flip'));
         fxLater(() => document.querySelectorAll('.fx-flip').forEach(el => el.classList.remove('fx-flip')), 1300);
         break;
       }
-      case 'bannkreis': { // antike Goldringe steigen auf, Staub im Licht
-        const r1 = fxEl('fx-ring', x, y); fxLater(() => r1.remove(), 2100);
-        const r2 = fxEl('fx-ring late', x, y); fxLater(() => r2.remove(), 2300);
+      case 'bannkreis': { // antike Goldringe steigen um die Karte auf, Staub im Licht
+        const r1 = fxFit(fxEl('fx-ring', x, y), bc.w * 1.04, bc.w * 1.04); fxLater(() => r1.remove(), 2100);
+        const r2 = fxFit(fxEl('fx-ring late', x, y), bc.w * 1.04, bc.w * 1.04); fxLater(() => r2.remove(), 2300);
         fxGlow(x, y, 'rgba(196,164,90,.32)');
         fxMotes(x, y, '196,164,90', 12);
         break;
       }
-      case 'dieb': { // Schatten streicht vorbei, Kleinigkeiten werden
-        // blitzschnell zum Dieb gezogen.
-        const st = fxEl('fx-streak', x, y); fxLater(() => st.remove(), 1000);
-        fxSuction(x, y, '210,180,105', 10);
+      case 'dieb': { // Schatten streicht an der Karte vorbei,
+        // Kleinigkeiten werden blitzschnell zum Dieb gezogen.
+        const st = fxFit(fxEl('fx-streak', x, y), bc.w * 1.05); fxLater(() => st.remove(), 1000);
+        fxSuction(x, y, '210,180,105', 12);
         break;
       }
-      case 'jongleur': { // Klingentänzer: kalte Klingen-Lichtstreifen
+      case 'jongleur': { // Klingentänzer: kalte Klingen-Lichtstreifen über die Karte
         for (let i = 0; i < 3; i++) {
-          const sl = fxEl('fx-slash', x, y, { '--rot': (-32 + i * 30) + 'deg' });
+          const sl = fxFit(fxEl('fx-slash', x, y, { '--rot': (-32 + i * 30) + 'deg' }), bc.w * 0.98);
           sl.style.animationDelay = (i * 0.14) + 's';
           fxLater(() => sl.remove(), 1400);
         }
@@ -1682,39 +1733,39 @@ function playCardFx(cardId, play, s) {
         fxSparks(x, y);
         break;
       }
-      case 'wolke': { // Sturmwirbel: dunkler Sturm, Trümmer im Sog
-        const v = fxEl('fx-storm', x, y); fxLater(() => v.remove(), 2100);
+      case 'wolke': { // Sturmwirbel: dunkler Sturm um die Karte, Trümmer im Sog
+        const v = fxFit(fxEl('fx-storm', x, y), bc.w * 1.08, bc.w * 1.08); fxLater(() => v.remove(), 2100);
         fxSpiralDebris(x, y);
         fxMistAt(x, y, '96,112,134', 4);
         break;
       }
-      case 'fee': { // Irrlicht: eine unheimliche Lichtkugel schwebt
+      case 'fee': { // Irrlicht: eine unheimliche Lichtkugel schwebt über der Karte
         fxGlow(x, y, 'rgba(120,220,160,.3)');
         fxWispAt(x, y);
         break;
       }
-      case 'werwolf': { // Mondbestie: kaltes Mondlicht bricht durch
-        const m = fxEl('fx-moon', x, y - 34); fxLater(() => m.remove(), 2100);
+      case 'werwolf': { // Mondbestie: kaltes Mondlicht bricht über der Karte durch
+        const m = fxFit(fxEl('fx-moon', x, y - bc.h * 0.30), bc.w * 0.42, bc.w * 0.42); fxLater(() => m.remove(), 2100);
         fxGlow(x, y, 'rgba(170,195,220,.3)', true);
-        fxMistAt(x, y + 12, '110,128,150', 5);
+        fxMistAt(x, y + bc.h * 0.30, '110,128,150', 5);
         break;
       }
       case 'gestaltenwandler': { // Doppelgänger: ein dunkler zweiter
-        // Umriss löst sich aus der Karte und gleitet zurück.
-        const gh = fxEl('fx-ghost', x, y);
+        // Umriss löst sich aus der großen Karte und gleitet zurück.
+        const gh = fxFit(fxEl('fx-ghost', x, y), bc.w);
         gh.innerHTML = `<img src="${cardImg(cardId)}" alt="">`;
         fxLater(() => gh.remove(), 1900);
         fxGlow(x, y, 'rgba(140,120,175,.32)');
         fxMotes(x, y, '150,130,180', 8);
         break;
       }
-      case 'fluchweberin': { // dunkle Fäden spannen sich über den Stich
+      case 'fluchweberin': { // dunkle Fäden spannen sich über die große Karte
         fxGlow(x, y, 'rgba(110,70,160,.35)');
-        for (let i = 0; i < 3; i++) { const th = fxEl('fx-thread', x, y, { '--rot': (i * 37 - 40) + 'deg' }); fxLater(() => th.remove(), 2100); }
+        for (let i = 0; i < 3; i++) { const th = fxFit(fxEl('fx-thread', x, y, { '--rot': (i * 37 - 40) + 'deg' }), bc.w * 0.85); fxLater(() => th.remove(), 2100); }
         fxMistAt(x, y, '18,12,26', 3, true);
         break;
       }
-      case 'bluttrinker': { // dunkles Rot wird aus dem Stich gesogen
+      case 'bluttrinker': { // dunkles Rot wird aus dem Stich zur Karte gesogen
         fxGlow(x, y, 'rgba(150,16,22,.4)');
         fxBloodDrain(x, y);
         fxMistAt(x, y, '20,6,8', 3, true);
@@ -1722,6 +1773,7 @@ function playCardFx(cardId, play, s) {
       }
       default: fxMotes(x, y, '196,164,90', 8);
     }
+    fxSpread = 1;
   }, 45);
 }
 function suckTrickCards() {
