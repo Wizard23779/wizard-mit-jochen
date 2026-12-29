@@ -2320,6 +2320,7 @@ function mainMenu() {
         <div class="strip-spacer"></div>
         <div class="strip-actions">
           <button type="button" class="strip-icon" id="menu-daily" title="Tages-Challenge" aria-label="Tages-Challenge öffnen">${dailyIconHtml()}</button>
+          <button type="button" class="strip-icon" id="menu-ranking" title="Rangliste & Liga" aria-label="Rangliste und Liga öffnen">${ICONS.trophy}</button>
           <button type="button" class="strip-icon" id="menu-chat" title="Chat" aria-label="Chat öffnen">${ICONS.chat}</button>
           <button type="button" class="strip-icon" id="menu-players" title="Sozialmenü" aria-label="Sozialmenü öffnen">${ICONS.person}</button>
           <button type="button" class="strip-icon friends-indicator none-online" id="menu-friends-online" title="Keine Freunde online" aria-label="Keine Freunde online"><span class="strip-emoji" aria-hidden="true">${ICONS.friends}</span><span class="friends-dot" aria-hidden="true"></span><span class="friends-count hidden" id="friends-online-count"></span></button>
@@ -2338,8 +2339,6 @@ function mainMenu() {
       <button class="btn main-btn primary portal-play" id="menu-join"><span class="portal-play-label">${ICONS.key} Spiel beitreten</span></button>
       <div class="menu-grid">
         <button class="btn main-btn" id="menu-profile">${ICONS.person} Profil</button>
-        <button class="btn main-btn" id="menu-ranking">${ICONS.trophy} Rangliste & Liga</button>
-        <button class="btn main-btn" id="menu-rules">${ICONS.book} Regeln</button>
         <button class="btn main-btn" id="menu-options">${ICONS.gear} Optionen</button>
       </div>
       ${isStandaloneApp() ? '' : `<button class="btn main-btn menu-install" id="install-app">${ICONS.install} App installieren</button>`}
@@ -2354,7 +2353,6 @@ function mainMenu() {
   $('#menu-friends-online').onclick = () => openFriendsOnline();
   $('#menu-profile').onclick = profileMenu;
   $('#menu-ranking').onclick = () => rankingMenu('ladder');
-  $('#menu-rules').onclick = showRules;
   $('#menu-options').onclick = optionsMenu;
   const installBtn = $('#install-app');
   if (installBtn) installBtn.onclick = installApp;
@@ -2366,6 +2364,7 @@ function mainMenu() {
   checkUnlockNews();
   startPresence();
   startLobbyPolling();
+  savedTableHook = null; // Setup-Hook gilt nur in der Setup-Ansicht
   checkSavedTable();
 }
 function profileMenu() {
@@ -2916,11 +2915,13 @@ function optionsMenu() {
       <input type="range" id="opt-sfx-volume" min="0" max="100" step="5" value="${o.sfxVolume}">
       <label class="chk plusminus-row"><input type="checkbox" id="opt-motion" ${o.reduceMotion?'checked':''}>
         Animationen reduzieren (ruhiger Hintergrund, keine Funken)</label>
+      <button class="btn" id="opt-rules">${ICONS.book} Regeln & Anleitung</button>
       <div class="hint" id="opt-saved">Wird automatisch gespeichert und im Spiel-Setup als Standard übernommen.</div>
     </div>
     <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
   const saved = () => { const el = $('#opt-saved'); if (el) el.textContent = '✓ Gespeichert.'; };
   bindIdentityField();
+  $('#opt-rules').onclick = showRules; // Regeln wohnen jetzt in den Optionen (Dennis)
   $('#opt-difficulty').onchange = e => { localStorage.setItem('wiz-difficulty', e.target.value); saved(); };
   $('#opt-tempo').onchange = e => { localStorage.setItem('wiz-tempo', e.target.value); saved(); };
   $('#opt-announce').onchange = e => { localStorage.setItem('wiz-announce', e.target.value); saved(); };
@@ -3025,6 +3026,7 @@ function setupMenu() {
         <button type="button" class="rejoin-x" id="rejoin-leave" title="Dieses Spiel verlassen" aria-label="Dieses Spiel verlassen">✕</button>
       </div>
       <div class="hint hidden" id="rejoin-hint"></div>
+      <div class="hint hidden" id="own-table-note"></div>
       <button class="btn" id="create">▶ Spiel erstellen</button>
       <div class="err" id="err"></div>
     </div>
@@ -3081,13 +3083,71 @@ function setupMenu() {
   $('#trump-r1').onchange = e => localStorage.setItem('wiz-trump-r1', e.target.checked ? '1' : '0');
   refreshRounds();
   refreshBidMode();
+  // Eigenes offenes Spiel (füllt checkSavedTable unten per
+  // savedTableHook): Hat der Spieler schon eine Lobby/ein Spiel, darf
+  // der große Button NICHT „Spiel erstellen“ heißen (Dennis) – das
+  // Spiel ist ja schon offen. Als Gastgeber in der Wartephase
+  // übernimmt er stattdessen die hier geänderten Einstellungen in die
+  // bestehende Lobby; bei laufendem Spiel führt er nur zurück hinein.
+  let ownTable = null; // { cand, s } – gespeicherter Tisch + Server-Ansicht
+  const enterOwnTable = cand => {
+    tableId = cand.tableId; token = cand.token;
+    state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
+    pushBackGuard('/?t=' + tableId);
+    startPolling();
+  };
+  const settingsPayload = () => {
+    const specials = mode === 'custom'
+      ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
+    return { playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
+      einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, trumpFirstRound: $('#trump-r1').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce, seriesGames:+$('#series-games').value };
+  };
+  // Formular auf die Einstellungen der BESTEHENDEN Lobby stellen
+  // (nicht auf alte lokale Werte), damit der Gastgeber genau das
+  // ändert, was aktuell am Tisch gilt.
+  const prefillFromTable = s => {
+    if (MODES[s.mode]) { mode = s.mode; localStorage.setItem('wiz-mode', mode); }
+    document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('sel', x.dataset.mode === mode));
+    $('#custom-box').classList.toggle('hidden', mode !== 'custom');
+    if (mode === 'custom' && Array.isArray(s.specials)) {
+      custom = [...s.specials];
+      localStorage.setItem('wiz-custom', JSON.stringify(custom));
+      document.querySelectorAll('[data-special]').forEach(c => { c.checked = custom.includes(c.dataset.special); });
+    }
+    $('#pcount').value = String(s.playerCount);
+    const full = Math.floor((s.deckSize || 60) / s.playerCount);
+    const standard = Math.min({3:20,4:15,5:12,6:10}[s.playerCount], full);
+    localStorage.setItem('wiz-rounds', s.tournament ? 'turnier'
+      : (s.totalRounds === standard ? '0' : ([5,8].includes(s.totalRounds) ? String(s.totalRounds) : '0')));
+    if (s.difficulty) { difficulty = s.difficulty; $('#difficulty').value = difficulty; localStorage.setItem('wiz-difficulty', difficulty); }
+    $('#series-games').value = s.series ? String(s.series.games) : '1';
+    plusMinus = !!s.plusMinus; localStorage.setItem('wiz-plusminus', plusMinus ? '1' : '0');
+    $('#einfarbig').checked = !!s.einfarbig; localStorage.setItem('wiz-einfarbig', s.einfarbig ? '1' : '0');
+    $('#grossmagier').checked = !!s.grossmagier; localStorage.setItem('wiz-grossmagier', s.grossmagier ? '1' : '0');
+    $('#trump-r1').checked = !!s.trumpFirstRound; localStorage.setItem('wiz-trump-r1', s.trumpFirstRound ? '1' : '0');
+    $('#bidmode').value = s.bidMode || 'offen';
+    refreshBidMode(); // übernimmt bidMode + Kein-Gleichstand-Zustand + Hinweis
+    refreshRounds();  // Runden-Optionen passend zu Deck/Spielerzahl aufbauen
+  };
   $('#create').onclick = async () => {
     try {
+      // Eigenes Spiel ist schon offen: kein neues erstellen.
+      if (ownTable && ownTable.s.phase !== 'gameEnd') {
+        const s = ownTable.s;
+        const canEdit = s.phase === 'lobby' && s.mySeat === (s.hostSeat ?? 0) && !s.daily && !s.tutorial && !s.dev;
+        if (canEdit) {
+          // „Änderungen übernehmen“: Einstellungen in die bestehende
+          // Lobby schreiben – Mitspieler bleiben am Tisch und sehen
+          // die neuen Werte in ihrer Lobby-Anzeige.
+          await post(`/api/tables/${ownTable.cand.tableId}/settings`, { token: ownTable.cand.token, ...settingsPayload() });
+        }
+        // Laufendes Spiel oder fremde Lobby: nur zurück hinein,
+        // Einstellungen werden nicht angefasst.
+        enterOwnTable(ownTable.cand);
+        return;
+      }
       const ident = identityFromField();
-      const specials = mode === 'custom'
-        ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
-      const d = await post('/api/tables', { name: ident.name, profile: ident.profile, playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
-        einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, trumpFirstRound: $('#trump-r1').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce, seriesGames:+$('#series-games').value, rejoinLobby: true });
+      const d = await post('/api/tables', { name: ident.name, profile: ident.profile, ...settingsPayload(), rejoinLobby: true });
       if (d.existing) {
         // Die eigene Lobby wartet noch: „Spiel erstellen“ führt direkt
         // wieder hinein (Platz-Token ist lokal gespeichert), statt eine
@@ -3113,12 +3173,41 @@ function setupMenu() {
   // Eigenes Spiel/Lobby auch hier anbieten: Wer aus der Lobby per
   // „← Zurück“ hier landet, sieht direkt „Zurück ins Spiel“ (+ rotes ✕)
   // und muss nicht erst übers Hauptmenü zurück.
+  // Zusätzlich den großen Button umstellen, sobald der eigene Tisch
+  // bekannt ist: Gastgeber + Lobby → „Änderungen übernehmen“ (Formular
+  // zeigt die Lobby-Einstellungen), sonst „Zurück ins Spiel“.
+  savedTableHook = (s, cand) => {
+    const btn = $('#create');
+    if (!btn || !document.body.contains(btn)) return; // Setup schon verlassen
+    ownTable = { cand, s };
+    const note = $('#own-table-note');
+    const isHost = s.mySeat === (s.hostSeat ?? 0);
+    const canEdit = s.phase === 'lobby' && isHost && !s.daily && !s.tutorial && !s.dev;
+    if (canEdit) {
+      btn.textContent = '✓ Änderungen übernehmen';
+      if (note) { note.textContent = 'Deine Lobby läuft schon – was du hier änderst, gilt sofort für alle am Tisch. Niemand fliegt raus.'; note.classList.remove('hidden'); }
+      prefillFromTable(s);
+    } else if (s.phase !== 'gameEnd') {
+      btn.textContent = '↩ Zurück ins Spiel';
+      if (note) { note.textContent = s.phase === 'lobby'
+        ? (isHost ? 'Bei diesem Spiel sind die Einstellungen fest vorgegeben.'
+                  : 'Du bist in einer Lobby – die Einstellungen ändert nur der Gastgeber.')
+        : 'Dein Spiel läuft schon – Einstellungen lassen sich nur in der Lobby ändern.';
+        note.classList.remove('hidden'); }
+    }
+  };
   checkSavedTable();
 }
 // Gespeicherten Tisch beim Server prüfen: lebt er noch und ist der Platz
 // noch meiner? Dann Button zeigen. Ist er weg (z. B. Server-Neustart),
 // still aufräumen. Netzfehler: Button trotzdem zeigen, Antippen versucht es.
 let rejoinCand = null; // aktuell angebotener gespeicherter Tisch (fürs ✕ daneben)
+// Optionaler Hook: Die Setup-Ansicht meldet hier eine Funktion an, die
+// den gefundenen eigenen Tisch (Server-Ansicht + Platz) bekommt – sie
+// stellt damit den „Spiel erstellen“-Button auf „Änderungen
+// übernehmen“ bzw. „Zurück ins Spiel“ um. Andere Ansichten (Hauptmenü)
+// setzen den Hook auf null zurück.
+let savedTableHook = null;
 async function checkSavedTable() {
   const btn = $('#rejoin'), row = $('#rejoin-row'), hint = $('#rejoin-hint');
   if (!btn || !row) return;
@@ -3145,6 +3234,7 @@ async function checkSavedTable() {
     if (!document.body.contains(btn)) return; // Menü inzwischen verlassen
     saveSeat(cand.tableId, cand.token);
     rejoinCand = cand;
+    if (savedTableHook) { try { savedTableHook(s, cand); } catch {} }
     const me = s.players && s.players[s.mySeat];
     btn.textContent = `↩ Zurück ins Spiel${me ? ' (' + displayName(me) + ')' : ''}`;
     row.classList.remove('hidden');

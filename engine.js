@@ -172,6 +172,19 @@ function tableRng(t) {
 }
 function resolveRng(t, rng) { return rng || tableRng(t); }
 let tableSeq = 0;
+// Leerer Sitzplatz in der Form, wie createTable ihn anlegt. Wird auch
+// gebraucht, wenn der Gastgeber in der Lobby die Spielerzahl ändert
+// (updateLobbySettings): neue Plätze anhängen bzw. Plätze neu ordnen,
+// ohne dass beigetretene Spieler ihre Daten verlieren.
+function blankPlayer(seat) {
+  return {
+    seat, joinedSeq: null, name: `Spieler ${seat + 1}`,
+    profileId: null, isGuest: false,
+    avatar: null, avatarImg: '', title: '', color: '', cardBack: 'standard',
+    stats: { exactRounds:0, maxExactBid:0, exactZero:0, bombeLast:false, bannVsDrache:false, feeVsDrache:false, umkehrWin:false, nebelPotWin:false },
+    isBot: false, claimed: false, token: null, tokens: [],
+    hand: [], bid: null, tricks: 0, score: 0, newCardId: null };
+}
 function createTable(opts = {}) {
   const tutorial = opts.tutorial === true;
   const daily = opts.daily === true;
@@ -211,16 +224,73 @@ function createTable(opts = {}) {
     // weiter (joinedSeq: Ersteller 0, dann 1, 2, … je Beitritt).
     hostSeat: 0, joinSeq: 1,
     players: Array.from({length:playerCount}, (_,i)=>{
-      const prof = i===0 ? normalizeProfile(opts.profile, opts.hostName||'Spieler 1') : null;
-      return {
-      seat:i, joinedSeq: i===0 ? 0 : null, name: prof ? prof.name : `Spieler ${i+1}`,
-      profileId: prof ? prof.profileId : null, isGuest: prof ? !!prof.guest : false,
-      avatar: prof ? prof.avatar : null, avatarImg: prof ? prof.avatarImg : '', title: prof ? prof.title : '', color: prof ? prof.color : '', cardBack: prof ? prof.cardBack : 'standard',
-      stats: { exactRounds:0, maxExactBid:0, exactZero:0, bombeLast:false, bannVsDrache:false, feeVsDrache:false, umkehrWin:false, nebelPotWin:false },
-      isBot:false, claimed:i===0, token: i===0 ? opts.hostToken : null,
-      tokens: i===0 && opts.hostToken ? [opts.hostToken] : [],
-      hand:[], bid:null, tricks:0, score:0, newCardId:null }; }),
+      const p = blankPlayer(i);
+      if (i === 0) {
+        const prof = normalizeProfile(opts.profile, opts.hostName||'Spieler 1');
+        p.joinedSeq = 0;
+        p.name = prof.name; p.profileId = prof.profileId; p.isGuest = !!prof.guest;
+        p.avatar = prof.avatar; p.avatarImg = prof.avatarImg; p.title = prof.title; p.color = prof.color; p.cardBack = prof.cardBack;
+        p.claimed = true; p.token = opts.hostToken || null;
+        p.tokens = opts.hostToken ? [opts.hostToken] : [];
+      }
+      return p; }),
   };
+  return t;
+}
+// Einstellungen einer BESTEHENDEN Lobby nachträglich ändern (Dennis):
+// Der Gastgeber geht aus der Lobby zurück ins Erstellen-Menü und darf
+// dort Kartenset, Runden, Ansage-Modus und Optionen anpassen – die
+// beigetretenen Spieler bleiben am Tisch, niemand fliegt raus. Nur in
+// der Wartephase (phase 'lobby'); Sitzplätze und Beitritte (Tokens,
+// joinedSeq, Profile) bleiben unangetastet. Spielerzahl darf wachsen
+// (neue leere Plätze) oder schrumpfen (nur leere Plätze fallen weg;
+// sitzt ein beigetretener Spieler jenseits der neuen Zahl, rücken die
+// belegten Plätze in Beitrittsreihenfolge zusammen – Tokens finden
+// ihren Spieler weiterhin, nur die Sitznummer ändert sich).
+function updateLobbySettings(t, opts = {}) {
+  if (!t || t.phase !== 'lobby') throw new Error('Einstellungen lassen sich nur in der Lobby ändern.');
+  const newCount = Math.min(6, Math.max(3, opts.playerCount || t.playerCount));
+  if (newCount !== t.playerCount) {
+    const claimed = t.players.filter(p => p.claimed);
+    if (claimed.length > newCount)
+      throw new Error(`Es sind schon ${claimed.length} Spieler am Tisch – weniger Plätze gehen nicht.`);
+    const hostPlayer = t.players[t.hostSeat ?? 0];
+    const claimedBeyond = claimed.some(p => p.seat >= newCount);
+    if (claimedBeyond) {
+      const key = x => (x.joinedSeq === null || x.joinedSeq === undefined) ? 1000 + x.seat : x.joinedSeq;
+      const ordered = [...claimed].sort((a, b) => key(a) - key(b));
+      const players = ordered.map((p, i) => { p.seat = i; return p; });
+      for (let i = players.length; i < newCount; i++) players.push(blankPlayer(i));
+      t.players = players;
+      if (hostPlayer && hostPlayer.claimed) t.hostSeat = hostPlayer.seat;
+    } else if (newCount > t.playerCount) {
+      for (let i = t.playerCount; i < newCount; i++) t.players.push(blankPlayer(i));
+    } else {
+      t.players.length = newCount; // nur leere Plätze am Ende fallen weg
+    }
+    t.playerCount = newCount;
+  }
+  const { mode, modeLabel, specials, deckSize } = normalizeMode(opts);
+  const { bidMode, bidModeLabel, plusMinus } = normalizeBidMode(opts);
+  const { difficulty, difficultyLabel } = normalizeDifficulty(opts);
+  const { tempo, tempoFactor, announce, announceFactor } = normalizePaceOptions(opts);
+  // Runden wie beim Erstellen: Standard nach Spielerzahl, schnell 5/8,
+  // Schatten-Turnier 10 – nie mehr, als das (neue) Deck hergibt.
+  const fullRounds = Math.floor(deckSize / t.playerCount);
+  const standardRounds = Math.min({3:20,4:15,5:12,6:10}[t.playerCount], fullRounds);
+  const tournament = opts.rounds === 'turnier' || opts.tournament === true;
+  const wanted = tournament ? 10 : (Number.isInteger(opts.totalRounds) ? opts.totalRounds : [5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
+  const totalRounds = Math.min(wanted, fullRounds);
+  const tournamentStart = tournament ? Math.max(1, Math.min(2, fullRounds - 9)) : 1;
+  Object.assign(t, { mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus,
+    difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor,
+    totalRounds, tournament, tournamentStart,
+    einfarbig: opts.einfarbig === true, grossmagier: opts.grossmagier === true,
+    trumpFirstRound: opts.trumpFirstRound === true });
+  t.series = opts.seriesGames > 1
+    ? { games: Math.min(5, Math.max(2, opts.seriesGames|0)), current: 1, scores: {}, names: {}, finished: false, winner: null }
+    : null;
+  t.version++;
   return t;
 }
 const ACTION_DELAY = 1800; // Karte erst auf dem Tisch sehen, dann Effekt-Ansage
@@ -2347,6 +2417,6 @@ function viewFor(t, seat) {
     })),
   };
 }
-module.exports = { BOT_PROFILES, BOT_NAMES, pickBotProfiles, AVATARS, PROFILE_TITLES, PROFILE_COLORS, CARD_BACKS, EMOTES, sendEmote, seedFromString, tableRng, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, knownTricks, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
+module.exports = { BOT_PROFILES, BOT_NAMES, pickBotProfiles, AVATARS, PROFILE_TITLES, PROFILE_COLORS, CARD_BACKS, EMOTES, sendEmote, seedFromString, tableRng, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, knownTricks, buildDeck, normalizeMode, CARDS, cardLabel, createTable, updateLobbySettings, joinTable, startGame, nextRound,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
   jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY, leaveTable };

@@ -185,8 +185,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v91'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=91') && swJs.includes('/style.css?v=91'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v92'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=92') && swJs.includes('/style.css?v=92'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -255,7 +255,7 @@ assert.ok(css.includes('.qr-box') && css.includes('.qr-frame'), 'Scanner-Stil fe
 console.log('OK Client: QR-Scanner, Install-Button nur im Browser');
 
 // Profil + Rangliste im Hauptmenü (Buttons, Menüs, Avatare, Tabs)
-for (const marker of ['ICONS.person} Profil', 'ICONS.trophy} Rangliste', 'id="menu-profile"', 'id="menu-ranking"',
+for (const marker of ['ICONS.person} Profil', 'strip-icon" id="menu-ranking"', 'id="menu-profile"', 'id="menu-ranking"',
   'function profileMenu', 'function rankingMenu', 'function getProfile', 'function saveProfile',
   'function avatarHtml', 'avatar-grid', 'data-avatar', 'prof-name', 'prof-title', 'data-color',
   'ranking-tabs', 'data-ranking-tab', 'Online gegen Spieler', 'Bots · Lehrling',
@@ -978,11 +978,12 @@ for (const good of ['${p.ladderPoints ?? 20} Punkte', '${ladder.points} Punkte',
   assert.ok(appJs.includes(good), `Punkte-Anzeige fehlt: ${good}`);
 console.log('OK Client: Punkte-Anzeige statt Ladder-Zahl');
 
-// Gemeinsames Menü „Rangliste & Liga“: EIN Button im Hauptmenü statt
-// getrennter Rangliste/Ligen, eigener Stand oben, Reiter für Ladder,
-// Bot-Listen, Tages-Rangliste und Liga-Stufen (alle 15 Stufen mit
-// Grenzen, Aufstiegs-Abstand, Abstiegs-Puffer und eigenen Logos).
-for (const marker of ['id="menu-ranking"', 'ICONS.trophy} Rangliste & Liga</button>',
+// Gemeinsames Menü „Rangliste & Liga“: EIN Symbol in der Leiste oben
+// (statt getrennter Rangliste/Ligen und statt großem Menü-Button),
+// eigener Stand oben, Reiter für Ladder, Bot-Listen, Tages-Rangliste
+// und Liga-Stufen (alle 15 Stufen mit Grenzen, Aufstiegs-Abstand,
+// Abstiegs-Puffer und eigenen Logos).
+for (const marker of ['id="menu-ranking"', 'id="menu-ranking" title="Rangliste & Liga"',
   "$('#menu-ranking').onclick = () => rankingMenu('ladder')",
   'function rankingMenu', "enterScreen('ranking')",
   'function leagueMenuHtml', 'function leagueStatusHtml', 'function leagueStagesHtml',
@@ -1025,6 +1026,34 @@ for (const id of ['bronze', 'silber', 'gold', 'diamant', 'obsidian']) {
   assert.ok(svg.includes('<svg') && svg.includes('league-logo'), `Liga-Logo fehlt: ${id}`);
 }
 console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufstieg/Abstieg, Logos');
+
+// Schlankeres Hauptmenü (Dennis): Rangliste & Liga nur noch als Symbol
+// in der Leiste oben, Regeln nur noch in den Optionen anklickbar. Im
+// Hauptmenü bleiben Spiel erstellen, Spiel beitreten, Profil, Optionen.
+{
+  const mmAt = appJs.indexOf('function mainMenu()');
+  const mmEnd = appJs.indexOf('function profileMenu()', mmAt);
+  assert.ok(mmAt >= 0 && mmEnd > mmAt, 'Hauptmenü-Abschnitt nicht gefunden');
+  const mmSrc = appJs.slice(mmAt, mmEnd);
+  assert.ok(mmSrc.includes('strip-icon" id="menu-ranking"'),
+    'Ranglisten-Symbol fehlt in der Leiste oben');
+  assert.ok(mmSrc.includes('id="menu-ranking" title="Rangliste & Liga"'),
+    'Ranglisten-Symbol ohne Titel in der Leiste');
+  assert.ok(!mmSrc.includes('main-btn" id="menu-ranking"'),
+    'Rangliste ist noch als großer Button im Hauptmenü');
+  assert.ok(!mmSrc.includes('id="menu-rules"'),
+    'Regeln-Button ist noch im Hauptmenü');
+  for (const id of ['id="menu-play"', 'id="menu-join"', 'id="menu-profile"', 'id="menu-options"'])
+    assert.ok(mmSrc.includes(id), `Hauptmenü-Eintrag fehlt: ${id}`);
+  const optAt = appJs.indexOf('function optionsMenu()');
+  const optEnd = appJs.indexOf('function setupMenu()', optAt);
+  assert.ok(optAt >= 0 && optEnd > optAt, 'Optionen-Abschnitt nicht gefunden');
+  const optSrc = appJs.slice(optAt, optEnd);
+  assert.ok(optSrc.includes('id="opt-rules"'), 'Regeln-Eintrag fehlt in den Optionen');
+  assert.ok(optSrc.includes("$('#opt-rules').onclick = showRules"),
+    'Regeln-Eintrag in den Optionen ist nicht auf die Anleitung verdrahtet');
+  console.log('OK Client: Schlankes Hauptmenü – Rangliste als Leisten-Symbol, Regeln in den Optionen');
+}
 
 // Umbenennungen (eigene Namen statt übernommener Vorbilder): Sonderkarten
 // Urwyrm, Irrlicht, Berstkugel, Mondbestie, Klingentänzer, Sturmwirbel,
@@ -1211,6 +1240,42 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   assert.ok(setupSrc.includes('savedSeats().find(c => c.tableId === d.tableId)'),
     'Setup sucht den gespeicherten Platz-Token für die wartende Lobby nicht');
   console.log('OK Client: Wiedereinstieg „Zurück ins Spiel“ direkt in der Setup-Ansicht');
+}
+
+// Lobby-Einstellungen im Setup ändern (Dennis): Hat der Spieler schon
+// eine eigene offene Lobby, heißt der große Button NICHT „Spiel
+// erstellen“, sondern „Änderungen übernehmen“ (Gastgeber, Wartephase)
+// bzw. „Zurück ins Spiel“ (laufendes Spiel) – und die Übernahme geht an
+// den Settings-Endpunkt der bestehenden Lobby, nicht ans Erstellen.
+{
+  const setupAt = appJs.indexOf('function setupMenu()');
+  const setupEnd = appJs.indexOf('async function checkSavedTable()', setupAt);
+  const setupSrc = appJs.slice(setupAt, setupEnd);
+  assert.ok(setupSrc.includes('id="own-table-note"'),
+    'Hinweiszeile zum eigenen offenen Spiel fehlt im Setup');
+  assert.ok(setupSrc.includes('savedTableHook = (s, cand) =>'),
+    'Setup erfährt nichts vom eigenen offenen Tisch (savedTableHook)');
+  assert.ok(setupSrc.includes("btn.textContent = '✓ Änderungen übernehmen'"),
+    'Button heißt bei eigener Lobby nicht „Änderungen übernehmen“');
+  assert.ok(setupSrc.includes("btn.textContent = '↩ Zurück ins Spiel'"),
+    'Button heißt bei laufendem Spiel nicht „Zurück ins Spiel“');
+  assert.ok(setupSrc.includes('prefillFromTable(s)'),
+    'Formular wird nicht auf die Lobby-Einstellungen gestellt');
+  assert.ok(setupSrc.includes('/settings`'),
+    'Übernahme geht nicht an den Settings-Endpunkt der bestehenden Lobby');
+  assert.ok(setupSrc.includes('...settingsPayload()'),
+    'Übernahme schickt die Menü-Einstellungen nicht mit');
+  // Der Hook-Mechanismus selbst: checkSavedTable meldet den gefundenen
+  // Tisch, das Hauptmenü setzt den Hook zurück.
+  assert.ok(appJs.includes('let savedTableHook = null'),
+    'savedTableHook ist nicht deklariert');
+  const csAt = appJs.indexOf('async function checkSavedTable()');
+  const csSrc = appJs.slice(csAt, csAt + 4000);
+  assert.ok(csSrc.includes('savedTableHook(s, cand)'),
+    'checkSavedTable meldet den eigenen Tisch nicht an den Hook');
+  assert.ok(appJs.includes('savedTableHook = null; // Setup-Hook gilt nur in der Setup-Ansicht'),
+    'Hauptmenü setzt den Setup-Hook nicht zurück');
+  console.log('OK Client: Setup-Button „Änderungen übernehmen“ bei eigener Lobby, „Zurück ins Spiel“ bei laufendem Spiel');
 }
 
 // Erststart-Abfrage: Nur beim allerersten Start (frischer lokaler Stand)

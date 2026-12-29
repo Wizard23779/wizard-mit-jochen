@@ -1306,4 +1306,78 @@ function scenario(hands, plays, trump='rot') {
   console.log('OK Verlassen + Host-Nachfolge nach Beitrittsreihenfolge (Lobby frei, Spiel: Bot)');
 }
 
+// Lobby-Einstellungen nachträglich ändern (Dennis): Der Gastgeber geht
+// aus der Lobby ins Erstellen-Menü zurück und passt dort Kartenset,
+// Runden, Ansage-Modus und Optionen an – beigetretene Spieler bleiben
+// am Tisch, niemand fliegt raus.
+{
+  const t = E.createTable({ playerCount: 4, rounds: 5, mode: 'basis', hostToken: 'h', hostName: 'Host' });
+  const gast = E.joinTable(t, 'Gast', 'gtok', { id: 'p-gast', name: 'Gast' });
+  const v0 = t.version;
+  E.updateLobbySettings(t, { playerCount: 4, rounds: 8, mode: 'dennis', bidMode: 'geheim', difficulty: 'bannkreis', einfarbig: true });
+  assert.strictEqual(t.mode, 'dennis', 'Kartenset wird nicht übernommen');
+  assert.strictEqual(t.deckSize, 72, 'Deckgröße folgt dem neuen Kartenset nicht');
+  assert.strictEqual(t.totalRounds, 8, 'Rundenzahl wird nicht übernommen');
+  assert.strictEqual(t.bidMode, 'geheim', 'Ansage-Modus wird nicht übernommen');
+  assert.strictEqual(t.plusMinus, false, 'geheim: +1/-1 muss aus sein');
+  assert.strictEqual(t.difficulty, 'bannkreis', 'Schwierigkeit wird nicht übernommen');
+  assert.strictEqual(t.einfarbig, true, 'Option wird nicht übernommen');
+  assert.ok(t.version > v0, 'Version steigt nicht (Mitspieler sehen nichts)');
+  // Gast bleibt mit Token und Platz am Tisch:
+  assert.strictEqual(t.players[gast.seat].claimed, true, 'Gast fliegt durch die Änderung raus');
+  assert.strictEqual(t.players[gast.seat].token, 'gtok', 'Gast-Token geht verloren');
+  assert.strictEqual(t.players[gast.seat].profileId, 'p-gast', 'Gast-Profil geht verloren');
+  const gv = E.viewFor(t, gast.seat);
+  assert.strictEqual(gv.modeLabel, 'Das Große Ritual', 'Gast sieht das neue Kartenset nicht');
+  assert.strictEqual(gv.totalRounds, 8, 'Gast sieht die neue Rundenzahl nicht');
+  // Spielerzahl wachsen: neue leere Plätze, Gast behält seinen Platz.
+  E.updateLobbySettings(t, { playerCount: 5, rounds: 8, mode: 'dennis' });
+  assert.strictEqual(t.players.length, 5, 'Wachsen hängt keine Plätze an');
+  assert.strictEqual(t.players[gast.seat].token, 'gtok', 'Gast verliert beim Wachsen seinen Platz');
+  // Spielerzahl schrumpfen: Leere Plätze am Ende fallen weg, belegte
+  // Plätze (Nummer, Token, Profil) bleiben unangetastet.
+  const t2 = E.createTable({ playerCount: 4, rounds: 5, mode: 'basis', hostToken: 'h2', hostName: 'Host' });
+  E.joinTable(t2, 'Anna', 'atok', { id: 'p-anna', name: 'Anna' });
+  const b = E.joinTable(t2, 'Ben', 'btok', { id: 'p-ben', name: 'Ben' });
+  assert.strictEqual(b.seat, 2);
+  E.leaveTable(t2, 1); // Anna geht -> Platz 1 frei, Ben sitzt auf 2
+  E.updateLobbySettings(t2, { playerCount: 3, rounds: 5, mode: 'basis' });
+  assert.strictEqual(t2.players.length, 3, 'Schrumpfen entfernt keine Plätze');
+  const benNeu = t2.players.find(p => p.profileId === 'p-ben');
+  assert.ok(benNeu, 'Beigetretener Spieler geht beim Schrumpfen verloren');
+  assert.strictEqual(benNeu.seat, 2, 'Belegter Platz wird unnötig verschoben');
+  assert.strictEqual(benNeu.token, 'btok', 'Token geht beim Schrumpfen verloren');
+  assert.strictEqual(t2.hostSeat, 0, 'Gastgeber wechselt durch die Änderung');
+  // Sitzt ein Beigetretener jenseits der neuen Spielerzahl, rücken die
+  // belegten Plätze in Beitrittsreihenfolge zusammen – Token und
+  // Profil bleiben, nur die Sitznummer ändert sich.
+  const t2b = E.createTable({ playerCount: 5, rounds: 5, mode: 'basis', hostToken: 'h2b', hostName: 'Host' });
+  E.joinTable(t2b, 'A', 'a2b', { id: 'p-a2b', name: 'A' });
+  E.joinTable(t2b, 'B', 'b2b', { id: 'p-b2b', name: 'B' });
+  E.joinTable(t2b, 'C', 'c2b', { id: 'p-c2b', name: 'C' });
+  const d = E.joinTable(t2b, 'Dora', 'dtok', { id: 'p-dora', name: 'Dora' });
+  assert.strictEqual(d.seat, 4);
+  E.leaveTable(t2b, 1); E.leaveTable(t2b, 2); E.leaveTable(t2b, 3); // nur Host + Dora (Platz 4) bleiben
+  E.updateLobbySettings(t2b, { playerCount: 3, rounds: 5, mode: 'basis' });
+  assert.strictEqual(t2b.players.length, 3, 'Zusammenrücken baut die Platzliste nicht neu');
+  const doraNeu = t2b.players.find(p => p.profileId === 'p-dora');
+  assert.ok(doraNeu, 'Spielerin geht beim Zusammenrücken verloren');
+  assert.strictEqual(doraNeu.seat, 1, 'Spielerin rückt nicht auf den nächsten freien Platz');
+  assert.strictEqual(doraNeu.token, 'dtok', 'Token geht beim Zusammenrücken verloren');
+  assert.strictEqual(t2b.hostSeat, 0, 'Gastgeber wechselt durch das Zusammenrücken');
+  // Weniger Plätze als beigetretene Spieler: klare Absage.
+  const t3 = E.createTable({ playerCount: 4, rounds: 5, mode: 'basis', hostToken: 'h3', hostName: 'Host' });
+  E.joinTable(t3, 'A', 'a3', { id: 'p-a3', name: 'A' });
+  E.joinTable(t3, 'B', 'b3', { id: 'p-b3', name: 'B' });
+  E.joinTable(t3, 'C', 'c3', { id: 'p-c3', name: 'C' });
+  assert.throws(() => E.updateLobbySettings(t3, { playerCount: 3, rounds: 5, mode: 'basis' }), /schon 4 Spieler/,
+    'Schrumpfen unter die beigetretene Spielerzahl wird nicht abgelehnt');
+  assert.strictEqual(t3.players.length, 4, 'Abgelehnte Änderung verändert den Tisch');
+  // Laufendes Spiel: nichts mehr ändern.
+  E.startGame(t3, rng(5));
+  assert.throws(() => E.updateLobbySettings(t3, { playerCount: 4, rounds: 8, mode: 'dennis' }), /nur in der Lobby/,
+    'Änderung am laufenden Spiel wird nicht abgelehnt');
+  console.log('OK Lobby-Einstellungen nachträglich ändern: Werte übernommen, Mitspieler bleiben, Schrumpfen/Laufzeit abgesichert');
+}
+
 console.log('Alle Engine-Tests bestanden.');

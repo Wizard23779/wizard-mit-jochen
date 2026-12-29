@@ -304,6 +304,48 @@ const server=require('../server');
  assert.ok(rt2.tableId && rt2.tableId!==rt1.tableId,'Nach Spielende hängt eine veraltete Ein-Spiel-Sperre');
  await post(`/api/tables/${rt2.tableId}/action`,{token:rt2.token,type:'leave'});
  console.log('OK HTTP: Wiedereinstieg in wartende Lobby aus dem Setup, keine Sperre nach Spielende');
+ // Lobby-Einstellungen nachträglich ändern (Dennis): Der Gastgeber geht
+ // aus der Lobby ins Erstellen-Menü zurück; dort darf der Button nicht
+ // „Spiel erstellen“ heißen, sondern übernimmt die geänderten
+ // Einstellungen in die BESTEHENDE Lobby – beigetretene Spieler bleiben
+ // am Tisch und sehen die neuen Werte.
+ const sp1={...prof,id:'p-http-11',name:'Steller'}; await post('/api/profile',{profile:sp1});
+ const sp2={...prof,id:'p-http-12',name:'Mitspielerin'}; await post('/api/profile',{profile:sp2});
+ const st=await post('/api/tables',{name:'Steller',profile:sp1,playerCount:4,rounds:5,mode:'basis'});
+ const sj=await post(`/api/tables/${st.tableId}/join`,{name:'Mitspielerin',profile:sp2});
+ // Nur der Gastgeber darf ändern:
+ const fremdSet=await fetch(base+`/api/tables/${st.tableId}/settings`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:sj.token,playerCount:4,rounds:8,mode:'dennis'})});
+ assert.strictEqual(fremdSet.status,403,'Nicht-Gastgeber darf Lobby-Einstellungen ändern');
+ // Gastgeber ändert Kartenset, Runden, Ansage-Modus und Schwierigkeit:
+ const setRes=await post(`/api/tables/${st.tableId}/settings`,{token:st.token,playerCount:4,rounds:8,mode:'dennis',bidMode:'geheim',difficulty:'bannkreis',einfarbig:true});
+ assert.strictEqual(setRes.mode,'dennis','Neues Kartenset wird nicht übernommen');
+ assert.strictEqual(setRes.deckSize,72,'Deckgröße folgt dem Kartenset nicht');
+ assert.strictEqual(setRes.totalRounds,8,'Neue Rundenzahl wird nicht übernommen');
+ assert.strictEqual(setRes.bidMode,'geheim','Neuer Ansage-Modus wird nicht übernommen');
+ assert.strictEqual(setRes.difficulty,'bannkreis','Neue Schwierigkeit wird nicht übernommen');
+ // Die beigetretene Spielerin bleibt am Tisch und sieht die neuen Werte:
+ let sv=await get('/api/tables/'+st.tableId+'?'+new URLSearchParams({token:sj.token}));
+ assert.strictEqual(sv.players[sj.seat].claimed,true,'Beigetretene Spielerin fliegt durch die Änderung raus');
+ assert.strictEqual(sv.players[sj.seat].name,'Mitspielerin','Platz der Mitspielerin geht verloren');
+ assert.strictEqual(sv.modeLabel,'Das Große Ritual','Mitspielerin sieht das neue Kartenset nicht in der Lobby');
+ assert.strictEqual(sv.totalRounds,8,'Mitspielerin sieht die neue Rundenzahl nicht in der Lobby');
+ assert.strictEqual(sv.hostSeat,0,'Gastgeber wechselt durch die Einstellungsänderung');
+ // Spielerzahl schrumpfen geht nur bis zur Zahl der Beigetretenen:
+ await post('/api/profile',{profile:{...prof,id:'p-http-13',name:'VollHost'}});
+ const voll=await post('/api/tables',{name:'VollHost',profile:{...prof,id:'p-http-13',name:'VollHost'},playerCount:4,rounds:5,mode:'basis'});
+ for (const [i,pid] of ['p-http-14','p-http-15','p-http-16'].entries()) {
+   await post('/api/profile',{profile:{...prof,id:pid,name:'Voll'+i}});
+   await post(`/api/tables/${voll.tableId}/join`,{name:'Voll'+i,profile:{...prof,id:pid,name:'Voll'+i}});
+ }
+ const zuKlein=await fetch(base+`/api/tables/${voll.tableId}/settings`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:voll.token,playerCount:3,rounds:5,mode:'basis'})});
+ assert.strictEqual(zuKlein.status,400,'Weniger Plätze als beigetretene Spieler wird nicht abgelehnt');
+ // Laufendes Spiel: Einstellungen werden NICHT mehr angewendet.
+ await post(`/api/tables/${st.tableId}/action`,{token:st.token,type:'start'});
+ const laufSet=await fetch(base+`/api/tables/${st.tableId}/settings`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:st.token,playerCount:4,rounds:5,mode:'basis'})});
+ assert.strictEqual(laufSet.status,400,'Einstellungen werden trotz laufendem Spiel angewendet');
+ sv=await get('/api/tables/'+st.tableId+'?'+new URLSearchParams({token:st.token}));
+ assert.strictEqual(sv.totalRounds,8,'Laufendes Spiel wurde durch die abgelehnte Änderung verändert');
+ console.log('OK HTTP: Lobby-Einstellungen übernehmen (Gastgeber), Mitspieler bleiben und sehen neue Werte, laufendes Spiel geschützt');
  console.log('features-http.test.js OK');
  server.close(); process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -1095,6 +1095,30 @@ const server = http.createServer(async (req, res) => {
         const p = E.joinTable(t, b.name, tok, b.profile); touch(t);
         return json(res, 200, { token: tok, seat: p.seat });
       }
+      if (req.method === 'POST' && parts[3] === 'settings') {
+        // Lobby-Einstellungen nachträglich ändern (Dennis): Der
+        // Gastgeber geht aus der Lobby zurück ins Erstellen-Menü, passt
+        // dort Kartenset/Runden/Ansage-Modus/Optionen an und übernimmt
+        // sie in die BESTEHENDE Lobby – beigetretene Spieler bleiben am
+        // Tisch und sehen die neuen Einstellungen in ihrer Lobby.
+        // Nur Gastgeber, nur Wartephase; Daily/Tutorial/Dev haben feste
+        // Einstellungen. Bei laufendem Spiel wird nichts angewendet.
+        const b = await readBody(req);
+        const seat = seatOf(t, b.token);
+        if (seat === null) return json(res, 403, { error: 'Kein Platz in diesem Spiel.' });
+        if (t.phase !== 'lobby')
+          return json(res, 400, { error: 'Das Spiel läuft schon – Einstellungen lassen sich nur in der Lobby ändern.' });
+        if (seat !== (t.hostSeat ?? 0))
+          return json(res, 403, { error: 'Nur der Gastgeber kann die Einstellungen ändern.' });
+        if (t.daily || t.tutorial || t.dev)
+          return json(res, 400, { error: 'Bei diesem Spiel sind die Einstellungen fest vorgegeben.' });
+        E.updateLobbySettings(t, { playerCount: b.playerCount, rounds: b.rounds, mode: b.mode, specials: b.specials,
+          bidMode: b.bidMode, plusMinus: b.plusMinus, einfarbig: b.einfarbig, grossmagier: b.grossmagier,
+          trumpFirstRound: b.trumpFirstRound === true, difficulty: b.difficulty, tempo: b.tempo,
+          announce: b.announce, seriesGames: b.seriesGames });
+        touch(t);
+        return json(res, 200, view(t, seat));
+      }
       if (req.method === 'POST' && parts[3] === 'action') {
         const b = await readBody(req);
         const seat = seatOf(t, b.token);
