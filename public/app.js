@@ -3185,15 +3185,21 @@ function setupMenu() {
     const canEdit = s.phase === 'lobby' && isHost && !s.daily && !s.tutorial && !s.dev;
     if (canEdit) {
       btn.textContent = '✓ Änderungen übernehmen';
+      btn.classList.add('compact'); // kleiner als der riesige Erstellen-Button
       if (note) { note.textContent = 'Deine Lobby läuft schon – was du hier änderst, gilt sofort für alle am Tisch. Niemand fliegt raus.'; note.classList.remove('hidden'); }
       prefillFromTable(s);
     } else if (s.phase !== 'gameEnd') {
       btn.textContent = '↩ Zurück ins Spiel';
+      btn.classList.add('compact');
       if (note) { note.textContent = s.phase === 'lobby'
         ? (isHost ? 'Bei diesem Spiel sind die Einstellungen fest vorgegeben.'
                   : 'Du bist in einer Lobby – die Einstellungen ändert nur der Gastgeber.')
         : 'Dein Spiel läuft schon – Einstellungen lassen sich nur in der Lobby ändern.';
         note.classList.remove('hidden'); }
+    } else {
+      // Altes Spiel ist vorbei: normaler großer Erstellen-Button.
+      btn.textContent = '▶ Spiel erstellen';
+      btn.classList.remove('compact');
     }
   };
   checkSavedTable();

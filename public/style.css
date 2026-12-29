@@ -281,6 +281,11 @@ body.menu-bg label{font-size:15px;letter-spacing:.4px}
 .btn:active{transform:scale(.985)}
 #create{font-size:21px;padding:16px;letter-spacing:.5px;text-transform:uppercase;
   background:linear-gradient(180deg,#f2d98c,#c9a44e 55%,#9a7527);box-shadow:0 6px 22px rgba(0,0,0,.6)}
+/* Kompakt-Zustand: Heißt der Button „Änderungen übernehmen“ oder
+   „Zurück ins Spiel“ (eigenes Spiel schon offen), ist er nur eine
+   normale, gut tippbare Pille statt des riesigen Erstellen-Buttons. */
+#create.compact{width:auto;margin:10px auto;padding:11px 22px;min-height:46px;
+  font-size:17px;letter-spacing:0;text-transform:none}
 .menu-rules{background:rgba(20,14,5,.82)!important}
 .menu-install{margin-top:0}
 .install-steps{text-align:left;margin:10px 2px}
