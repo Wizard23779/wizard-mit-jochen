@@ -1076,10 +1076,13 @@ function scenario(hands, plays, trump='rot') {
   const [profi, schatten] = compare('bannkreis','schatten',80);
   const [schatten2, lehrling] = compare('schatten','lehrling',80);
   console.log(`OK Schwierigkeit: Bannkreis-Meister Ø ${profi.toFixed(1)} vs Aufsteiger Ø ${schatten.toFixed(1)}; Aufsteiger Ø ${schatten2.toFixed(1)} vs Lehrling Ø ${lehrling.toFixed(1)} (je 80 Spiele)`);
-  // Marge kalibriert aus größeren Läufen mit Sitzrotation (120 Spiele,
-  // mehrere Seed-Basen, kalibrierte Karten-Raten + Meister-Monte-Carlo):
-  // Meister ~+22 vor Aufsteiger, Aufsteiger ~+28 bis +40 vor Lehrling,
-  // Meister ~+58 vor der alten Logik. Test-Marge bewusst darunter.
+  // Staffel seit der Neukalibrierung (Dennis: Aufsteiger muss SEHR
+  // leicht sein, damit komplette Anfänger nicht frustriert werden):
+  // Aufsteiger spielt 22 % Zufallszüge, sagt deutlich ungenauer an und
+  // zittert stärker – dadurch wächst der Meister-Abstand und der
+  // Lehrling-Abstand schrumpft bewusst. Auf den Test-Seeds (je 80
+  // Spiele): Meister +55 vor Aufsteiger, Aufsteiger +24 vor Lehrling.
+  // Test-Margen bewusst deutlich darunter.
   assert.ok(profi > schatten + 8, 'Bannkreis-Meister muss deutlich stärker sein');
   assert.ok(schatten2 > lehrling + 8, 'Lehrling muss messbar schwächer sein');
   // Erzmagier > Bannkreis-Meister: durchgehende Monte-Carlo-Bewertung
@@ -1092,7 +1095,11 @@ function scenario(hands, plays, trump='rot') {
   // Simulation) – die Streuung auf 40 Spielen ist ±9, deshalb ist die
   // Test-Marge bewusst nur eine Plausibilitäts-Schranke (Erzmagier
   // darf nicht kaputt/deutlich hinten sein), kein Stärkenachweis.
-  // Auf den festen Test-Seeds (1000+g*17) misst dieser Lauf +1,1.
+  // Auf den festen Test-Seeds (1000+g*17) misst dieser Lauf je nach
+  // Maschinenlast +1 bis +7 (die Erzmagier-Budgets sind Zeitbudgets –
+  // schnellere Maschine = mehr Welten = stärker). Der Erzmagier ist in
+  // diesem Bau unverändert auf dem v85-Stand; sein weiterer
+  // Stärke-Push kommt als eigener Bau.
   const [erz, bann2] = compare('erzmagier','bannkreis',40);
   console.log(`OK Schwierigkeit: Erzmagier Ø ${erz.toFixed(1)} vs Bannkreis-Meister Ø ${bann2.toFixed(1)} (40 Spiele)`);
   assert.ok(erz > bann2 - 6, 'Erzmagier darf nicht deutlich hinter dem Bannkreis-Meister liegen (Streuung auf 40 Spielen ±9)');
@@ -1236,6 +1243,39 @@ function scenario(hands, plays, trump='rot') {
     assert.ok(['rot','blau','gruen','gelb'].includes(bb.trick[0].choice), 'Bot-Bannkreis ohne gültige Farbwahl');
   }
   console.log('OK Bannkreis-Farbwahl ohne Trumpf + Farbwechsel-Sperre (aktuelle Trumpffarbe)');
+}
+
+{ // Verlassen + Lobby-Führung nach Beitrittsreihenfolge (Dennis):
+  // Ersteller geht -> Nr. 2 führt, geht der auch -> Nr. 3 führt.
+  // In der Lobby wird der Platz komplett frei; im laufenden Spiel
+  // übernimmt ein Bot den Platz des Aussteigers.
+  const t = E.createTable({ playerCount: 4, hostName: 'Morrigan', hostToken: 'h1',
+    profile: { id: 'p-m', name: 'Morrigan' } });
+  E.joinTable(t, 'Vargrim', 't2', { id: 'p-v', name: 'Vargrim' });
+  E.joinTable(t, 'Thessa', 't3', { id: 'p-t', name: 'Thessa' });
+  E.joinTable(t, 'Kael', 't4', { id: 'p-k', name: 'Kael' });
+  assert.strictEqual(t.hostSeat, 0, 'Ersteller ist anfangs Gastgeber');
+  assert.strictEqual(E.viewFor(t, 0).hostSeat, 0, 'View zeigt den Gastgeber nicht');
+  assert.strictEqual(E.leaveTable(t, 0), true, 'Ersteller kann nicht verlassen');
+  assert.strictEqual(t.players[0].claimed, false, 'Lobby-Platz wird nicht frei');
+  assert.strictEqual(t.players[0].profileId, null, 'Profil hängt noch am freien Platz');
+  assert.strictEqual(t.hostSeat, 1, 'Führung geht nicht an Nr. 2');
+  assert.strictEqual(E.leaveTable(t, 1), true);
+  assert.strictEqual(t.hostSeat, 2, 'Führung geht nicht an Nr. 3');
+  // Neuer Spieler am freien Platz bekommt eine spätere Beitrittsnummer
+  // und übernimmt NICHT die Führung.
+  E.joinTable(t, 'Neu', 't5', { id: 'p-n', name: 'Neu' });
+  assert.strictEqual(t.hostSeat, 2, 'Nachrücker klaut die Führung');
+  // Laufendes Spiel: Verlassen -> Bot übernimmt, Führung wandert weiter.
+  E.startGame(t);
+  const hostBefore = t.hostSeat;
+  const leaver = t.players[hostBefore];
+  assert.strictEqual(E.leaveTable(t, hostBefore), true);
+  assert.strictEqual(leaver.isBot, true, 'Im Spiel übernimmt kein Bot');
+  assert.strictEqual(leaver.profileId, null, 'Aussteiger behält seine Profil-ID am Bot-Platz');
+  assert.notStrictEqual(t.hostSeat, hostBefore, 'Führung bleibt beim Aussteiger');
+  assert.strictEqual(E.leaveTable(t, hostBefore), false, 'Bot-Platz kann nicht „verlassen“ werden');
+  console.log('OK Verlassen + Host-Nachfolge nach Beitrittsreihenfolge (Lobby frei, Spiel: Bot)');
 }
 
 console.log('Alle Engine-Tests bestanden.');

@@ -109,6 +109,12 @@ const server=require('../server');
  assert.strictEqual(ach.achievementXp,50);
  assert.strictEqual(ach.progress.level,1);
  const day=await get('/api/daily'); assert.ok(day.date);
+ // Ein-Spiel-Regel: Dennis verlässt das Tages-Spiel bewusst (Platz wird
+ // frei, Tisch ohne Menschen löst sich auf) – sonst dürfte er gleich
+ // kein neues Spiel erstellen.
+ const lvDaily=await post(`/api/tables/${daily.tableId}/action`,{token:daily.token,type:'leave'});
+ assert.strictEqual(lvDaily.left,true,'Verlassen des Tages-Spiels fehlgeschlagen');
+ assert.strictEqual(lvDaily.dissolved,true,'Tisch ohne Menschen wird nicht aufgelöst');
  // Turnier + Revanche: Tisch künstlich beenden
  const h=await post('/api/tables',{name:'Dennis',profile:prof,playerCount:4,rounds:5,mode:'basis',seriesGames:2});
  await post(`/api/tables/${h.tableId}/action`,{token:h.token,type:'start'});
@@ -183,6 +189,12 @@ const server=require('../server');
  const dmThird=await get('/api/dm?profileId=p-http-3&friendId=p-http-1');
  assert.strictEqual(dmThird.messages.length,0,'Dritter sieht private Nachrichten über HTTP');
  assert.strictEqual(dmThird.canWrite,false);
+ // Aufräumen für die Ein-Spiel-Regel: Dennis sitzt noch in den
+ // Revanche-Lobbys von oben – per Verlassen freigeben.
+ for (const rt of [next.rematch, rem.rematch]) {
+   if (rt && rt.tableId && rt.token)
+     await post(`/api/tables/${rt.tableId}/action`,{token:rt.token,type:'leave'});
+ }
  // Offene Spiele + Einladungs-Lebensdauer + Lobby-Invite + Freund-Beitreten
  const og1=await post('/api/tables',{name:'Dennis',profile:prof,playerCount:4,rounds:8,mode:'dennis'});
  let ogList=await get('/api/open-games');
@@ -200,7 +212,22 @@ const server=require('../server');
  await post('/api/friends',{profile:prof,friendId:'p-http-2',action:'invite',tableId:og1.tableId});
  let hbS=await post('/api/presence',{profile:sophiaProf,sessionId:'sophia-main',deviceId:'sophia-device',presenceVersion:2,active:true,screen:'main'});
  assert.ok((hbS.invites||[]).some(i=>i.tableId===og1.tableId),'Lobby-Einladung kommt nicht an');
- // Zweites Spiel desselben Hosts: Eingeladene sieht nur die neueste Einladung.
+ // Ein-Spiel-Regel: Ein zweites Spiel desselben Hosts wird abgelehnt,
+ // solange er noch in og1 sitzt – und auch der Beitritt zu einem
+ // fremden Spiel ist dann gesperrt.
+ const og2fail=await fetch(base+'/api/tables',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Dennis',profile:prof,playerCount:4,rounds:8,mode:'dennis'})});
+ assert.strictEqual(og2fail.status,400,'Zweites Spiel trotz Ein-Spiel-Regel erlaubt');
+ const guestTable=await post('/api/tables',{name:'FremderHost',playerCount:4,rounds:5,mode:'basis'});
+ const joinFail=await fetch(base+`/api/tables/${guestTable.tableId}/join`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Dennis',profile:prof})});
+ assert.strictEqual(joinFail.status,400,'Beitritt zu zweitem Spiel trotz Ein-Spiel-Regel erlaubt');
+ // Host verlässt og1 aus der Lobby: Platz frei, Tisch ohne Menschen
+ // löst sich auf und ist nicht mehr offen gelistet.
+ const lv1=await post(`/api/tables/${og1.tableId}/action`,{token:og1.token,type:'leave'});
+ assert.strictEqual(lv1.dissolved,true,'Verlassene leere Lobby wird nicht aufgelöst');
+ ogList=await get('/api/open-games');
+ assert.ok(!ogList.games.some(g=>g.tableId===og1.tableId),'Verlassenes Spiel noch offen gelistet');
+ // Danach darf er ein neues Spiel erstellen; die Eingeladene sieht
+ // genau diese eine (neueste) Einladung.
  const og2=await post('/api/tables',{name:'Dennis',profile:prof,playerCount:4,rounds:8,mode:'dennis'});
  await post('/api/friends',{profile:prof,friendId:'p-http-2',action:'invite',tableId:og2.tableId});
  hbS=await post('/api/presence',{profile:sophiaProf,sessionId:'sophia-main',deviceId:'sophia-device',presenceVersion:2,active:true,screen:'main'});
@@ -213,8 +240,25 @@ const server=require('../server');
  assert.ok(!(hbS.invites||[]).some(i=>i.tableId===og2.tableId),'Einladung lebt nach Spielstart weiter');
  ogList=await get('/api/open-games');
  assert.ok(!ogList.games.some(g=>g.tableId===og2.tableId),'Gestartetes Spiel noch als offen gelistet');
- assert.ok(ogList.games.some(g=>g.tableId===og1.tableId),'Wartendes Spiel fälschlich entfernt');
  console.log('OK HTTP: Offene Spiele, Lobby-Invite, Einladungen verfallen bei Spielstart, keine Geister');
+ // Lobby-Führung wandert nach Beitrittsreihenfolge: Ersteller geht ->
+ // Nr. 2 führt (und darf starten), geht Nr. 2 auch -> Nr. 3 führt.
+ const hp1={...prof,id:'p-http-7',name:'HostA'};
+ const hp2={...prof,id:'p-http-8',name:'Zweite'};
+ const hp3={...prof,id:'p-http-9',name:'Dritte'};
+ const ht=await post('/api/tables',{name:'HostA',profile:hp1,playerCount:4,rounds:5,mode:'basis'});
+ const j2=await post(`/api/tables/${ht.tableId}/join`,{name:'Zweite',profile:hp2});
+ const j3=await post(`/api/tables/${ht.tableId}/join`,{name:'Dritte',profile:hp3});
+ let hv=await get(`/api/tables/${ht.tableId}?token=${ht.token}`);
+ assert.strictEqual(hv.hostSeat,0,'Gastgeber ist anfangs nicht der Ersteller');
+ await post(`/api/tables/${ht.tableId}/action`,{token:ht.token,type:'leave'});
+ hv=await get(`/api/tables/${ht.tableId}?token=${j2.token}`);
+ assert.strictEqual(hv.hostSeat,j2.seat,'Führung wandert nicht an die Nr. 2');
+ await post(`/api/tables/${ht.tableId}/action`,{token:j2.token,type:'start'});
+ await post(`/api/tables/${ht.tableId}/action`,{token:j2.token,type:'leave'});
+ hv=await get(`/api/tables/${ht.tableId}?token=${j3.token}`);
+ assert.strictEqual(hv.hostSeat,j3.seat,'Führung wandert nicht an die Nr. 3');
+ console.log('OK HTTP: Ein-Spiel-Regel (Erstellen + Beitreten), Verlassen löst auf, Host-Nachfolge 1→2→3');
  console.log('features-http.test.js OK');
  server.close(); process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});

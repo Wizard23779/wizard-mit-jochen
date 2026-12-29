@@ -36,6 +36,22 @@ function seatOf(t, tok) {
   const p = t.players.find(p => (p.token && p.token === tok) || (p.tokens || []).includes(tok));
   return p ? p.seat : null;
 }
+// Ein-Spiel-Regel (Dennis): Jeder kann immer nur an EINEM Spiel
+// teilnehmen. Durchgesetzt wird sie über die Profil-ID – Gäste haben
+// bewusst keine (Namen sind nicht eindeutig, zwei verschiedene Gäste
+// mit gleichem Namen dürfen sich nicht gegenseitig blockieren).
+// Beendete Spiele (gameEnd) und Dev-Tische zählen nicht.
+function samePerson(p, prof) {
+  if (!p || !prof || !prof.profileId) return false;
+  return p.profileId === prof.profileId;
+}
+function seatInOtherGame(prof, excludeId) {
+  for (const [id, t] of tables) {
+    if (id === excludeId || t.dev || t.phase === 'gameEnd') continue;
+    if (t.players.some(p => p.claimed && !p.isBot && samePerson(p, prof))) return t;
+  }
+  return null;
+}
 // --- Sicherung gegen Server-Neustarts ---
 // Render Free: Prozess schläft ein / startet neu / Deploy = Spiele im RAM
 // wären weg („mein Tisch verschwindet einfach“). Darum Zustand in eine
@@ -732,7 +748,7 @@ function openGamesList() {
     .filter(t => !t.dev && t.phase === 'lobby' && now - (t.lastSeen || 0) < 30 * 60e3
       && (t.players || []).some(p => p.claimed && !p.isBot))
     .map(t => {
-      const host = (t.players || [])[0] || {};
+      const host = (t.players || [])[t.hostSeat ?? 0] || {};
       const humans = (t.players || []).filter(p => p.claimed && !p.isBot).length;
       return { tableId: t.id, hostName: host.name || 'Spieler', hostTitle: host.title || '',
         hostProfileId: host.profileId || '', playerCount: t.playerCount,
@@ -865,6 +881,9 @@ const server = http.createServer(async (req, res) => {
     if (parts[0] === 'api') {
       if (req.method === 'POST' && parts[1] === 'tables' && parts.length === 2) {
         const b = await readBody(req);
+        const creatorProf = E.normalizeProfile(b.profile, (b.name || 'Spieler 1'));
+        if (seatInOtherGame(creatorProf, null))
+          return json(res, 400, { error: 'Du bist schon in einem Spiel. Verlasse es zuerst (im Hauptmenü über das rote ✕ daneben), dann kannst du ein neues starten.' });
         const hostToken = token();
         const dailyDate = berlinDateKey();
         const t = E.createTable({ hostName: (b.name||'Spieler 1').slice(0,20), hostToken,
@@ -1044,6 +1063,10 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'POST' && parts[3] === 'join') {
         const b = await readBody(req);
+        const joinProf = E.normalizeProfile(b.profile, b.name);
+        const alreadyHere = t.players.some(p => p.claimed && !p.isBot && samePerson(p, joinProf));
+        if (!alreadyHere && seatInOtherGame(joinProf, t.id))
+          return json(res, 400, { error: 'Du bist schon in einem anderen Spiel. Verlasse es zuerst (im Hauptmenü über das rote ✕ daneben), dann kannst du hier beitreten.' });
         const tok = token();
         const p = E.joinTable(t, b.name, tok, b.profile); touch(t);
         return json(res, 200, { token: tok, seat: p.seat });
@@ -1053,6 +1076,22 @@ const server = http.createServer(async (req, res) => {
         const seat = seatOf(t, b.token);
         if (seat === null) return json(res, 403, { error: 'Kein Platz in diesem Spiel.' });
         const beforeSeq = t.eventSeq;
+        if (b.type === 'leave') {
+          // Bewusstes Verlassen (Lobby-✕, Beenden, Hauptmenü-✕): Platz
+          // wird echt freigegeben – Lobby: Platz frei + Führungs-
+          // Nachfolge nach Beitrittsreihenfolge; laufendes Spiel: Bot
+          // übernimmt. Ist danach kein Mensch mehr am Tisch, wird der
+          // Tisch aufgelöst.
+          E.leaveTable(t, seat);
+          const humansLeft = t.players.some(p => p.claimed && !p.isBot);
+          if (!humansLeft) {
+            clearTimeout(t._timer); t._timer = null; t._timerKind = null;
+            tables.delete(t.id); saveSoon();
+            return json(res, 200, { left: true, dissolved: true });
+          }
+          touch(t); schedule(t);
+          return json(res, 200, { left: true });
+        }
         if (b.type === 'pause') {
           // Pause nur in reinen Bot-Spielen (ein Mensch am Tisch) – und
           // beenden/fortsetzen darf sie nur, wer sie ausgelöst hat.
@@ -1121,7 +1160,7 @@ const server = http.createServer(async (req, res) => {
           throw new Error('Einen Moment – die letzte Karte liegt noch.');
         const trickBefore = t.trick.length;
         switch (b.type) {
-          case 'start': if (seat !== 0) throw new Error('Nur der Gastgeber startet.'); E.startGame(t); break;
+          case 'start': if (seat !== (t.hostSeat ?? 0)) throw new Error('Nur der Gastgeber startet.'); E.startGame(t); break;
           case 'chooseTrump': E.chooseTrump(t, seat, b.suit); break;
           case 'bid': E.bid(t, seat, b.n); break;
           case 'play': E.playCard(t, seat, b.cardId, b.choice); break;

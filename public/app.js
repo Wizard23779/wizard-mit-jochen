@@ -129,11 +129,39 @@ function tableLabel(id, play) {
   }
   return label;
 }
+// Hand-Sortierung (Dennis): Zahlenkarten nach Farben gruppiert,
+// innerhalb der Farbe aufsteigend; die Trumpffarbe als letzte
+// Farbgruppe rechts; danach Gaukler und Sonderkarten; Magier ganz
+// rechts außen. Wird bei jedem Rendern frisch angewendet – dadurch
+// stimmt die Ordnung nach jedem Kartenwechsel automatisch (neue
+// Runde, Klingentänzer-Weitergabe, Dieb-Tausch, Mondbestie).
+function sortHand(hand, trump) {
+  const suitGroups = Object.keys(SUIT_LABEL).filter(s => s !== trump);
+  if (trump && SUIT_LABEL[trump]) suitGroups.push(trump); // Trumpf zuletzt (rechts)
+  const groupOf = id => {
+    const c = CARDS[id];
+    if (!c) return 99;
+    if (c.kind === 'suit') return suitGroups.indexOf(c.suit);
+    if (c.kind === 'narr') return 5;      // Gaukler nach den Farbgruppen
+    if (c.kind === 'zauberer') return 7;  // Magier ganz rechts außen
+    return 6;                             // Sonderkarten
+  };
+  return [...(hand || [])].sort((a, b) => {
+    const ga = groupOf(a), gb = groupOf(b);
+    if (ga !== gb) return ga - gb;
+    const ca = CARDS[a], cb = CARDS[b];
+    if (ca && cb && ca.kind === 'suit' && cb.kind === 'suit') return ca.value - cb.value;
+    if (ca && cb && ca.kind === 'special' && cb.kind === 'special')
+      return SPECIALS.indexOf(ca.special) - SPECIALS.indexOf(cb.special);
+    return 0; // sonst stabil (ursprüngliche Reihenfolge bleibt)
+  });
+}
 // Gewählte Farbe direkt an der Karte zeigen (Klingentänzer, Sturmwirbel,
-// Farbwechsel, Bannkreis-Farbwahl): farbiges Badge mit Farbname.
+// Farbwechsel, Bannkreis-Farbwahl): kleiner Farbkreis IN der Karte
+// (unten rechts) statt eines breiten Banners (Dennis: Badge war zu groß).
 function suitChoiceBadge(play) {
   if (!play || !play.choice || !SUIT_LABEL[play.choice]) return '';
-  return `<span class="suit-choice-badge suit-${play.choice}"><i></i>${SUIT_LABEL[play.choice]}</span>`;
+  return `<span class="suit-dot suit-${play.choice}" role="img" aria-label="Farbe ${SUIT_LABEL[play.choice]}" title="Farbe: ${SUIT_LABEL[play.choice]}"></span>`;
 }
 function choiceSuffix(play) {
   return play && play.choice && SUIT_LABEL[play.choice] ? ` · Farbe: ${SUIT_LABEL[play.choice]}` : '';
@@ -175,8 +203,8 @@ function derivedSuitInfo(play, plays, trump, einfarbig) {
 function derivedSuitBadge(play, plays, trump, einfarbig) {
   const info = derivedSuitInfo(play, plays, trump, einfarbig);
   if (!info || info.einfarbig) return '';
-  if (info.suit) return `<span class="suit-choice-badge suit-${info.suit}"><i></i>${SUIT_LABEL[info.suit]}${info.trump ? ' · Trumpf' : ''}</span>`;
-  return '<span class="suit-choice-badge suit-none">Noch keine Farbe</span>';
+  if (info.suit) return `<span class="suit-dot suit-${info.suit}" role="img" aria-label="Zählt als Farbe ${SUIT_LABEL[info.suit]}${info.trump ? ' (Trumpf)' : ''}" title="Zählt als: ${SUIT_LABEL[info.suit]}${info.trump ? ' · Trumpf' : ''}"></span>`;
+  return '<span class="suit-dot suit-none" role="img" aria-label="Noch keine Farbe" title="Noch keine Farbe – erste Zahlenkarte legt sie fest"></span>';
 }
 function derivedSuitSuffix(play, plays, trump, einfarbig) {
   const info = derivedSuitInfo(play, plays, trump, einfarbig);
@@ -430,6 +458,13 @@ function getOptions() {
 }
 function applyReduceMotion() {
   document.body.classList.toggle('reduce-motion', getOptions().reduceMotion);
+}
+// Musik an/aus: EINE Stelle für Optionen-Schalter und den Schnell-
+// schalter oben im Hauptmenü – beide schreiben dieselbe gespeicherte
+// Einstellung ('wiz-music') und wenden sie sofort an.
+function setMusic(on) {
+  localStorage.setItem('wiz-music', on ? '1' : '0');
+  unlockAudio(); applyAudioOptions();
 }
 
 // ---------- Profil (Name, Avatar, Titel, Farbe) ----------
@@ -1255,7 +1290,7 @@ function maybeAskTutorialFirstStart() {
   setTimeout(() => {
     if (tableId || modalOpen) return; // inzwischen im Spiel/Dialog: nicht stören
     modal(`<h3>🎓 Neu bei Shadowtrick?</h3>
-      <p>Willst du zuerst das Tutorial spielen? In 3 kurzen Runden lernst du Ansagen, Trumpf und Punkte – die Bots lassen sich Zeit und kleine Einblendungen erklären, was passiert. Später findest du das Tutorial jederzeit unter „Spiel starten“.</p>
+      <p>Willst du zuerst das Tutorial spielen? In 3 kurzen Runden lernst du Ansagen, Trumpf und Punkte – die Bots lassen sich Zeit und kleine Einblendungen erklären, was passiert. Später findest du das Tutorial jederzeit unter „Spiel erstellen“.</p>
       <button class="btn" id="first-tutorial-yes">🎓 Ja, Tutorial spielen</button>
       <button class="btn secondary" id="first-tutorial-no">Nein, direkt ins Hauptmenü</button>`, 'first-start-modal');
     $('#first-tutorial-yes').onclick = () => { closeModal(); startTutorial(); };
@@ -2142,24 +2177,27 @@ function mainMenu() {
         <div class="strip-online-total none-online" id="lobby-online-total" title="Spieler online" aria-label="Spieler online"><span class="online-total-dot" aria-hidden="true"></span><span id="lobby-online-count">… online</span></div>
         <div class="strip-spacer"></div>
         <div class="strip-actions">
+          <button type="button" class="strip-icon" id="menu-daily" title="Tages-Challenge" aria-label="Tages-Challenge öffnen">📅</button>
           <button type="button" class="strip-icon" id="menu-chat" title="Chat" aria-label="Chat öffnen">💬</button>
-          <button type="button" class="strip-icon" id="menu-players" title="Sozialmenü" aria-label="Sozialmenü öffnen">👥</button>
+          <button type="button" class="strip-icon" id="menu-players" title="Sozialmenü" aria-label="Sozialmenü öffnen">👤</button>
           <button type="button" class="strip-icon friends-indicator none-online" id="menu-friends-online" title="Keine Freunde online" aria-label="Keine Freunde online"><span class="strip-emoji" aria-hidden="true">👥</span><span class="friends-dot" aria-hidden="true"></span><span class="friends-count hidden" id="friends-online-count"></span></button>
+          <button type="button" class="strip-icon ${getOptions().music ? '' : 'music-off'}" id="menu-music" title="Musik an/aus" aria-label="Musik an oder aus schalten">${getOptions().music ? '🔊' : '🔇'}</button>
           <button type="button" class="strip-icon menu-close" id="menu-close" title="Spiel schließen" aria-label="Spiel schließen">✕</button>
         </div>
       </div>
       ${bannerHtml(false)}
       <div class="menu-bottom">
       <div id="invite-box" class="hidden"></div>
-      <button class="btn rejoin hidden" id="rejoin">↩ Zurück ins Spiel</button>
+      <div class="rejoin-row hidden" id="rejoin-row">
+        <button class="btn rejoin" id="rejoin">↩ Zurück ins Spiel</button>
+        <button type="button" class="rejoin-x" id="rejoin-leave" title="Dieses Spiel verlassen" aria-label="Dieses Spiel verlassen">✕</button>
+      </div>
       <div class="hint hidden" id="rejoin-hint"></div>
-      <button class="btn main-btn primary portal-play" id="menu-play"><span class="portal-play-label">▶ Spiel starten</span></button>
+      <button class="btn main-btn primary portal-play" id="menu-play"><span class="portal-play-label">▶ Spiel erstellen</span></button>
       <button class="btn main-btn primary portal-play" id="menu-join"><span class="portal-play-label">🚪 Spiel beitreten</span></button>
       <div class="menu-grid">
         <button class="btn main-btn" id="menu-profile">👤 Profil</button>
         <button class="btn main-btn" id="menu-ranking">🏆 Rangliste & Liga</button>
-        <button class="btn main-btn" id="menu-daily">📅 Tages-Challenge</button>
-        <button class="btn main-btn" id="menu-achievements">✨ Erfolge</button>
         <button class="btn main-btn" id="menu-rules">📖 Regeln</button>
         <button class="btn main-btn" id="menu-options">⚙ Optionen</button>
       </div>
@@ -2169,13 +2207,19 @@ function mainMenu() {
     </div>`;
   $('#menu-play').onclick = e => portalToSetup(e.currentTarget);
   $('#menu-join').onclick = e => portalToJoin(e.currentTarget);
+  $('#menu-daily').onclick = dailyMenu;
   $('#menu-chat').onclick = () => openLobby('chat');
   $('#menu-players').onclick = () => openLobby('online');
   $('#menu-friends-online').onclick = () => openFriendsOnline();
+  const musicBtn = $('#menu-music');
+  if (musicBtn) musicBtn.onclick = () => {
+    const on = !getOptions().music;
+    setMusic(on);
+    musicBtn.textContent = on ? '🔊' : '🔇';
+    musicBtn.classList.toggle('music-off', !on);
+  };
   $('#menu-profile').onclick = profileMenu;
   $('#menu-ranking').onclick = () => rankingMenu('ladder');
-  $('#menu-daily').onclick = dailyMenu;
-  $('#menu-achievements').onclick = achievementsMenu;
   $('#menu-rules').onclick = showRules;
   $('#menu-options').onclick = optionsMenu;
   const installBtn = $('#install-app');
@@ -2208,9 +2252,11 @@ function profileMenu() {
         </div></div>
       <div id="profile-stats"><div class="hint">Lade Statistiken …</div></div>
       <button class="btn primary" id="prof-edit">✏️ Profil bearbeiten</button>
+      <button class="btn" id="prof-achievements">✨ Erfolge</button>
     </div>
     <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
   $('#prof-edit').onclick = () => profileEditMenu(false);
+  $('#prof-achievements').onclick = achievementsMenu;
   $('#back-main').onclick = mainMenu;
   enterScreen('profile');
   loadProfileStats(prof);
@@ -2742,12 +2788,12 @@ function optionsMenu() {
   $('#opt-tempo').onchange = e => { localStorage.setItem('wiz-tempo', e.target.value); saved(); };
   $('#opt-announce').onchange = e => { localStorage.setItem('wiz-announce', e.target.value); saved(); };
   $('#opt-music').onchange = e => {
-    localStorage.setItem('wiz-music', e.target.checked ? '1' : '0');
+    setMusic(e.target.checked);
     const st = $('#opt-music-state');
     if (st) st.textContent = e.target.checked ? '🔊 Musik: An' : '🔇 Musik: Aus';
     const row = e.target.closest('.music-option');
     if (row) row.classList.toggle('music-off', !e.target.checked);
-    unlockAudio(); applyAudioOptions(); saved();
+    saved();
   };
   $('#opt-music-volume').oninput = e => {
     localStorage.setItem('wiz-music-volume', e.target.value);
@@ -2837,7 +2883,7 @@ function setupMenu() {
         </div>
         <div class="hint" id="custom-info"></div>
       </div>
-      <button class="btn" id="create">▶ Spiel starten</button>
+      <button class="btn" id="create">▶ Spiel erstellen</button>
       <div class="err" id="err"></div>
     </div>
     <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
@@ -2914,9 +2960,10 @@ function setupMenu() {
 // Gespeicherten Tisch beim Server prüfen: lebt er noch und ist der Platz
 // noch meiner? Dann Button zeigen. Ist er weg (z. B. Server-Neustart),
 // still aufräumen. Netzfehler: Button trotzdem zeigen, Antippen versucht es.
+let rejoinCand = null; // aktuell angebotener gespeicherter Tisch (fürs ✕ daneben)
 async function checkSavedTable() {
-  const btn = $('#rejoin'), hint = $('#rejoin-hint');
-  if (!btn) return;
+  const btn = $('#rejoin'), row = $('#rejoin-row'), hint = $('#rejoin-hint');
+  if (!btn || !row) return;
   if (tableGoneHint) {
     tableGoneHint = false;
     if (hint) { hint.textContent = 'Dein Spiel ist nicht mehr da – starte einfach ein neues.'; hint.classList.remove('hidden'); }
@@ -2939,17 +2986,39 @@ async function checkSavedTable() {
     if (!s || s.mySeat === null || s.mySeat === undefined) { clearSeat(cand.tableId); continue; }
     if (!document.body.contains(btn)) return; // Menü inzwischen verlassen
     saveSeat(cand.tableId, cand.token);
+    rejoinCand = cand;
     const me = s.players && s.players[s.mySeat];
     btn.textContent = `↩ Zurück ins Spiel${me ? ' (' + displayName(me) + ')' : ''}`;
-    btn.classList.remove('hidden');
+    row.classList.remove('hidden');
     btn.onclick = () => {
       tableId = cand.tableId; token = cand.token;
       state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
       pushBackGuard('/?t=' + tableId);
       startPolling();
     };
+    const leaveBtn = $('#rejoin-leave');
+    if (leaveBtn) leaveBtn.onclick = () => confirmLeaveSavedGame(cand);
     return;
   }
+}
+// Spiel direkt vom Hauptmenü verlassen (rotes ✕ neben „Zurück ins
+// Spiel“): erst Rückfrage, dann Platz beim Server wirklich freigeben
+// (Lobby: Platz wird frei und die Führung rutscht nach; laufendes
+// Spiel: ein Bot übernimmt). Danach ist der Eintrag weg.
+function confirmLeaveSavedGame(cand) {
+  modal(`<h3>Spiel verlassen?</h3>
+    <p>Du gibst deinen Platz in diesem Spiel auf. In der Lobby wird der Nächste in der Reihenfolge zum Gastgeber, in einem laufenden Spiel übernimmt ein Bot deinen Platz.</p>
+    <button class="btn danger" id="rejoin-leave-yes">Ja, Spiel verlassen</button>
+    <button class="btn secondary" onclick="closeModal()">Doch bleiben</button>`);
+  $('#rejoin-leave-yes').onclick = async () => {
+    try { await post(`/api/tables/${cand.tableId}/action`, { token: cand.token, type: 'leave' }); } catch {}
+    clearSeat(cand.tableId);
+    rejoinCand = null;
+    closeModal();
+    const row = $('#rejoin-row'), hint = $('#rejoin-hint');
+    if (row) row.classList.add('hidden');
+    if (hint) { hint.textContent = 'Spiel verlassen. Du kannst ein neues starten.'; hint.classList.remove('hidden'); }
+  };
 }
 let rulesHtml = null;
 async function showRules() {
@@ -3085,9 +3154,14 @@ async function act(body) {
     observeAudioState(state); if (state.paused) freezeToast(); render(); pumpToast();
   } catch (e) { if (actTable === tableId) showErr(e); }
 }
-// Tisch lokal verlassen: Server-Tisch bleibt für die anderen bestehen.
+// Spiel verlassen: Der Platz wird auch beim Server freigegeben
+// (Lobby: Platz frei + Führungs-Nachfolge; laufendes Spiel: Bot
+// übernimmt) – nicht nur lokal vergessen. Nur ein bewusstes Beenden
+// löst das aus; App schließen/Handy sperren behält den Platz (24 h).
 function leaveGame(ask = true) {
   const go = () => {
+    const lt = tableId, lk = token;
+    if (lt && lk) post(`/api/tables/${lt}/action`, { token: lk, type: 'leave' }).catch(() => {});
     clearInterval(pollTimer); pollTimer = null;
     clearSeat(tableId);
     tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
@@ -3114,19 +3188,17 @@ function bindQuit() {
 function inviteLink() { return location.origin + '/?t=' + tableId; }
 let qrShown = false; // QR erst auf Knopfdruck, sonst füllt er das ganze Bild
 function shareBlock() {
+  // Schlankes Einladen-Menü (Dennis): nur noch Link teilen, Link
+  // kopieren und QR-Code – keine externen Kanal-Buttons mehr.
   const link = inviteLink();
-  const text = encodeURIComponent('Spiel mit mir Shadowtrick! Einfach Link öffnen, Name eingeben, Platz nehmen: ' + link);
-  return `<div class="panel"><h3 style="margin:4px 0;color:#d8b96a">Mitspieler einladen</h3>
-    <p>Link teilen oder QR-Code scannen lassen – sie treten direkt bei.</p>
+  return `<div class="panel invite-panel"><h3 style="margin:2px 0;color:#d8b96a;font-size:16px">Mitspieler einladen</h3>
     <div class="share-row">
-      <button data-share="https://wa.me/?text=${text}">WhatsApp</button>
-      <button id="share-native">Instagram / Teilen</button>
-      <button data-share="mailto:?subject=${encodeURIComponent('Shadowtrick – Das dunkle Stichspiel')}&body=${text}">E-Mail</button>
+      <button id="share-native">Link teilen</button>
       <button id="copy-link">Link kopieren</button>
+      <button id="qr-toggle" class="qr-toggle">${qrShown ? 'QR ausblenden' : 'QR-Code anzeigen'}</button>
     </div>
-    <button id="qr-toggle" class="qr-toggle">${qrShown ? 'QR-Code ausblenden' : 'QR-Code anzeigen'}</button>
     <img id="qr" class="${qrShown ? '' : 'hidden'}" ${qrShown ? `src="/api/qr?text=${encodeURIComponent(link)}"` : ''} data-src="/api/qr?text=${encodeURIComponent(link)}" alt="QR-Code" onerror="this.style.display='none'">
-    <div style="word-break:break-all;font-size:13px;color:#b8a888">${esc(link)}</div></div>`;
+    <div class="invite-link">${esc(link)}</div></div>`;
 }
 function bindShare() {
   const qt = $('#qr-toggle'), qr = $('#qr');
@@ -3136,7 +3208,6 @@ function bindShare() {
     qr.classList.toggle('hidden', !qrShown);
     qt.textContent = qrShown ? 'QR-Code ausblenden' : 'QR-Code anzeigen';
   };
-  document.querySelectorAll('[data-share]').forEach(b => b.onclick = () => window.open(b.dataset.share, '_blank'));
   const cp = $('#copy-link'); if (cp) cp.onclick = async () => { await navigator.clipboard.writeText(inviteLink()); cp.textContent = 'Kopiert!'; };
   const nat = $('#share-native'); if (nat) nat.onclick = async () => {
     if (navigator.share) await navigator.share({ title:'Shadowtrick – Das dunkle Stichspiel', text:'Spiel mit mir Shadowtrick!', url:inviteLink() }).catch(()=>{});
@@ -3196,7 +3267,7 @@ function badge(p) {
 }
 function playerBox(p) { // Lobby-Kacheln
   return `<div class="player">${p.claimed ? playerAvatarHtml(p,'lobby') : ''}
-    <div class="pname">${esc(displayName(p))}${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</div>
+    <div class="pname">${esc(displayName(p))}${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}${state && state.phase==='lobby' && p.claimed && !p.isBot && p.seat===(state.hostSeat ?? 0)?' <span class="chip">⭐ Gastgeber</span>':''}</div>
     <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast · ohne EP/Punkte' : p.isBot ? 'Bot' : (p.ladderPoints ?? 20) + ' Punkte' + (p.league ? ' · ' + p.league.icon + ' ' + p.league.label : '')) : 'frei – Bot füllt auf'}</div></div>`;
 }
 // ---------- Tutorial-Einblendungen ----------
@@ -3284,12 +3355,18 @@ function renderLobby() {
       <h3 class="menu-subheading">👥 Freunde einladen</h3>
       <div id="lobby-invite-list"><div class="hint">Lade Freunde …</div></div>
     </div>` : ''}
-    ${state.mySeat===0
+    ${state.mySeat===(state.hostSeat ?? 0)
       ? `<button class="btn" id="start">Spiel starten (Bots füllen auf)</button>`
       : `<div class="status">Warte, bis der Gastgeber startet …</div>`}
+    <button class="btn secondary" id="lobby-back">← Zurück</button>
     <button class="btn secondary quit-btn" id="quit">✕ Spiel verlassen</button>
     <div class="err" id="err"></div>`;
   bindShare(); bindQuit();
+  // Zurück ins vorherige Menü (Hauptmenü): läuft über denselben
+  // sauberen Verlassen-Ablauf – Lobby-Platz wird freigegeben, die
+  // Führung wandert per Beitrittsreihenfolge weiter bzw. der Tisch
+  // wird aufgelöst, wenn niemand mehr da ist.
+  const lb = $('#lobby-back'); if (lb) lb.onclick = () => leaveGame();
   if (hasProfile()) loadLobbyInviteFriends();
   const st = $('#start'); if (st) st.onclick = () => act({ type:'start' });
   enterScreen('lobby');
@@ -3470,8 +3547,8 @@ function renderGame() {
       const winner = state.phase==='trickEnd' && state.lastTrick && state.lastTrick.winner===p.seat;
       const justPlayed = state.trick.length && state.trick[state.trick.length-1].seat===p.seat && ['playing','trickPause'].includes(state.phase);
       const tag = tableLabel(play.cardId, play);
-      cardHtml = `<button type="button" class="seat-card zoomable ${winner?'winner':''} ${justPlayed?'just-played':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, state.trick, state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">
-        ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}${suitChoiceBadge(play)}${derivedSuitBadge(play, state.trick, state.trump, state.einfarbig)}${winner?'<span class="crown">👑</span>':''}</button>`;
+      cardHtml = `<button type="button" class="seat-card zoomable ${winner?'winner':''} ${justPlayed?'just-played':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, state.trick, state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><span class="card-wrap"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">${suitChoiceBadge(play)}${derivedSuitBadge(play, state.trick, state.trump, state.einfarbig)}</span>
+        ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}${winner?'<span class="crown">👑</span>':''}</button>`;
     } else if (forehead && p.seat !== state.mySeat && p.hand.length) {
       const tag = tableLabel(p.hand[0]);
       cardHtml = `<button type="button" class="seat-card zoomable" data-zoom-card="${p.hand[0]}" data-zoom-owner="Verdeckte Karte von ${esc(displayName(p))}" aria-label="Verdeckte Karte von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(p.hand[0])}" src="${cardImg(p.hand[0])}" alt="">
@@ -3544,12 +3621,13 @@ function renderGame() {
   } else if (forehead) {
     html += `<div class="hand forehead-own"><div class="hcard static"><img src="${cardBackImg(me.cardBack)}" alt=""></div></div>`;
   } else {
-    const count = me.hand.length;
+    const handSorted = sortHand(me.hand, state.trump);
+    const count = handSorted.length;
     const cardW = innerHeight <= 760 ? 78 : 86;
     const step = count > 1 ? Math.min(cardW, (Math.min(innerWidth, 560) - cardW - 8) / (count - 1)) : cardW;
     // In Ansage-/Trumpfwahl-Phase Handkarten hell und klar zeigen –
     // abgedunkelt wird nur, wer im Spielzug nicht legen darf.
-    html += `<div class="hand ${state.phase==='playing' ? '' : 'hand-bright'}">${me.hand.map((id,i)=>`
+    html += `<div class="hand ${state.phase==='playing' ? '' : 'hand-bright'}">${handSorted.map((id,i)=>`
       <button class="hcard ${state.legal.includes(id)?'legal':''} ${giveSelection===id?'give-selected':''}" data-card="${id}" style="${i?`margin-left:${(step-cardW).toFixed(1)}px`:''}">
         <img class="${grayCardCls(id)}" src="${cardImg(id)}" alt="${esc(cardLabel(id))}">
         ${me.newCardId===id?'<span class="newbadge">NEU</span>':''}
@@ -3624,8 +3702,8 @@ function bindGame() {
     if (!lt) return modal('<p>Noch kein Stich gespielt.</p><button class="btn" onclick="closeModal()">Schließen</button>');
     const ltTitle = lt.round && lt.round !== state.round ? `Letzter Stich (Runde ${lt.round})` : 'Letzter Stich';
     modal(`<h3>${ltTitle}</h3><div class="trick">${lt.plays.map(play=>`
-      <button type="button" class="slot zoomable ${lt.winner===play.seat?'winner':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(state.players[play.seat]))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, lt.plays, lt.trump !== undefined ? lt.trump : state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} groß ansehen"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">
-      <span class="who">${esc(displayName(state.players[play.seat]))}<br>${esc(cardLabel(play.cardId))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</span>${suitChoiceBadge(play)}${derivedSuitBadge(play, lt.plays, lt.trump !== undefined ? lt.trump : state.trump, state.einfarbig)}</button>`).join('')}</div>
+      <button type="button" class="slot zoomable ${lt.winner===play.seat?'winner':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(state.players[play.seat]))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, lt.plays, lt.trump !== undefined ? lt.trump : state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} groß ansehen"><span class="card-wrap"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">${suitChoiceBadge(play)}${derivedSuitBadge(play, lt.plays, lt.trump !== undefined ? lt.trump : state.trump, state.einfarbig)}</span>
+      <span class="who">${esc(displayName(state.players[play.seat]))}<br>${esc(cardLabel(play.cardId))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</span></button>`).join('')}</div>
       <button class="btn" onclick="closeModal()">Schließen</button>`);
     bindZoomCards();
   };
@@ -3773,8 +3851,8 @@ function cardZoom(id, why, owner, choiceSuit, derivedSuit) {
   const special = c && c.kind !== 'suit'; // Magier, Gaukler, alle Sonderkarten
   modal(`<button type="button" class="modal-x" onclick="closeModal()" aria-label="Schließen">✕</button>
     <img class="big${grayCardCls(id)}" src="${cardImg(id)}" alt=""><h3>${esc(cardLabel(id))}</h3>
-    ${choiceSuit && SUIT_LABEL[choiceSuit] ? `<p class="card-owner">Gewählte Farbe: ${suitChoiceBadge({ choice:choiceSuit })}</p>` : ''}
-    ${derivedSuit && SUIT_LABEL[derivedSuit] ? `<p class="card-owner">Zählt als ${c.value} in: ${suitChoiceBadge({ choice:derivedSuit })}</p>` : ''}
+    ${choiceSuit && SUIT_LABEL[choiceSuit] ? `<p class="card-owner">Gewählte Farbe: ${SUIT_LABEL[choiceSuit]}</p>` : ''}
+    ${derivedSuit && SUIT_LABEL[derivedSuit] ? `<p class="card-owner">Zählt als ${c.value} in: ${SUIT_LABEL[derivedSuit]}</p>` : ''}
     ${derivedSuit === 'none' ? '<p class="card-owner">Noch keine Farbe – die erste Zahlenkarte legt fest, als welche Farbe diese Karte zählt.</p>' : ''}
     ${owner?`<p class="card-owner">${esc(owner)}</p>`:''}
     ${why?`<p class="card-why">${esc(why)}</p>`:''}

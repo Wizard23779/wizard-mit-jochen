@@ -81,7 +81,7 @@ assert.strictEqual(dailyHands('x').rounds, 8);
 // Client-Marker
 {
   const app = fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
-  for (const marker of ['menu-daily','menu-achievements','menu-friends','showEmotes','showHistory','requestRematch','next-series','series-games','cardback-grid'])
+  for (const marker of ['menu-daily','prof-achievements','menu-friends','showEmotes','showHistory','requestRematch','next-series','series-games','cardback-grid'])
     assert.ok(app.includes(marker), 'Client-Marker fehlt: '+marker);
   assert.ok(!app.includes('Ansagen. Stiche. Sonderkarten.'), 'Banner-Satz muss raus sein');
 }

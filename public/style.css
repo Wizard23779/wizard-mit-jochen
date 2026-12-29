@@ -33,6 +33,12 @@ button{font-family:inherit;cursor:pointer}
 img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 .hint{font-size:12px;color:#b8a888;text-align:center;margin-top:6px}
 .share-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+/* Einladen-Menü kompakt (nur Teilen/Kopieren/QR) */
+.invite-panel{padding:10px 12px;margin:8px 0}
+.invite-panel .share-row{grid-template-columns:1fr 1fr 1fr;margin-top:6px}
+.invite-panel .invite-link{word-break:break-all;font-size:12px;color:#b8a888;margin-top:6px}
+.invite-panel #qr{max-width:150px;margin-top:6px}
+.invite-panel .qr-toggle{margin-top:0;padding:9px 6px;font-size:14px}
 .share-row button{padding:11px;font-size:15px;border-radius:10px;border:1px solid #8a713f;background:#241b0d;color:#f0e6d2}
 #qr{display:block;width:190px;height:190px;margin:10px auto;background:#f5eeda;border-radius:10px;padding:6px}
 .qr-toggle{display:block;width:100%;margin-top:8px;padding:11px;font-size:15px;border-radius:10px;border:1px solid #8a713f;background:#241b0d;color:#e6c877}
@@ -355,10 +361,18 @@ body.menu-bg label{font-size:15px;letter-spacing:.4px}
 /* Bewusst klein (Dennis-Wunsch): schmale, zentrierte Pille statt
    Riesen-Button – dominiert das Hauptmenü nicht mehr, bleibt aber mit
    44 px Mindesthöhe und genug Breite gut antippbar. */
-.btn.rejoin{font-size:15px;padding:10px 18px;min-height:44px;width:fit-content;max-width:94%;
-  margin:0 auto 8px;letter-spacing:.2px;border-radius:999px;
+/* Rejoin-Eintrag im Hauptmenü: kompakte Pille + rotes ✕ daneben zum
+   Verlassen (Dennis: kein Vollbreite-Riesenbutton mehr). Es gibt immer
+   nur EINEN Eintrag – man kann nur an einem Spiel teilnehmen. */
+.rejoin-row{display:flex;gap:8px;justify-content:center;align-items:stretch;margin:0 auto 8px;max-width:94%}
+.btn.rejoin{font-size:16px;padding:11px 18px;min-height:46px;width:auto;flex:0 1 auto;
+  margin:0;letter-spacing:.2px;border-radius:12px;
   background:linear-gradient(180deg,#f2d98c,#c9a44e 55%,#9a7527);
   box-shadow:0 4px 14px rgba(0,0,0,.55),0 0 10px rgba(230,200,119,.35)}
+.rejoin-x{flex:0 0 46px;width:46px;min-height:46px;border-radius:12px;border:1px solid #5f1d16;
+  background:linear-gradient(180deg,#c0453a,#8c2b21);color:#fff;font-size:19px;font-weight:bold;
+  cursor:pointer;font-family:inherit;box-shadow:0 4px 14px rgba(0,0,0,.55)}
+.rejoin-x:active{transform:scale(.95)}
 #rejoin-hint{color:#f0b9a6;font-size:14px;margin:0 0 10px;text-shadow:0 2px 8px #000}
 
 .plusminus-row{margin-top:10px;font-size:14px;white-space:normal}
@@ -411,7 +425,8 @@ button.zoomable:focus-visible{outline:2px solid #f2c531;outline-offset:2px;borde
 .main-menu .btn.main-btn.primary{font-size:23px;padding:19px 14px;text-transform:uppercase;color:#241b0d;
   background:linear-gradient(180deg,#f2d98c,#c9a44e 55%,#9a7527);
   box-shadow:0 8px 26px rgba(0,0,0,.65),0 0 20px rgba(230,200,119,.4)}
-.main-menu .btn.rejoin{margin:0 auto 6px}
+.main-menu .btn.rejoin{margin:0}
+.strip-icon.music-off{opacity:.55;filter:grayscale(.6)}
 /* Musik an/aus nur noch in den Optionen; Hauptmenü hat X zum Schließen. */
 .music-option{font-size:19px;font-weight:bold}
 .music-option.music-off{color:#e0a08e}
@@ -750,14 +765,18 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 .give-badge{background:#f2c531!important;color:#241b0d!important}
 
 /* --- Gewählte Farbe an gespielter Karte (Badge in der Wunschfarbe) --- */
-.suit-choice-badge{display:inline-flex;align-items:center;gap:4px;margin-top:3px;padding:1px 7px;border-radius:999px;
-  font-size:12.5px;font-weight:bold;color:#fff;background:rgba(10,8,5,.82);border:2px solid #888;white-space:nowrap}
-.suit-choice-badge i{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
-.suit-choice-badge.suit-rot{border-color:#e0483e}.suit-choice-badge.suit-rot i{background:#e0483e}
-.suit-choice-badge.suit-blau{border-color:#4a90d9}.suit-choice-badge.suit-blau i{background:#4a90d9}
-.suit-choice-badge.suit-gruen{border-color:#57b24a}.suit-choice-badge.suit-gruen i{background:#57b24a}
-.suit-choice-badge.suit-gelb{border-color:#e8c33a}.suit-choice-badge.suit-gelb i{background:#e8c33a}
-.suit-choice-badge.suit-none{border-color:#8a7a52;color:#d8c690;font-weight:normal}
+/* Farbkreis in der Tischkarte (gewählte/abgeleitete Farbe): klein,
+   unten rechts IN der Karte – kein breites Banner mehr (Dennis). */
+.card-wrap{position:relative;display:block}
+.slot .card-wrap{display:inline-block}
+.suit-dot{position:absolute;right:5px;bottom:5px;width:17px;height:17px;border-radius:50%;
+  background:#888;border:2px solid rgba(0,0,0,.6);box-shadow:0 0 0 2px rgba(255,255,255,.75),0 1px 4px rgba(0,0,0,.65);
+  z-index:4;pointer-events:none}
+.suit-dot.suit-rot{background:#e0483e}
+.suit-dot.suit-blau{background:#4a90d9}
+.suit-dot.suit-gruen{background:#57b24a}
+.suit-dot.suit-gelb{background:#e8c33a}
+.suit-dot.suit-none{background:rgba(20,16,10,.55);border:2px dashed #cfc4a5;box-shadow:none}
 
 /* --- Zug-Uhr, Timeout-Vermerk, Revanche-Abstimmung --- */
 .turn-clock{display:inline-block;margin-left:10px;padding:1px 9px;border-radius:999px;background:rgba(10,8,5,.82);

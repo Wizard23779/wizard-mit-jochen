@@ -101,7 +101,7 @@ const MODES = {
 };
 const DIFFICULTIES = {
   lehrling: { label:'Lehrling', desc:'Bots machen Fehler, Pausen sind länger' },
-  schatten: { label:'Aufsteiger', desc:'Solide Bots, normales Tempo' },
+  schatten: { label:'Aufsteiger', desc:'Sehr leichte Bots – gut für Anfänger' },
   bannkreis: { label:'Bannkreis-Meister', desc:'Bots zählen Karten und setzen dich unter Druck' },
   erzmagier: { label:'Erzmagier', desc:'Bots simulieren jeden Zug per Monte-Carlo durch' },
 };
@@ -206,10 +206,14 @@ function createTable(opts = {}) {
     rematchId:null, series: opts.series && typeof opts.series === 'object' ? opts.series
       : (opts.seriesGames > 1 ? { games: Math.min(5, Math.max(2, opts.seriesGames|0)), current:1, scores:{}, names:{}, finished:false, winner:null } : null),
     pending:null, version:0, paused:false, pausedBy:null, potWolke:false,
+    // Lobby-Führung: hostSeat = Sitz des Gastgebers (Start-Recht +
+    // Kennzeichnung). Wandert bei Verlassen nach Beitrittsreihenfolge
+    // weiter (joinedSeq: Ersteller 0, dann 1, 2, … je Beitritt).
+    hostSeat: 0, joinSeq: 1,
     players: Array.from({length:playerCount}, (_,i)=>{
       const prof = i===0 ? normalizeProfile(opts.profile, opts.hostName||'Spieler 1') : null;
       return {
-      seat:i, name: prof ? prof.name : `Spieler ${i+1}`,
+      seat:i, joinedSeq: i===0 ? 0 : null, name: prof ? prof.name : `Spieler ${i+1}`,
       profileId: prof ? prof.profileId : null, isGuest: prof ? !!prof.guest : false,
       avatar: prof ? prof.avatar : null, avatarImg: prof ? prof.avatarImg : '', title: prof ? prof.title : '', color: prof ? prof.color : '', cardBack: prof ? prof.cardBack : 'standard',
       stats: { exactRounds:0, maxExactBid:0, exactZero:0, bombeLast:false, bannVsDrache:false, feeVsDrache:false, umkehrWin:false, nebelPotWin:false },
@@ -245,11 +249,46 @@ function joinTable(t, name, token, profile) {
   }
   const p = t.players.find(p => !p.claimed);
   if (!p) throw new Error('Das Spiel ist voll.');
-  p.claimed = true; p.name = prof.name || `Spieler ${p.seat+1}`;
+  p.claimed = true;
+  if (t.joinSeq === undefined || t.joinSeq === null) t.joinSeq = 1;
+  p.joinedSeq = t.joinSeq++;
+  p.name = prof.name || `Spieler ${p.seat+1}`;
   p.profileId = prof.profileId; p.isGuest = !!prof.guest; p.avatar = prof.avatar; p.avatarImg = prof.avatarImg; p.title = prof.title; p.color = prof.color; p.cardBack = prof.cardBack;
   p.token = token; p.tokens = [token];
   t.version++;
   return p;
+}
+// Bewusstes Verlassen (Dennis): In der Lobby wird der Platz komplett
+// frei; in einem laufenden Spiel übernimmt ein Bot den Platz (Name
+// bleibt, Profil-ID weg – keine Wertung für den Aussteiger). War der
+// Aussteiger Gastgeber, rutscht die Führung nach Beitrittsreihenfolge
+// nach vorne: Der am frühesten beigetretene verbliebene Mensch wird
+// neuer Gastgeber (Ersteller geht → Nr. 2 führt, dann Nr. 3, …).
+function leaveTable(t, seat) {
+  const p = t.players[seat];
+  if (!p || !p.claimed || p.isBot) return false;
+  const wasHost = (t.hostSeat ?? 0) === seat;
+  if (t.phase === 'lobby') {
+    p.claimed = false; p.isBot = false; p.isGuest = false;
+    p.profileId = null; p.token = null; p.tokens = []; p.joinedSeq = null;
+    p.name = `Spieler ${seat + 1}`; p.avatar = null; p.avatarImg = ''; p.title = ''; p.color = ''; p.cardBack = 'standard';
+    p.hand = []; p.bid = null; p.tricks = 0; p.score = 0; p.newCardId = null;
+  } else {
+    p.isBot = true; p.profileId = null; p.isGuest = false;
+    p.token = null; p.tokens = [];
+  }
+  if (wasHost) {
+    const key = x => (x.joinedSeq === null || x.joinedSeq === undefined) ? 1000 + x.seat : x.joinedSeq;
+    const next = t.players
+      .filter(x => x.claimed && !x.isBot)
+      .sort((a, b) => key(a) - key(b))[0];
+    if (next) {
+      t.hostSeat = next.seat;
+      emit(t, `⭐ ${next.name} ist jetzt Gastgeber.`, null, false);
+    }
+  }
+  t.version++;
+  return true;
 }
 function startGame(t, rng) { rng = resolveRng(t, rng);
   if (t.phase !== 'lobby') throw new Error('Spiel läuft schon.');
@@ -1142,12 +1181,12 @@ function botBid(t, seat, rng, level) {
       // Flexibilität: Gaukler/Magier schützen die Hand vor Zwangslagen
       est += 0.05 * p.hand.filter(id=>['narr','zauberer'].includes(CARDS[id].kind)).length;
     }
-    est += (rng()-0.5) * (level === 'lehrling' ? 2.2 : level === 'schatten' ? 0.45 : 0.15);
+    est += (rng()-0.5) * (level === 'lehrling' ? 2.2 : level === 'schatten' ? 1.3 : 0.15);
   }
   let best = 0, bestU = -Infinity;
   for (let n = 0; n <= cardsThisRound(t); n++) {
     if (n === forbiddenBid(t)) continue;
-    const u = bidUtility(est, n, cardsThisRound(t)) + rng()*(level==='lehrling'?22:level==='schatten'?3.5:0.4);
+    const u = bidUtility(est, n, cardsThisRound(t)) + rng()*(level==='lehrling'?22:level==='schatten'?8:0.4);
     if (u > bestU) { bestU = u; best = n; }
   }
   return best;
@@ -1816,6 +1855,13 @@ function botPlay(t, seat, rng, level) {
     else moves.push({ cardId:id, choice:null });
   }
   if (level === 'lehrling' && rng() < 0.35) return moves[Math.floor(rng()*moves.length)];
+  // Aufsteiger bewusst SEHR leicht (Dennis): komplette Anfänger sollen
+  // gegen ihn regelmäßig gewinnen und nicht frustriert werden. Er
+  // spielt gut jeden fünften Zug eine zufällige legale Karte (sichtbare
+  // Fehlentscheidungen), sagt ungenauer an (größeres Ansage-Rauschen
+  // oben in botBid) und wählt auch sonst öfter den zweitbesten Zug
+  // (größeres Utility-Zittern unten). Kein Kartenzählen, kein Druckspiel.
+  if (level === 'schatten' && rng() < 0.22) return moves[Math.floor(rng()*moves.length)];
   // Gefährlichkeit eines Zuges = Stich-Wahrscheinlichkeit der Karte.
   // Bei Wahl-Karten zählt die gewählte Form: Doppelgänger als Gaukler
   // ist harmlos, als Magier ein Zwangsgewinner.
@@ -2045,7 +2091,7 @@ function botPlay(t, seat, rng, level) {
     // Erzmagier: praktisch ohne Zufalls-Zittern (0,01 statt 0,12) –
     // das Zittern kostet an engen Entscheidungen echte Punkte, der
     // Erzmagier nimmt exakt das Modell-Maximum.
-    u += rng()*(level==='lehrling' ? 16 : level==='erzmagier' ? 0.01 : profi ? 0.12 : 1.7);
+    u += rng()*(level==='lehrling' ? 16 : level==='erzmagier' ? 0.01 : profi ? 0.12 : level==='schatten' ? 3.4 : 1.7);
     scored.push({ move, u });
     if (u > bestU) { bestU = u; best = move; }
   }
@@ -2271,7 +2317,7 @@ function viewFor(t, seat) {
     bidMode:bidModeOf(t), bidModeLabel:BID_MODES[bidModeOf(t)].label, plusMinus:plusMinusOf(t),
     tournament:!!t.tournament, einfarbig:!!t.einfarbig, grossmagier:!!t.grossmagier, trumpFirstRound:!!t.trumpFirstRound, difficulty:t.difficulty||'schatten', difficultyLabel:t.difficultyLabel||DIFFICULTIES[t.difficulty||'schatten'].label, tempo:t.tempo||'normal', tempoFactor:t.tempoFactor||1, announce:t.announce||'normal', announceFactor:t.announceFactor||1, tutorial:!!t.tutorial, cardsThisRound:cardsThisRound(t),
     dealer:t.dealer, leader:t.leader, current:t.current, trump:t.trump, trumpCard:t.trumpCard,
-    pot:t.pot, version:t.version, mySeat:seat, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
+    pot:t.pot, version:t.version, mySeat:seat, hostSeat: t.hostSeat ?? 0, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,
       choices: t.pending.choices ? Object.keys(t.pending.choices).map(Number) : undefined } : null,
     trick: t.trick, lastTrick:t.lastTrick, trickHistory:t.trickHistory || [], emotes:t.emotes || [],
@@ -2295,4 +2341,4 @@ function viewFor(t, seat) {
 }
 module.exports = { BOT_PROFILES, BOT_NAMES, pickBotProfiles, AVATARS, PROFILE_TITLES, PROFILE_COLORS, CARD_BACKS, EMOTES, sendEmote, seedFromString, tableRng, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
-  jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY };
+  jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY, leaveTable };

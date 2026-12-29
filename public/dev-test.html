@@ -157,6 +157,23 @@ function cardLabel(id) {
   if (c.kind === 'suit') return `${SUIT_LABEL[c.suit]} ${c.value} (${c.name})`;
   return c.name;
 }
+// Gleiche Hand-Sortierung wie in der App: Farben gruppiert, aufsteigend,
+// Trumpffarbe rechts, dann Gaukler/Sonderkarten, Magier ganz rechts.
+const DEV_SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'];
+function sortHand(hand, trump) {
+  const groups = Object.keys(SUIT_LABEL).filter(s => s !== trump);
+  if (trump && SUIT_LABEL[trump]) groups.push(trump);
+  const g = id => { const c = CARDS[id]; if (!c) return 99;
+    if (c.kind === 'suit') return groups.indexOf(c.suit);
+    if (c.kind === 'narr') return 5; if (c.kind === 'zauberer') return 7; return 6; };
+  return [...(hand || [])].sort((a, b) => {
+    const d = g(a) - g(b); if (d) return d;
+    const ca = CARDS[a], cb = CARDS[b];
+    if (ca && cb && ca.kind === 'suit' && cb.kind === 'suit') return ca.value - cb.value;
+    if (ca && cb && ca.kind === 'special' && cb.kind === 'special') return DEV_SPECIALS.indexOf(ca.special) - DEV_SPECIALS.indexOf(cb.special);
+    return 0;
+  });
+}
 function err(msg) { $('err').textContent = msg || ''; const g = $('game-err'); if (g) g.textContent = msg || ''; }
 async function api(path, body) {
   const r = await fetch(path, body ? { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) }
@@ -297,7 +314,7 @@ function renderHand() {
   $('hand-hint').textContent = state.phase === 'diebChoice' && state.pending.seat === 0
     ? '– Dieb: erst Ziel wählen, dann die Karte antippen, die du abgibst'
     : state.phase === 'jongleurPass' ? '– Klingentänzer: Karte antippen zum Weitergeben' : '';
-  $('hand').innerHTML = (me.hand || []).map(id => {
+  $('hand').innerHTML = sortHand(me.hand || [], state.trump).map(id => {
     const legal = state.legal.includes(id);
     const cls = myTurnPlay ? (legal ? 'legal' : 'dim') : '';
     const sel = pendingPlay === id ? 'selc' : '';
