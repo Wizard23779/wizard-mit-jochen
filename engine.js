@@ -188,7 +188,10 @@ function blankPlayer(seat) {
 function createTable(opts = {}) {
   const tutorial = opts.tutorial === true;
   const daily = opts.daily === true;
-  const playerCount = (tutorial || daily) ? 4 : Math.min(6, Math.max(3, opts.playerCount || 4));
+  // Effekt-Test (fxTest): Dennis sitzt WIRKLICH allein am Tisch –
+  // genau ein Sitz, keine Bots, keine Platzhalter-Spieler.
+  const playerCount = opts.fxTest === true ? 1
+    : (tutorial || daily) ? 4 : Math.min(6, Math.max(3, opts.playerCount || 4));
   const { mode, modeLabel, specials, deckSize } = normalizeMode(opts);
   const { bidMode, bidModeLabel, plusMinus } = normalizeBidMode(opts);
   const { difficulty, difficultyLabel } = normalizeDifficulty(tutorial ? { difficulty:'lehrling' } : daily ? { difficulty:'schatten' } : opts);
@@ -197,7 +200,7 @@ function createTable(opts = {}) {
   // schnell 5/8, Schatten-Turnier 10 Runden mit höherer Kartenzahl.
   // Nie mehr, als das Deck hergibt.
   const fullRounds = Math.floor(deckSize / playerCount);
-  const standardRounds = Math.min({3:20,4:15,5:12,6:10}[playerCount], fullRounds);
+  const standardRounds = Math.min({3:20,4:15,5:12,6:10}[playerCount] || fullRounds, fullRounds);
   const tournament = opts.rounds === 'turnier' || opts.tournament === true;
   const wanted = tutorial ? 3 : daily ? 8 : tournament ? 10 : (Number.isInteger(opts.totalRounds) ? opts.totalRounds : [5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
   const totalRounds = Math.min(wanted, fullRounds);
@@ -696,7 +699,9 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
   else if (c.special === 'bluttrinker') emit(t, `Bluttrinker! ${p.name} spielt die ${trumpValueText(t, 8)}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'dieb') {
     const canSwap = p.hand.length > 0 && t.players.some(x => x.seat !== seat && x.hand.length > 0);
-    if (!canSwap) emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – niemand zum Tauschen da.`, cardId, false, 5400, ACTION_DELAY);
+    if (!canSwap) emit(t, t.fxTest
+      ? `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – Tausch entfällt im Solo-Test.`
+      : `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – niemand zum Tauschen da.`, cardId, false, 5400, ACTION_DELAY);
     else {
       emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} und tauscht.`, cardId, false, 5400, ACTION_DELAY);
       t.phase = 'diebChoice'; t.pending = { type:'dieb', seat }; t.version++; return;
@@ -817,7 +822,10 @@ function wolkeAdjust(t, seat, delta, rng) {
   afterTrickEffects(t, jongleur, cardsLeft, rng);
 }
 function afterTrickEffects(t, jongleur, cardsLeft, rng) {
-  if (jongleur && cardsLeft) {
+  // Solo-Test (fxTest): Kein Klingentänzer-Weitergeben – Dennis ist
+  // allein, es gibt niemanden zum Weitergeben. Der Effekt der Karte
+  // wurde beim Legen gezeigt; die Phase wird übersprungen.
+  if (jongleur && cardsLeft && !t.fxTest) {
     t.phase = 'jongleurPass'; t.pending = { type:'jongleur', choices:{} };
     emit(t, 'Klingentänzer! Alle geben eine Karte nach links.', 'sonder-jongleur', false, 5400, ACTION_DELAY);
     t.version++; return;

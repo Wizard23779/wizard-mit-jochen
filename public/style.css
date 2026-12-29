@@ -943,23 +943,25 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 #fx-layer{position:fixed;inset:0;z-index:65;pointer-events:none;overflow:hidden}
 #fx-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:2}
 .fx{position:absolute;transform:translate(-50%,-50%);pointer-events:none;z-index:3}
-.fx-glow{width:150px;height:150px;border-radius:50%;mix-blend-mode:screen;
+.fx-glow{width:190px;height:190px;border-radius:50%;mix-blend-mode:screen;
   background:radial-gradient(circle,var(--c) 0%,transparent 65%);opacity:0;
   animation:fxGlowA 1.8s ease-out forwards}
-.fx-glow.big{width:230px;height:230px}
+.fx-glow.big{width:300px;height:300px}
 @keyframes fxGlowA{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}
   22%{opacity:.85}100%{opacity:0;transform:translate(-50%,-50%) scale(1.2)}}
 /* Großdarstellung: Die gespielte Sonderkarte/der Magier kommt kurz
    groß in die Bildschirmmitte, die Partikel laufen um die Karte.
    Abdunkelung (z 0) hinter der Karte (z 1), Canvas-Partikel darüber
-   (z 2), DOM-Effekte obenauf (z 3). Größe: min(64vw, 40vh, 300px) –
-   auf kleinen Handys groß und gut erkennbar, Höhe bleibt unter
-   zwei Dritteln des Bildschirms. */
+   (z 2), DOM-Effekte obenauf (z 3). Größe: min(78vw, 47vh, 350px) –
+   wuchtig groß (Dennis: Effekte gerne etwas größer), auf kleinen
+   Handys voll erkennbar, Höhe bleibt unter zwei Dritteln des
+   Bildschirms. Die Effekte selbst fallen per fxSpread (JS) noch
+   deutlich größer aus als die Karte. */
 .fx-spot-dim{position:fixed;inset:0;transform:none;z-index:0;opacity:0;
   background:radial-gradient(ellipse at 50% 46%,rgba(0,0,0,.16) 0%,rgba(2,2,6,.5) 55%,rgba(0,0,2,.8) 100%);
   animation:fxSpotDim 1.9s ease-in-out forwards}
 @keyframes fxSpotDim{0%{opacity:0}14%{opacity:1}76%{opacity:1}100%{opacity:0}}
-.fx-bigcard{z-index:1;width:min(64vw,40vh,300px);opacity:0;
+.fx-bigcard{z-index:1;width:min(78vw,47vh,350px);opacity:0;
   filter:drop-shadow(0 16px 42px rgba(0,0,0,.8)) drop-shadow(0 0 30px rgba(0,0,0,.55));
   animation:fxBigCard 1.9s cubic-bezier(.22,.8,.3,1) forwards}
 .fx-bigcard img{width:100%;display:block;border-radius:10px}
@@ -985,7 +987,7 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
   82%{opacity:.8}
   100%{opacity:0;transform:translate(46%,-58%) rotate(3deg) scale(1.14)}}
 /* Riss: gleißender, gezackter Realitätsriss mit Flackern und Schein. */
-.fx-rift{width:16px;height:54vmin;opacity:0;
+.fx-rift{width:20px;height:64vmin;opacity:0;
   background:linear-gradient(180deg,transparent 0%,rgba(216,196,255,.85) 14%,#fff 50%,rgba(206,182,255,.9) 86%,transparent 100%);
   clip-path:polygon(38% 0,66% 9%,44% 21%,70% 34%,46% 47%,68% 60%,42% 73%,64% 86%,50% 100%,30% 88%,52% 74%,28% 59%,54% 45%,30% 31%,56% 18%,36% 7%);
   box-shadow:0 0 34px 10px rgba(168,120,255,.5),0 0 110px 44px rgba(116,64,214,.32);
@@ -995,11 +997,11 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
   16%{opacity:.55}22%{opacity:1}47%{opacity:.8}52%{opacity:1}
   78%{opacity:.9;transform:translate(-50%,-50%) scaleY(1) scaleX(1)}
   100%{opacity:0;transform:translate(-50%,-50%) scaleY(.92) scaleX(.4)}}
-.fx-rift-glow{width:330px;height:330px;border-radius:50%;mix-blend-mode:screen;opacity:0;
+.fx-rift-glow{width:420px;height:420px;border-radius:50%;mix-blend-mode:screen;opacity:0;
   background:radial-gradient(circle,rgba(178,132,255,.5) 0%,rgba(110,64,200,.22) 42%,transparent 68%);
   animation:fxGlowA 1.9s ease-out forwards}
 /* Gelber Magier: gleißende Sonne über der Karte (wie in der Show). */
-.fx-glare{width:430px;height:430px;border-radius:50%;opacity:0;mix-blend-mode:screen;
+.fx-glare{width:520px;height:520px;border-radius:50%;opacity:0;mix-blend-mode:screen;
   background:radial-gradient(circle,rgba(255,246,200,.9),rgba(238,201,63,.35) 36%,transparent 66%);
   animation:fxGlare 1.9s ease-in-out forwards}
 @keyframes fxGlare{0%{opacity:0;transform:translate(-50%,-50%) scale(1)}
@@ -1007,7 +1009,7 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
   100%{opacity:0;transform:translate(-50%,-50%) scale(1.05)}}
 /* Sturmwirbel: dunkler, verwischter Sturm statt Comic-Strudel –
    zwei gegenläufige Scheiben wie in der Effekt-Show. */
-.fx-storm{width:250px;height:250px;border-radius:50%;opacity:0;filter:blur(7px);
+.fx-storm{width:310px;height:310px;border-radius:50%;opacity:0;filter:blur(7px);
   background:repeating-conic-gradient(from 0deg,rgba(96,112,134,.55) 0deg 16deg,rgba(18,22,30,.65) 16deg 34deg);
   -webkit-mask-image:radial-gradient(circle,transparent 10%,#000 36%,transparent 72%);mask-image:radial-gradient(circle,transparent 10%,#000 36%,transparent 72%);
   animation:fxStorm 2s ease-in forwards}
@@ -1016,7 +1018,7 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
   22%{opacity:.95}100%{opacity:0;transform:translate(-50%,-50%) rotate(390deg) scale(1.12)}}
 @keyframes fxStormRev{0%{opacity:0;transform:translate(-50%,-50%) rotate(0deg) scale(.5)}
   22%{opacity:.8}100%{opacity:0;transform:translate(-50%,-50%) rotate(-430deg) scale(1.12)}}
-.fx-fog{width:250px;height:104px;border-radius:50%;filter:blur(18px);opacity:0;
+.fx-fog{width:310px;height:128px;border-radius:50%;filter:blur(18px);opacity:0;
   background:radial-gradient(ellipse at center,rgba(148,158,172,.5),rgba(90,98,112,0) 70%)}
 .fx-fog.a{animation:fxFogA 2.2s ease-in-out forwards}
 .fx-fog.b{animation:fxFogB 2.2s ease-in-out forwards}
@@ -1029,7 +1031,7 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 .fx-runecircle svg{width:100%;height:100%;display:block}
 @keyframes fxRune{0%{opacity:0;transform:translate(-50%,-50%) scale(.6) rotate(0deg)}
   22%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(1.05) rotate(42deg)}}
-.fx-shock{width:120px;height:120px;border:2px solid rgba(238,212,147,.8);border-radius:50%;opacity:0;
+.fx-shock{width:150px;height:150px;border:2px solid rgba(238,212,147,.8);border-radius:50%;opacity:0;
   animation:fxShock 1.9s ease-out forwards}
 @keyframes fxShock{0%,28%{opacity:0;transform:translate(-50%,-50%) scale(.4)}
   44%{opacity:.9}100%{opacity:0;transform:translate(-50%,-50%) scale(3.3)}}
@@ -1037,7 +1039,7 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
   filter:blur(2px);opacity:0;animation:fxBeamA 2s ease-out forwards}
 @keyframes fxBeamA{0%{opacity:0}25%{opacity:1}100%{opacity:0}}
 /* Umkehr (Show): goldene Krone sinkt auf den Gaukler herab. */
-.fx-crown{font-size:44px;line-height:1;color:#eed493;opacity:0;
+.fx-crown{font-size:54px;line-height:1;color:#eed493;opacity:0;
   text-shadow:0 0 22px rgba(238,212,147,.95),0 0 46px rgba(238,212,147,.5);
   animation:fxCrown 1.9s ease-in-out forwards}
 @keyframes fxCrown{0%{opacity:0;transform:translate(-50%,-50%) translateY(-52px) rotate(-10deg)}
@@ -1062,7 +1064,7 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 @keyframes fxPrism{0%,18%{opacity:0;transform:translate(-78%,-50%) rotate(-14deg)}
   42%{opacity:.85}72%,100%{opacity:0;transform:translate(-22%,-50%) rotate(-14deg)}}
 /* Klingentänzer: kalte Klingen-Lichtstreifen. */
-.fx-slash{width:200px;height:3px;border-radius:2px;opacity:0;
+.fx-slash{width:260px;height:3px;border-radius:2px;opacity:0;
   background:linear-gradient(90deg,transparent,#e8f1f8 50%,transparent);
   box-shadow:0 0 14px rgba(190,215,235,.75);
   animation:fxSlash .55s ease-out both}
@@ -1084,7 +1086,7 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
   62%{opacity:1;transform:translate(-50%,-50%) scale(1.15) rotate(40deg)}
   82%,100%{opacity:0;transform:translate(-50%,-50%) scale(.4) rotate(72deg)}}
 /* Mondbestie: kalter Mond bricht durch den Nebel. */
-.fx-moon{width:104px;height:104px;border-radius:50%;opacity:0;
+.fx-moon{width:128px;height:128px;border-radius:50%;opacity:0;
   background:radial-gradient(circle at 42% 38%,#f6f9fc 0%,#c3d2e2 46%,rgba(160,180,205,.35) 68%,transparent 74%);
   box-shadow:0 0 44px 12px rgba(170,198,228,.35);
   animation:fxMoon 2s ease-out forwards}
@@ -1127,7 +1129,7 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 .fx-cracks svg{width:100%;height:100%;display:block}
 @keyframes fxCracks{0%,100%{opacity:.3}10%{opacity:.9}24%{opacity:.5}42%{opacity:1}60%{opacity:.55}78%{opacity:.85}92%{opacity:.4}}
 /* Riss (Show): rotierende Lichtstrahlen hinter dem Spalt. */
-.fx-rays{width:560px;height:560px;border-radius:50%;opacity:0;
+.fx-rays{width:680px;height:680px;border-radius:50%;opacity:0;
   background:repeating-conic-gradient(from 0deg,rgba(200,170,255,.13) 0 6deg,transparent 6deg 18deg);
   -webkit-mask-image:radial-gradient(circle,#000 0%,transparent 62%);mask-image:radial-gradient(circle,#000 0%,transparent 62%);
   animation:fxRays 2s ease-out forwards}

@@ -1245,8 +1245,8 @@ function fxGlow(x, y, color, big) {
 // und danach wieder auf 1 zurückgestellt).
 let fxSpread = 1;
 function fxBigCardSize() {
-  // Muss zur CSS-Regel .fx-bigcard passen (min(64vw, 40vh, 300px)).
-  const w = Math.min(innerWidth * 0.64, innerHeight * 0.40, 300);
+  // Muss zur CSS-Regel .fx-bigcard passen (min(78vw, 47vh, 350px)).
+  const w = Math.min(innerWidth * 0.78, innerHeight * 0.47, 350);
   return { w, h: w / 0.719 };
 }
 function fxSpotlight(cardId, cx, cy, heroCls) {
@@ -1555,7 +1555,7 @@ function fxFlames(x, y) {
   fxEmbers(x, y, 9);
 }
 function fxEmbers(x, y, n, spread) {
-  const sp = Math.min((spread || 70) * fxSpread, Math.min(innerWidth, innerHeight) * 0.55);
+  const sp = Math.min((spread || 70) * fxSpread, Math.min(innerWidth, innerHeight) * 0.7);
   for (let i = 0; i < (n || 12); i++)
     fxAdd(fxP('ember', x + (fxRnd() - .5) * sp, y + (fxRnd() - .5) * 30, {
       vx: (fxRnd() - .5) * 16, vy: -(14 + fxRnd() * 34), life: 1.3 + fxRnd() * 0.8,
@@ -1563,9 +1563,10 @@ function fxEmbers(x, y, n, spread) {
     }));
 }
 function fxSuction(x, y, rgb, n) {
-  // Luft-Partikel werden sichtbar in den Punkt gesaugt (Riss, Dieb).
+  // Luft-Partikel werden sichtbar in den Punkt gesaugt (Riss, Dieb) –
+  // aus weitem Radius, deutlich über die große Karte hinaus.
   for (let i = 0; i < (n || 30); i++) {
-    const ang = fxRnd() * Math.PI * 2, rad = Math.min((80 + fxRnd() * 130) * fxSpread, 340);
+    const ang = fxRnd() * Math.PI * 2, rad = Math.min((80 + fxRnd() * 130) * fxSpread, 460);
     fxAdd(fxP('suck', x + Math.cos(ang) * rad, y + Math.sin(ang) * rad * 0.8, {
       life: 1.5 + fxRnd() * 0.4, size: 8, c: rgb, tx: x, ty: y, delay: fxRnd() * 0.3,
     }));
@@ -1665,10 +1666,14 @@ function playCardFx(cardId, play, s, prevTrump) {
     // Großdarstellung: Die gespielte Karte kommt groß in die
     // Bildschirmmitte, alle Partikel/Effekte laufen um sie herum
     // (fxSpread weitet die Rezepte auf die große Karte aus). Die
-    // Ebene fängt keine Tipps ab und das Spiel läuft dahinter
-    // weiter; bei „Animationen reduzieren“ passiert gar nichts
-    // (Guard oben in playCardFx).
-    fxSpread = 2.3;
+    // Effekte fallen dabei bewusst GRÖSSER aus als die Karte selbst:
+    // Partikel streuen weit über die Kartenränder hinaus, Flammen/
+    // Strahlen reichen weiter, der Sog greift aus größerem Radius
+    // (Dennis: „größer im Verhältnis zur Karte“). Die Ebene fängt
+    // keine Tipps ab und das Spiel läuft dahinter weiter; bei
+    // „Animationen reduzieren“ passiert gar nichts (Guard oben in
+    // playCardFx).
+    fxSpread = 3.1;
     const x = Math.round(innerWidth / 2), y = Math.round(innerHeight * 0.46);
     const bc = fxSpotlight(cardId, x, y, fxHeroClass(c));
     if (c.kind === 'zauberer') {
@@ -3902,7 +3907,7 @@ function setupMenu() {
       <button class="btn" id="create">▶ Spiel erstellen</button>
       <div class="err" id="err"></div>
       <button class="btn secondary" id="setup-fxtest">🧪 Test-Spiel</button>
-      <div class="hint">Effekt-Test: Nur du am Tisch, alle Sonderkarten und die vier Magier auf der Hand – Karte für Karte die Effekte im Spiel ansehen. Du gewinnst jeden Stich, keine Wertung.</div>
+      <div class="hint">Effekt-Test: Nur du am Tisch, alle Sonderkarten und die vier Magier auf der Hand – Karte für Karte die Effekte im Spiel ansehen. Jede Karte liegt 5 Sekunden, ganz in Ruhe. Du gewinnst jeden Stich, keine Wertung.</div>
     </div>
     <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
   const deckSize = () => mode === 'custom'
@@ -4650,6 +4655,8 @@ function statusText() {
 // eigenen Ring um die Tischmitte (RING unten), damit sich Karten und
 // Boxen nie mehr überdecken (Dennis: „alles ragt ineinander rein“).
 const SEATS = {
+  // Solo-Test (fxTest): nur die eigene Box unten – sonst niemand.
+  1: { 0:[50,100,'bottom'] },
   3: { 0:[50,100,'bottom'], 1:[16,14,'left'], 2:[84,14,'right'] },
   4: { 0:[50,100,'bottom'], 1:[15,50,'left'], 2:[50,0,'top'], 3:[85,50,'right'] },
   5: { 0:[50,100,'bottom'], 1:[14,52,'left'], 2:[26,0,'top'], 3:[74,0,'top'], 4:[86,52,'right'] },
@@ -4661,6 +4668,8 @@ const SEATS = {
 // untereinander noch mit den Boxen überlappen – geprüft per
 // Layout-Test (test/layout.test.js) für schmale + normale Tische.
 const RING = {
+  // Solo-Test: die eigene Karte liegt ruhig in der Tischmitte.
+  1: { 0:[50,52] },
   3: { 0:[50,69], 1:[30,38], 2:[70,38] },
   // 4 Spieler (Dennis): Seiten-Karten lagen früher OBEN bei y=32 –
   // in einer Reihe mit der Karte des Gegenübers und ÜBER den Seiten-
