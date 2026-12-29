@@ -47,6 +47,24 @@ function createDb(sql) {
         ON CONFLICT (key) DO UPDATE
         SET doc = EXCLUDED.doc, updated_at = now()`;
     },
+    // Beliebiges Dokument unter eigenem Key lesen (z. B. die Notfall-
+    // Sicherung des Store-Stands vor dem Komplett-Reset); null, wenn
+    // nichts unter dem Key liegt.
+    async loadDoc(key) {
+      const rows = await sql`SELECT doc FROM shadowtrick_store WHERE key = ${String(key)}`;
+      if (!rows || !rows.length) return null;
+      const doc = rows[0] && rows[0].doc;
+      if (doc === null || doc === undefined) return null;
+      return typeof doc === 'string' ? JSON.parse(doc) : doc;
+    },
+    // Beliebiges Dokument unter eigenem Key speichern (Upsert).
+    async saveDoc(key, doc) {
+      const body = JSON.stringify(doc || {});
+      await sql`INSERT INTO shadowtrick_store (key, doc, updated_at)
+        VALUES (${String(key)}, ${body}::jsonb, now())
+        ON CONFLICT (key) DO UPDATE
+        SET doc = EXCLUDED.doc, updated_at = now()`;
+    },
   };
 }
 

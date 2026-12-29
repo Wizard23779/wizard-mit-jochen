@@ -25,6 +25,16 @@ const ACHIEVEMENT_XP = 50;
 // convertLadderPointsFromVersion).
 const LADDER_START = 20;
 const LADDER_VERSION = 3;
+// Store-Generation (Epoche): Dennis wollte am 29.12.2026 einen
+// kompletten Neustart aller persönlichen Daten. Jeder Store und jeder
+// Fortschritts-Snapshot trägt seine Generation. Passt die Generation
+// eines geladenen Stores nicht zur aktuellen, wird er NICHT migriert,
+// sondern durch einen frischen, leeren Store ersetzt (ensureStore) –
+// und alte Snapshots werden von mergeProgressSnapshot abgelehnt.
+// So können weder Server-Backups noch Handy-Sicherungen den
+// zurückgesetzten Stand still wiederherstellen. Für einen künftigen
+// erneuten Komplett-Reset einfach diese Zahl erhöhen.
+const STORE_EPOCH = 1;
 const LADDER_DELTAS = {
   3: [6, 0, -6],
   4: [7, 2, -2, -7],
@@ -123,9 +133,20 @@ const CHAT_MAX_LENGTH = 240;
 const CHAT_MIN_INTERVAL_MS = 2500;
 const PRESENCE_TTL_MS = 15000;
 function emptyStore() {
-  return { players: {}, countedGames: {}, daily: {}, friends: {}, friendRequests: [], invites: [], presence: {}, chat: [], chatSeq: 0, dms: {}, dmRead: {}, ladderVersion: LADDER_VERSION };
+  return { players: {}, countedGames: {}, daily: {}, friends: {}, friendRequests: [], invites: [], presence: {}, chat: [], chatSeq: 0, dms: {}, dmRead: {}, ladderVersion: LADDER_VERSION, storeEpoch: STORE_EPOCH };
 }
 function ensureStore(store) {
+  if (!store || typeof store !== 'object') return emptyStore();
+  if (store.storeEpoch !== STORE_EPOCH) {
+    // Alte Store-Generation (Komplett-Reset): Inhalt vollständig durch
+    // einen frischen, leeren Store ersetzen – an Ort und Stelle, damit
+    // alle Referenzen auf das Store-Objekt gültig bleiben. Es wird
+    // nichts aus der alten Generation übernommen.
+    const fresh = emptyStore();
+    for (const key of Object.keys(store)) delete store[key];
+    Object.assign(store, fresh);
+    return store;
+  }
   store.players = store.players || {}; store.countedGames = store.countedGames || {};
   if (store.ladderVersion !== LADDER_VERSION) {
     // Bestehende Profile einmalig fair auf die entzerrte Skala umrechnen:
@@ -398,7 +419,7 @@ function progressSnapshotOf(prof) {
   const counted = Object.entries((prof.counters && prof.counters.exactCountedGames) || {})
     .sort((a, b) => (Number(a[1]) || 0) - (Number(b[1]) || 0)).slice(-500);
   for (const [gid, at] of counted) exactCountedGames[String(gid).slice(0, 64)] = snapNum(at, 1e15) || Date.now();
-  return { v: 1, id: prof.id,
+  return { v: 1, epoch: STORE_EPOCH, id: prof.id,
     name: prof.name || '', avatar: prof.avatar || null, avatarImg: '',
     title: prof.title || '', color: prof.color || '', cardBack: prof.cardBack || 'standard',
     email: prof.email || null, linkedAt: prof.linkedAt || null,
@@ -419,6 +440,9 @@ function progressSnapshotOf(prof) {
 function mergeProgressSnapshot(store, snapshot) {
   ensureStore(store);
   if (!snapshot || typeof snapshot !== 'object') return null;
+  // Snapshots aus einer alten Store-Generation (vor dem Komplett-
+  // Reset) werden nicht mehr eingespielt – der Neustart bleibt leer.
+  if (snapshot.epoch !== STORE_EPOCH) return null;
   const id = String(snapshot.id || '').slice(0, 64);
   if (!id) return null;
   const prof = upsertProfile(store, { id, name: snapshot.name, avatar: snapshot.avatar,
@@ -1032,4 +1056,4 @@ function leaderboard(store, profileId = '') {
   }
   return result;
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES };

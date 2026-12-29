@@ -713,11 +713,28 @@ async function restoreProgressBackup(force) {
   progressRestoreBusy = true;
   try {
     const out = await post('/api/profile/restore', { profile: getProfile(), snapshot: backup });
+    if (out) noteStoreEpoch(out.storeEpoch);
     if (out && out.snapshot) saveProgressBackup(out.snapshot);
     if (out && out.progress) cacheOwnProgress(out.progress);
     progressRestoreDone = true;
   } catch {}
   progressRestoreBusy = false;
+}
+// Store-Generation des Servers: Wechselt sie (Komplett-Reset aller
+// persönlichen Daten), gehört die lokale Fortschritts-Sicherung zur
+// alten Generation und wird verworfen – sonst würde sie den frischen
+// Neustart beim nächsten Start still wieder mit altem Fortschritt
+// füllen. Der Server meldet seine Generation in Heartbeat- und
+// Restore-Antworten.
+function noteStoreEpoch(v) {
+  if (!Number.isFinite(v)) return;
+  try {
+    if (localStorage.getItem('wiz-store-epoch') !== String(v)) {
+      localStorage.removeItem(PROGRESS_BACKUP_KEY);
+      localStorage.setItem('wiz-store-epoch', String(v));
+      progressRestoreDone = true;
+    }
+  } catch {}
 }
 function saveProfile(prof) {
   try {
@@ -1434,6 +1451,7 @@ async function heartbeat() {
       return;
     }
     const out = await post('/api/presence', presencePayload());
+    noteStoreEpoch(out.storeEpoch);
     cacheOwnProgress(out.progress);
     if (out.snapshot) saveProgressBackup(out.snapshot);
     // Serverstand niedriger als die lokale Sicherung (z. B. nach

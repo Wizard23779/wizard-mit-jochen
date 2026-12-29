@@ -154,7 +154,7 @@ const server=require('../server');
  // Fortschritts-Backup über HTTP: Snapshot wiederherstellen (Server
  // hätte seine Datei verloren), danach steht der Fortschritt wieder.
  // Falsche Profil-ID wird abgelehnt, Mail-Kopplung ist vorbereitet.
- const snap={v:1,id:'p-http-1',name:'Dennis',avatar:'rot-zauberer',title:'Schattenwanderer',color:'#e6c877',cardBack:'standard',
+ const snap={v:1,epoch:1,id:'p-http-1',name:'Dennis',avatar:'rot-zauberer',title:'Schattenwanderer',color:'#e6c877',cardBack:'standard',
    xp:250,ladder:{points:45,games:3,wins:1,seconds:0,lasts:0,bestPlace:2},
    categories:{'bots-schatten':{points:300,games:2,wins:1,streak:1,bestStreak:1,lossStreak:0,bestLossStreak:0}},
    achievements:{'first-win':123456},counters:{exactRounds:7,exactCountedGames:{}}};
@@ -168,6 +168,16 @@ const server=require('../server');
  assert.strictEqual(board.profile.categories['bots-schatten'].games,2,'Restore: Statistik fehlt');
  const wrongId=await fetch(base+'/api/profile/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:prof,snapshot:{...snap,id:'p-anderer'}})});
  assert.strictEqual(wrongId.status,400,'Restore mit fremder ID nicht abgelehnt');
+ // Komplett-Reset-Sperre: Ein Snapshot aus der alten Store-Generation
+ // (epoch 0 / fehlend) darf keinen Fortschritt mehr einspielen – der
+ // Neustart bleibt leer, das Profil startet frisch.
+ const profAlt={...prof,id:'p-http-alt',name:'Altlast'};
+ const altResp=await post('/api/profile/restore',{profile:profAlt,snapshot:{...snap,id:'p-http-alt',name:'Altlast',epoch:0}});
+ assert.strictEqual(altResp.reset,true,'Alter Snapshot nicht als Reset erkannt');
+ assert.strictEqual(altResp.progress.xp,0,'Alter Snapshot hat Fortschritt eingespielt');
+ assert.strictEqual(altResp.storeEpoch,1,'Aktuelle Store-Generation fehlt in der Antwort');
+ const altBoard=await get('/api/ranking?profileId=p-http-alt');
+ assert.strictEqual(altBoard.profile.progress.xp,0,'Alter Snapshot taucht in der Rangliste auf');
  // Freischalt-Overlays exakt EINMAL (Dennis): Der per Snapshot
  // wiederhergestellte Erfolg „first-win“ ist zunächst neu, nach dem
  // Gesehen-Melden (wie im Moment des Anzeigens) nie wieder – und ein

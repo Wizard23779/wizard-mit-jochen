@@ -108,6 +108,18 @@ function loadState() {
 // siehe DB-Block unter saveRanking().
 const RANKING_FILE = process.env.SHADOWTRICK_RANKING_FILE
   || (require.main === module ? path.join(__dirname, 'ranking-state.json') : null);
+// Komplett-Reset (Dennis, 29.12.2026): Vor dem Zurücksetzen auf die
+// neue Store-Generation (siehe STORE_EPOCH in ranking.js) wird der
+// alte Stand einmalig als Notfall-Sicherung abgelegt – in der DB
+// unter diesem Key bzw. als Datei neben der Ranking-Datei. Sie wird
+// NICHT wieder eingespielt, solange Dennis es nicht ausdrücklich sagt.
+const PRERESET_ARCHIVE_KEY = 'ranking-prereset-2026-12-29';
+const PRERESET_ARCHIVE_FILE = RANKING_FILE ? RANKING_FILE + '.prereset-2026-12-29' : null;
+// EINMALIGER Wartungs-Endpunkt für diesen Reset: Liefert die oben
+// archivierte Sicherung aus, damit sie als Notfall-Datei im Deploy-
+// Arbeitsbereich landen kann. Token gilt nur für diesen Bau –
+// Endpunkt nach dem Abruf wieder entfernen.
+const ADMIN_ARCHIVE_TOKEN = 'a9559e6bfff5f1e1f99066c98ecb4c2a7b589a0200ec4e87';
 let ranking = R.emptyStore();
 function loadRanking() {
   if (!RANKING_FILE) return;
@@ -117,6 +129,12 @@ function loadRanking() {
       if (!fs.existsSync(file)) continue;
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (!data || !data.players || !data.countedGames) continue;
+      if (data.storeEpoch !== R.STORE_EPOCH && Object.keys(data.players).length
+          && PRERESET_ARCHIVE_FILE && !fs.existsSync(PRERESET_ARCHIVE_FILE)) {
+        // Notfall-Sicherung des alten Stands, bevor ensureStore ihn
+        // wegen der alten Store-Generation verwirft.
+        try { fs.copyFileSync(file, PRERESET_ARCHIVE_FILE); } catch {}
+      }
       if (Object.keys(data.players).length) {
         ranking = R.ensureStore(data);
         // Anwesenheit ist flüchtig: Nach Neustart/Deploy keine Geister
@@ -207,6 +225,21 @@ async function initDb() {
   try {
     await rankingDb.init();
     const doc = await rankingDb.loadRankingDoc();
+    if (doc && doc.storeEpoch !== R.STORE_EPOCH) {
+      // Komplett-Reset: Der DB-Stand gehört zur alten Store-Generation.
+      // Einmalig als Notfall-Sicherung unter eigenem Key ablegen, dann
+      // mit dem frischen (bereits generationsbereinigten) Speicherstand
+      // neu starten und ihn sofort führend in die DB schreiben – so
+      // bleibt der Neustart leer, auch über weitere Deploys hinweg.
+      try { await rankingDb.saveDoc(PRERESET_ARCHIVE_KEY, doc); }
+      catch (e) { console.error('Notfall-Sicherung vor dem Reset fehlgeschlagen:', e.message); }
+      if (ranking.storeEpoch !== R.STORE_EPOCH) ranking = R.emptyStore();
+      dbActive = true;
+      await rankingDb.saveRankingDoc(serializeRanking());
+      saveRanking();
+      console.log('Shadowtrick: Komplett-Reset – alter Store archiviert, Neustart mit leerem Store');
+      return true;
+    }
     if (rankingSaveSeq !== savesAtStart) {
       // Während des DB-Starts wurde schon gespeichert (z. B. Heartbeat):
       // Der Speicherstand ist neuer als alles Geladene und gewinnt –
@@ -933,6 +966,21 @@ const server = http.createServer(async (req, res) => {
         saveRanking();
         return json(res, 200, { ok: true });
       }
+      // EINMALIG (Komplett-Reset 29.12.2026): Archivierte Store-
+      // Sicherung ausliefern, damit sie als Notfall-Datei außerhalb
+      // des Live-Systems landen kann. Nur mit dem Bau-Token; der
+      // Endpunkt wird nach dem Abruf wieder entfernt.
+      if (req.method === 'GET' && parts[1] === 'admin' && parts[2] === 'store-archive' && parts.length === 3) {
+        if (url.searchParams.get('token') !== ADMIN_ARCHIVE_TOKEN)
+          return json(res, 403, { error: 'Kein Zugang.' });
+        let doc = null;
+        if (rankingDb) { try { doc = await rankingDb.loadDoc(PRERESET_ARCHIVE_KEY); } catch {} }
+        if (!doc && PRERESET_ARCHIVE_FILE && fs.existsSync(PRERESET_ARCHIVE_FILE)) {
+          try { doc = JSON.parse(fs.readFileSync(PRERESET_ARCHIVE_FILE, 'utf8')); } catch {}
+        }
+        if (!doc) return json(res, 404, { error: 'Keine archivierte Sicherung gefunden.' });
+        return json(res, 200, doc);
+      }
       // Fortschritts-Wiederherstellung: Client schickt seinen lokal
       // gesicherten Snapshot (localStorage), Server führt ihn mit dem
       // Serverstand zusammen (je Feld der höhere Wert, kein Downgrade)
@@ -947,9 +995,17 @@ const server = http.createServer(async (req, res) => {
         if (!snap || String(snap.id || '') !== prof.profileId)
           return json(res, 400, { error: 'Snapshot passt nicht zum Profil.' });
         R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack });
-        const merged = R.mergeProgressSnapshot(ranking, snap);
+        // Snapshot aus einer alten Store-Generation (vor dem Komplett-
+        // Reset): Der alte Fortschritt wird NICHT eingespielt. Der
+        // Client bekommt den frischen Stand seines Profils samt
+        // aktueller Generation zurück und verwirft seine alte
+        // Sicherung (siehe noteStoreEpoch im Client).
+        const merged = snap.epoch === R.STORE_EPOCH
+          ? (R.mergeProgressSnapshot(ranking, snap) || ranking.players[prof.profileId])
+          : ranking.players[prof.profileId];
         saveRanking();
-        return json(res, 200, { ok: true, profile: R.publicProfile(ranking, prof.profileId),
+        return json(res, 200, { ok: true, reset: snap.epoch !== R.STORE_EPOCH,
+          storeEpoch: R.STORE_EPOCH, profile: R.publicProfile(ranking, prof.profileId),
           progress: R.progressForXp(merged.xp), ladder: { ...merged.ladder },
           snapshot: R.progressSnapshotOf(merged) });
       }
@@ -1002,6 +1058,10 @@ const server = http.createServer(async (req, res) => {
         // Einladungen nur für noch lebende Lobbys ausliefern (Geister-Spiele
         // verschwinden damit beim Eingeladenen von selbst aus dem Hauptmenü).
         if (out) out.invites = pruneInvites().filter(i => i.to === prof.profileId);
+        // Aktuelle Store-Generation mitmelden: Der Client verwirft
+        // lokale Fortschritts-Sicherungen alter Generationen, statt
+        // sie nach einem Komplett-Reset zurückzuspielen.
+        if (out) out.storeEpoch = R.STORE_EPOCH;
         saveRanking(); return json(res, 200, out);
       }
       if (req.method === 'GET' && parts[1] === 'lobby' && parts.length === 2)
