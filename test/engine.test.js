@@ -1220,6 +1220,9 @@ function scenario(hands, plays, trump='rot') {
   t.phase = 'gameEnd';
   t.players[0].score = 200; t.players[1].score = 150; t.players[2].score = 100; t.players[3].score = 50;
   const store = R.emptyStore();
+  // Profile entstehen im Erstellen-Ablauf – die Wertung legt keine an.
+  R.upsertProfile(store, { id:'p-dennis', name:'Dennis' });
+  R.upsertProfile(store, { id:'p-sophia', name:'Sophia' });
   const award = R.recordGame(store, t);
   assert.strictEqual(award.category, 'bots-bannkreis', 'Bot-Spiel in Schwierigkeits-Liste');
   // 100 + 20 (4 Spieler) + 40 (8 Runden) + 100 (Bannkreis) + 50 (Vorsprung gedeckelt)

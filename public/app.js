@@ -714,6 +714,9 @@ async function restoreProgressBackup(force) {
   try {
     const out = await post('/api/profile/restore', { profile: getProfile(), snapshot: backup });
     if (out) noteStoreEpoch(out.storeEpoch);
+    // Reset-Antwort (alter Snapshot): Identität ausdrücklich verwerfen,
+    // auch wenn die Generation lokal schon aktuell wirkt.
+    if (out && out.reset) wipeLocalProfileIdentity();
     if (out && out.snapshot) saveProgressBackup(out.snapshot);
     if (out && out.progress) cacheOwnProgress(out.progress);
     progressRestoreDone = true;
@@ -765,7 +768,9 @@ function noteStoreEpoch(v) {
     }
   } catch {}
 }
+let lastProfileSaveAt = 0; // Rennen Heartbeat-Wipe vs. frische Erstellung abfedern
 function saveProfile(prof, isRetry) {
+  lastProfileSaveAt = Date.now();
   try {
     localStorage.setItem('wiz-name', (prof.name || '').trim());
     localStorage.setItem('wiz-avatar', prof.avatar);
@@ -777,11 +782,14 @@ function saveProfile(prof, isRetry) {
     localStorage.setItem('wiz-cardback', prof.cardBack || 'standard');
   } catch {}
   // Profil serverseitig bekannt machen (für die Rangliste), Fehler egal.
-  // Meldet der Server einen Reset (veraltete Store-Generation), wird
-  // die alte Identität verworfen und das gerade eingegebene Profil
-  // EINMAL frisch unter der neuen Generation erneut gemeldet – so
-  // landet eine bewusste Neu-Erstellung nicht in der Reset-Sperre.
-  post('/api/profile', { profile: getProfile(), storeEpoch: localStoreEpoch() })
+  // create:true ist das ausdrückliche Erstellen-Kennzeichen: Nur dieser
+  // Ablauf (Profil-Formular) darf serverseitig ein neues Profil anlegen
+  // (Anlage-Regel, Epoche 2). Meldet der Server einen Reset (veraltete
+  // Store-Generation), wird die alte Identität verworfen und das gerade
+  // eingegebene Profil EINMAL frisch unter der neuen Generation erneut
+  // gemeldet – so landet eine bewusste Neu-Erstellung nicht in der
+  // Reset-Sperre.
+  post('/api/profile', { profile: getProfile(), storeEpoch: localStoreEpoch(), create: true })
     .then(out => {
       if (out && out.reset) {
         noteStoreEpoch(out.storeEpoch);
@@ -1162,6 +1170,190 @@ function sfxOwnCard(cardId) { // eigene Karte sofort, State-Abgleich deduppt dan
   if (state) audioPlayedKeys.add(`${state.round}:${cardId}`);
   sfxForCard(cardId);
 }
+// ---------- Effekt-Animationen (Sonderkarten + Magier) ----------
+// Dennis: Gespielte Sonderkarten und Magier bekommen einen kurzen,
+// auffälligen Effekt über dem Tisch (ca. 1,5–2 s) – Riss saugt den
+// Stich ein, der Weltenfresser zeigt sein Maul über dem Stich,
+// Farbwechsel färbt den Trumpf-Rahmen um, und jeder Magier wirkt in
+// seiner Kartenfarbe (Rot = Feuerball, Blau = Wasser, Grün = Wald,
+// Gelb = Sand/Licht). Leichtgewichtig: nur CSS/DOM-Partikel über dem
+// Tisch, keine Assets, blockiert nichts (pointer-events: none),
+// per Tippen sofort überspringbar, und bei „Animationen reduzieren“
+// (Option oder System) bleibt alles aus.
+let fxLayer = null, fxTimers = [];
+function ensureFxLayer() {
+  if (fxLayer && fxLayer.isConnected) return fxLayer;
+  fxLayer = document.createElement('div');
+  fxLayer.id = 'fx-layer';
+  document.body.appendChild(fxLayer);
+  return fxLayer;
+}
+function clearCardFx() {
+  fxTimers.forEach(clearTimeout); fxTimers = [];
+  if (fxLayer) fxLayer.innerHTML = '';
+  document.querySelectorAll('.fx-sucked,.fx-flip').forEach(el => el.classList.remove('fx-sucked', 'fx-flip'));
+  const tb = document.querySelector('.trumpbox.fx-trump-pulse');
+  if (tb) tb.classList.remove('fx-trump-pulse');
+}
+document.addEventListener('pointerdown', () => { if (fxLayer && fxLayer.childNodes.length) clearCardFx(); }, true);
+function fxLater(fn, ms) { const t = setTimeout(fn, ms); fxTimers.push(t); return t; }
+function fxAnchor(cardId) {
+  // Anker: gespielte Karte auf dem Tisch, sonst Tischmitte.
+  if (cardId) {
+    const el = document.querySelector(`.trick-layer .seat-card[data-zoom-card="${cardId}"]`);
+    if (el) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
+  }
+  const t = document.querySelector('.table');
+  if (t) { const r = t.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
+  return { x: innerWidth / 2, y: innerHeight / 2 };
+}
+function fxEl(cls, x, y, vars) {
+  const el = document.createElement('div');
+  el.className = 'fx ' + cls;
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  if (vars) for (const [k, v] of Object.entries(vars)) el.style.setProperty(k, v);
+  ensureFxLayer().appendChild(el);
+  return el;
+}
+function fxParticles(x, y, colors, n, mode) {
+  for (let i = 0; i < n; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const dist = 40 + Math.random() * 90;
+    let dx = Math.cos(ang) * dist, dy = Math.sin(ang) * dist;
+    if (mode === 'rise') dy = -(40 + Math.random() * 110);
+    if (mode === 'fall') dy = 50 + Math.random() * 110;
+    if (mode === 'drift') { dx = (Math.random() - 0.5) * 190; dy = 30 + Math.random() * 90; }
+    const p = fxEl('fx-p fx-p-' + mode, x, y, {
+      '--dx': dx.toFixed(0) + 'px', '--dy': dy.toFixed(0) + 'px',
+      '--c': colors[i % colors.length], '--rot': (Math.random() * 260 - 130).toFixed(0) + 'deg',
+    });
+    p.style.animationDelay = (Math.random() * 0.25) + 's';
+    fxLater(() => p.remove(), 2300);
+  }
+}
+function fxFlash(x, y, color, big) {
+  const f = fxEl('fx-flash' + (big ? ' big' : ''), x, y, { '--c': color });
+  fxLater(() => f.remove(), 2100);
+}
+const SUIT_FX_COLORS = {
+  rot: ['#ff9a3c', '#ff5722', '#ffd23c', '#e0483e'],
+  blau: ['#57b6ff', '#2f7fe0', '#bfe6ff', '#4a90d9'],
+  gruen: ['#7ed957', '#3f9e4d', '#c9f2a0', '#57b24a'],
+  gelb: ['#ffd968', '#e0aa3e', '#fff2b0', '#e8c33a'],
+};
+function playCardFx(cardId, play, s) {
+  if (motionReduced() || !cardId) return;
+  const c = CARDS[cardId]; if (!c) return;
+  // Nach dem Rendern ausführen, damit die Karte auf dem Tisch liegt.
+  fxLater(() => {
+    if (!state || state.id !== (s && s.id)) return;
+    const { x, y } = fxAnchor(cardId);
+    if (c.kind === 'zauberer') {
+      // Magier in Kartenfarbe: Feuerball / Wasser / Wald / Sand-Licht.
+      const suit = c.suit, colors = SUIT_FX_COLORS[suit] || SUIT_FX_COLORS.gelb;
+      const mode = suit === 'rot' || suit === 'blau' ? 'rise' : suit === 'gruen' ? 'drift' : 'fall';
+      fxFlash(x, y, colors[0], true);
+      fxParticles(x, y, colors, suit === 'rot' ? 22 : 18, mode);
+      if (suit === 'rot') { const b = fxEl('fx-fireball', x, y); fxLater(() => b.remove(), 2100); }
+      if (suit === 'gelb') { const r = fxEl('fx-rays', x, y); fxLater(() => r.remove(), 2100); }
+      return;
+    }
+    if (c.kind !== 'special') return;
+    switch (c.special) {
+      case 'drache': { // Weltenfresser: Maul über dem Stich
+        fxFlash(x, y, '#c22e2e', true);
+        const m = fxEl('fx-maw', x, y);
+        m.innerHTML = `<img src="${cardImg('sonder-drache')}" alt="">`;
+        fxLater(() => m.remove(), 2200);
+        fxParticles(x, y, ['#ff7a4d', '#c22e2e', '#ffb03a'], 14, 'fall');
+        break;
+      }
+      case 'bombe': { // Riss: Strudel saugt die Stich-Karten ein
+        const v = fxEl('fx-vortex', x, y);
+        fxLater(() => v.remove(), 2200);
+        suckTrickCards();
+        break;
+      }
+      case 'farbwechsel': { // Trumpf-Rahmen in der neuen Farbe aufleuchten
+        const suit = play && play.choice;
+        const col = (SUIT_FX_COLORS[suit] || ['#e6c877'])[0];
+        fxFlash(x, y, col, true);
+        fxParticles(x, y, SUIT_FX_COLORS[suit] || ['#e6c877'], 14, 'rise');
+        const tb = document.querySelector('.trumpbox');
+        if (tb && suit) {
+          tb.style.setProperty('--fx-trump', (SUIT_FX_COLORS[suit] || [])[3] || '#e6c877');
+          tb.classList.add('fx-trump-pulse');
+          fxLater(() => tb.classList.remove('fx-trump-pulse'), 2000);
+        }
+        break;
+      }
+      case 'nebel': {
+        for (const cls of ['fx-fog a', 'fx-fog b']) { const f = fxEl(cls, x, y); fxLater(() => f.remove(), 2300); }
+        break;
+      }
+      case 'umkehr': {
+        const r = fxEl('fx-ring gold spin', x, y); fxLater(() => r.remove(), 2100);
+        document.querySelectorAll('.trick-layer .seat-card').forEach(el => el.classList.add('fx-flip'));
+        fxLater(() => document.querySelectorAll('.fx-flip').forEach(el => el.classList.remove('fx-flip')), 1300);
+        break;
+      }
+      case 'bannkreis': {
+        const r1 = fxEl('fx-ring gold', x, y); fxLater(() => r1.remove(), 2100);
+        const r2 = fxEl('fx-ring gold late', x, y); fxLater(() => r2.remove(), 2300);
+        fxParticles(x, y, ['#ffd968', '#e6c877', '#fff2b0'], 12, 'rise');
+        break;
+      }
+      case 'dieb': fxParticles(x, y, ['#ffd968', '#e6c877'], 12, 'drift'); fxFlash(x, y, '#e6c877'); break;
+      case 'jongleur': fxParticles(x, y, ['#e0483e', '#4a90d9', '#57b24a', '#e8c33a'], 20, 'rise'); break;
+      case 'wolke': { const v = fxEl('fx-vortex pale', x, y); fxLater(() => v.remove(), 2100); break; }
+      case 'fee': fxParticles(x, y, ['#b8ffc9', '#7ed957', '#eaffea'], 12, 'rise'); break;
+      case 'gestaltenwandler': fxFlash(x, y, '#b48ce0', true); fxParticles(x, y, ['#b48ce0', '#e6c877', '#ffffff'], 14, 'rise'); break;
+      case 'fluchweberin': {
+        fxFlash(x, y, '#8e44ad');
+        for (let i = 0; i < 3; i++) { const th = fxEl('fx-thread', x, y, { '--rot': (i * 37 - 40) + 'deg' }); fxLater(() => th.remove(), 2100); }
+        break;
+      }
+      case 'bluttrinker': fxParticles(x, y, ['#c22e2e', '#7a1020', '#ff5a4d'], 16, 'fall'); fxFlash(x, y, '#c22e2e'); break;
+      default: fxParticles(x, y, ['#e6c877', '#ffd968'], 10, 'rise');
+    }
+  }, 45);
+}
+function suckTrickCards() {
+  // Riss: alle Karten im Stich ziehen zur Tischmitte zusammen.
+  const layer = document.querySelector('.trick-layer');
+  if (!layer) return;
+  const lr = layer.getBoundingClientRect();
+  const cx = lr.left + lr.width / 2, cy = lr.top + lr.height / 2;
+  layer.querySelectorAll('.seat-card').forEach(el => {
+    const r = el.getBoundingClientRect();
+    el.style.setProperty('--sx', (cx - (r.left + r.width / 2)).toFixed(0) + 'px');
+    el.style.setProperty('--sy', (cy - (r.top + r.height / 2)).toFixed(0) + 'px');
+    el.classList.add('fx-sucked');
+  });
+  fxLater(() => layer.querySelectorAll('.fx-sucked').forEach(el => el.classList.remove('fx-sucked')), 1400);
+}
+// Wie observeAudioState, nur für Effekte: neue Stich-Karten und das
+// Stich-Ende beobachten (Riss-Einsauen läuft über das Stich-Ende).
+let fxPrev = null;
+const fxPlayedKeys = new Set();
+function observeFxState(s) {
+  if (!s || s.mySeat === null || s.mySeat === undefined) { fxPrev = null; return; }
+  if (!fxPrev || fxPrev.id !== s.id) {
+    fxPrev = { id: s.id, round: s.round, phase: s.phase };
+    (s.trick || []).forEach(p => fxPlayedKeys.add(`${s.round}:${p.cardId}`));
+    return;
+  }
+  for (const p of (s.trick || [])) {
+    const key = `${s.round}:${p.cardId}`;
+    if (!fxPlayedKeys.has(key)) { fxPlayedKeys.add(key); playCardFx(p.cardId, p, s); }
+  }
+  if (s.phase === 'trickEnd' && fxPrev.phase !== 'trickEnd'
+      && s.lastTrick && (s.lastTrick.plays || []).some(pl => (CARDS[pl.cardId] || {}).special === 'bombe')) {
+    // Der Riss hat den Stich geholt: Karten werden eingesaugt.
+    if (!motionReduced()) fxLater(() => suckTrickCards(), 45);
+  }
+  fxPrev = { id: s.id, round: s.round, phase: s.phase };
+}
 // Tasten-/Klick-Töne: signifikanter Holz-/Stein-Anschlag mit dezenter
 // Metall-/Glocken-Note, damit man den Tap klar hört. Menü (heller
 // Holzklang), Zurück (tiefer Stein, fallend), Ansage (zwei helle
@@ -1494,10 +1686,18 @@ async function heartbeat() {
     }
     const out = await post('/api/presence', presencePayload());
     noteStoreEpoch(out.storeEpoch);
-    // Server meldet einen Komplett-Reset: Die lokale Identität wurde
-    // gerade verworfen – dieser Heartbeat ist damit erledigt, das
-    // alte Profil wird nicht weiter bedient oder wieder angemeldet.
-    if (out.reset) return;
+    // Server meldet einen Komplett-Reset oder ein unbekanntes Profil:
+    // Die lokale Identität wird ausdrücklich verworfen (nicht nur bei
+    // Generationswechsel) – dieser Heartbeat ist damit erledigt, das
+    // alte Profil wird nicht weiter bedient oder wieder angemeldet,
+    // und unter „Profil“ erscheint die Erstellung. Ausnahme: Läuft
+    // gerade eine bewusste Erstellung (Formular-Speichern vor wenigen
+    // Sekunden), ist das „unbekannt“ nur ein Rennen und kein Reset.
+    if (out.reset) {
+      if (!(out.unknownProfile && Date.now() - lastProfileSaveAt < 10000))
+        wipeLocalProfileIdentity();
+      return;
+    }
     cacheOwnProgress(out.progress);
     if (out.snapshot) saveProgressBackup(out.snapshot);
     // Serverstand niedriger als die lokale Sicherung (z. B. nach
@@ -2108,7 +2308,7 @@ async function achievementsMenu() {
 async function dailyMenu() {
   const prof = getProfile();
   menuShell('📅 Tägliche Herausforderung', `
-    <p>Jeden Tag dasselbe Spiel für alle: 4 Spieler, Das Große Ritual, 8 Runden, Aufsteiger-Bots, gleiche Kartenverteilung (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung).</p>
+    <p>Jeden Tag dasselbe Spiel für alle: 4 Spieler, Das Große Ritual, 8 Runden, Aufsteiger-Bots, gleiche Kartenverteilung (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung). Es gibt jeden Tag genau eine neue Herausforderung – die vom Vortag verfällt, Nachholen geht nicht.</p>
     <button class="btn primary" id="daily-start">▶ Tages-Challenge spielen</button>
     <h3 class="menu-subheading">🏆 Tages-Rangliste</h3><div id="daily-list"><div class="hint">Lade …</div></div>
     <div class="err" id="err"></div>`);
@@ -2122,13 +2322,15 @@ async function dailyMenu() {
     } catch(e) { showErr(e); }
   };
   try {
-    const data = await api('/api/daily'); const el=$('#daily-list'); if(!el) return;
+    const data = await api('/api/daily' + (prof.id ? '?profileId=' + encodeURIComponent(prof.id) : ''));
+    const el=$('#daily-list'); if(!el) return;
     el.innerHTML = data.list.length ? `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Versuche</th></tr>
       ${data.list.map((r,i)=>`<tr class="${r.id===prof.id?'own-row':''}"><td>${i+1}</td>
       <td class="ranking-player">${avatarHtml(r.avatar,r.color,'small',r.avatarImg)}<span>${esc(displayName(r, { own:r.id===prof.id }))}</span></td>
       <td><b>${r.score}</b></td><td>${r.games}</td></tr>`).join('')}</table>`
       : '<div class="hint">Heute noch kein Ergebnis. Sei der Erste!</div>';
-    if (data.list.some(r => r.id === prof.id)) markDailyDone(berlinToday().key);
+    // Server-Status schlägt die lokale Liste: erledigt ist erledigt.
+    if (data.doneToday || data.list.some(r => r.id === prof.id)) markDailyDone(berlinToday().key);
   } catch { const el=$('#daily-list'); if(el) el.innerHTML='<div class="err">Tages-Rangliste nicht erreichbar.</div>'; }
 }
 // Freunde-Bildschirm: alle 4 s leise nachladen, damit neue Anfragen,
@@ -2235,20 +2437,19 @@ function dailyIconHtml() {
   const t = berlinToday();
   return `<span class="cal-glyph" aria-hidden="true"><span class="cal-dow" id="cal-dow">${t.dow}</span><span class="cal-day" id="cal-day">${t.day}</span></span><span class="daily-badge hidden" id="daily-open-badge"></span>`;
 }
-// Offene Tages-Challenges lokal zählen (Dennis): Tage, an denen die
-// App offen war und die Challenge nicht abgeschlossen wurde. Der
-// heutige Tag zählt als offen, bis die Challenge gespielt wurde.
+// Offene Tages-Challenge (Dennis): Es gibt jeden Tag genau EINE neue
+// Herausforderung. Die vom Vortag verfällt – kein Nachholen, kein
+// Aufsammeln. Die Badge zählt deshalb nur die heutige Challenge:
+// 1, solange sie heute noch ungespielt ist, sonst gar keine Badge.
 function dailyOpenList() { try { return JSON.parse(localStorage.getItem('wiz-daily-open') || '[]'); } catch { return []; } }
 function dailyDoneList() { try { return JSON.parse(localStorage.getItem('wiz-daily-done') || '[]'); } catch { return []; } }
 function dailyOpenCount() {
-  const done = new Set(dailyDoneList());
-  return dailyOpenList().filter(d => !done.has(d)).length;
+  return dailyDoneList().includes(berlinToday().key) ? 0 : 1;
 }
 function markDailySeen() {
   const { key } = berlinToday();
-  const open = dailyOpenList().filter(d => d <= key);
-  if (!dailyDoneList().includes(key) && !open.includes(key)) open.push(key);
-  localStorage.setItem('wiz-daily-open', JSON.stringify(open.slice(-14)));
+  // Alte Tage verfallen: Die Offen-Liste kennt nur noch heute.
+  localStorage.setItem('wiz-daily-open', JSON.stringify(dailyDoneList().includes(key) ? [] : [key]));
 }
 function markDailyDone(dateKey) {
   if (!dateKey) return;
@@ -2862,7 +3063,7 @@ const RANKING_TABS = [
 ];
 function rankingHint(tab) {
   if (tab === 'ladder') return 'Die Punktewertung startet bei 20 Punkten in Bronze 3 und zählt nur gegen andere Spieler: Sieg +6 bis +10, 2. Platz 0 bis +4, Vorletzter 0 bis −4, Letzter −6 bis −10 (je nach Spielerzahl, Gleichstand gemittelt). Ligen aufsteigend: 🥉 Bronze, 🥈 Silber, 🥇 Gold, 💎 Diamant, 🌑 Obsidian – je Liga Staffel 1 (unterste) bis 3 (oberste). Die Stufen sind entzerrt: unten kleine Abstände, nach oben größer (Bronze 10, Silber 15, Gold 20, Diamant 30, Obsidian 40 Punkte je Staffel), unten geht ein Aufstieg also schnell, oben wird es anspruchsvoll. Obsidian 3 gibt es ab 305 Punkten. Alle Stufen und Grenzen stehen im Reiter „💎 Liga-Stufen“. EP und Level stehen hinter dem Namen. Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.';
-  if (tab === 'daily') return 'Jeden Tag dasselbe Spiel für alle – dein bestes Ergebnis des Tages zählt. Als Gast spielst du ohne Wertung. Bots und Gäste stehen nicht in der Liste.';
+  if (tab === 'daily') return 'Jeden Tag gibt es genau eine neue Herausforderung, dasselbe Spiel für alle – dein bestes Ergebnis des Tages zählt. Die Challenge vom Vortag verfällt, Nachholen geht nicht. Als Gast spielst du ohne Wertung. Bots und Gäste stehen nicht in der Liste.';
   if (tab === 'leagues') return 'Deine aktuelle Stufe ist oben an deinem Stand und in der Liste markiert. Aufstieg und Abstieg werden am Spielende in der Punkte-Tabelle angezeigt.';
   return 'Bot-Punkte gibt es für gewonnene Spiele (Platz 1): 100 Basis + 20 je Spieler über 3 + 5 je Runde + Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100, Erzmagier 150) + Vorsprung-Bonus bis 50. Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.';
 }
@@ -2911,8 +3112,9 @@ async function rankingMenu(tab) {
   }
   if (tab === 'daily') {
     try {
-      const daily = await api('/api/daily');
+      const daily = await api('/api/daily' + (me.id ? '?profileId=' + encodeURIComponent(me.id) : ''));
       if (!document.body.contains(el)) return;
+      if (daily.doneToday) markDailyDone(berlinToday().key);
       el.innerHTML = daily.list.length ? `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Versuche</th></tr>
         ${daily.list.map((r,i)=>`<tr class="${r.id===me.id?'own-row':''}"><td>${i+1}</td>
         <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small', r.avatarImg)}<span>${esc(displayName(r, { own:r.id===me.id }))}${leagueBadge(r)}</span></td>
@@ -3453,7 +3655,7 @@ function startPolling() {
       // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
       if (!eventsReady) { eventsReady = true; for (const ev of s.events) shownEvents.add(ev.id); }
       else queueEvents(s);
-      if (s.version !== lastVersion) { lastVersion = s.version; state = s; observeAudioState(s); if (s.paused) freezeToast(); render(); }
+      if (s.version !== lastVersion) { lastVersion = s.version; state = s; observeAudioState(s); observeFxState(s); if (s.paused) freezeToast(); render(); }
       else state = s;
       pumpToast();
     } catch (e) {
@@ -3533,7 +3735,7 @@ async function act(body) {
     if (actTable !== tableId || s.version < lastVersion) return;
     if (followRematch(s)) return; // Revanche startet – an den neuen Tisch wechseln
     state = s; lastVersion = state.version; queueEvents(state);
-    observeAudioState(state); if (state.paused) freezeToast(); render(); pumpToast();
+    observeAudioState(state); observeFxState(state); if (state.paused) freezeToast(); render(); pumpToast();
   } catch (e) { if (actTable === tableId) showErr(e); }
 }
 // Spiel verlassen: Der Platz wird auch beim Server freigegeben
@@ -3548,7 +3750,7 @@ function leaveGame(ask = true) {
     clearSeat(tableId);
     tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
     shownEvents.clear(); toastQueue = []; toastBusy = false; clearTimeout(toastTimer);
-    audioPrev = null; audioPlayedKeys.clear();
+    audioPrev = null; audioPlayedKeys.clear(); fxPrev = null; fxPlayedKeys.clear(); clearCardFx();
     $('#toast').classList.add('hidden'); closeModal();
     history.replaceState({ shadowtrickGuard:true }, '', '/');
     home(); // Beenden führt ins Hauptmenü zurück (Intro nur beim ersten Laden)

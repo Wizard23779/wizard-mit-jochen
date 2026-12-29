@@ -34,7 +34,16 @@ const LADDER_VERSION = 3;
 // So können weder Server-Backups noch Handy-Sicherungen den
 // zurückgesetzten Stand still wiederherstellen. Für einen künftigen
 // erneuten Komplett-Reset einfach diese Zahl erhöhen.
-const STORE_EPOCH = 1;
+// Epoche 2 (29.12.2026, zweiter Reset): Nach dem ersten Reset (Epoche 1)
+// hatte ein alter Client Dennis' Identität per Heartbeat ohne
+// Epochen-Angabe still wieder angelegt (leere Hülle mit frischen
+// Werten). Darum: Epoche erhöht (der Epoche-1-Stand wird beim Start
+// archiviert und geleert) UND die Anlage-Regel verschärft – ein Profil
+// entsteht nur noch über den ausdrücklichen Profil-Erstellen-Ablauf
+// bzw. einen Snapshot der laufenden Generation, nie mehr über
+// Heartbeat/Presence/Abfragen (siehe server.js und weiter unten bei
+// recordGame/recordDaily/evaluateAchievements).
+const STORE_EPOCH = 2;
 const LADDER_DELTAS = {
   3: [6, 0, -6],
   4: [7, 2, -2, -7],
@@ -524,7 +533,10 @@ function unlock(prof, id, out, details) {
 }
 function evaluateAchievements(store, t, opts = {}) {
   ensureStore(store);
-  const humans = (t.players || []).filter(p => p.claimed && !p.isBot && p.profileId);
+  // Nur Profile werten, die es im Store schon gibt: Ein Spielende darf
+  // kein Profil (wieder) anlegen – Profile entstehen nur über den
+  // ausdrücklichen Erstellen-Ablauf (Komplett-Reset-Härtung, Epoche 2).
+  const humans = (t.players || []).filter(p => p.claimed && !p.isBot && p.profileId && store.players[p.profileId]);
   const scores = t.players.map(p=>p.score||0); const top = Math.max(...scores);
   const result = [];
   for (const p of humans) {
@@ -584,11 +596,35 @@ function evaluateAchievements(store, t, opts = {}) {
   }
   return result;
 }
-function recordDaily(store, t) {
+// Tages-Challenge (Dennis): Es gibt jeden Tag genau EINE neue
+// Herausforderung. Die vom Vortag verfällt – kein Nachholen, kein
+// Aufsammeln offener Challenges. Der Server hält deshalb nur den
+// laufenden Tag vor und wertet Ergebnisse nur für ihn.
+function berlinDateKey(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone:'Europe/Berlin', year:'numeric', month:'2-digit', day:'2-digit' }).format(now);
+}
+function pruneDaily(store, keepDate) {
+  ensureStore(store);
+  let changed = false;
+  for (const d of Object.keys(store.daily)) if (d !== keepDate) { delete store.daily[d]; changed = true; }
+  return changed;
+}
+function dailyStatus(store, date, profileId) {
+  ensureStore(store);
+  const entry = profileId ? (store.daily[date] || {})[profileId] : null;
+  return { date, open: !entry, done: !!entry, score: entry ? entry.score : null, games: entry ? (entry.games || 1) : 0 };
+}
+function recordDaily(store, t, refDate) {
   ensureStore(store);
   if (!t.daily || !t.dailyDate || t.phase !== 'gameEnd') return null;
+  // Verfall: Nur der laufende Tag zählt. Ein Spiel, das über
+  // Mitternacht endet, holt die Challenge von gestern nicht nach.
+  const today = refDate || berlinDateKey();
+  if (t.dailyDate !== today) return null;
+  pruneDaily(store, today);
   if (store.countedGames['daily:'+t.id]) return null;
-  const humans = (t.players||[]).filter(p=>p.claimed && !p.isBot && p.profileId);
+  // Wie bei recordGame: nur bereits vorhandene Profile werten.
+  const humans = (t.players||[]).filter(p=>p.claimed && !p.isBot && p.profileId && store.players[p.profileId]);
   if (!humans.length) return null;
   const day = store.daily[t.dailyDate] || (store.daily[t.dailyDate] = {});
   const awards = [];
@@ -604,6 +640,7 @@ function recordDaily(store, t) {
 }
 function dailyLeaderboard(store, date) {
   ensureStore(store);
+  pruneDaily(store, date); // nur der abgefragte (laufende) Tag bleibt
   const day = store.daily[date] || {};
   return { date, list:Object.values(day).map(e=>{ const p=store.players[e.profileId]||{};
     const progress = progressForXp(p.xp || 0);
@@ -936,10 +973,12 @@ function sendDm(store, profile, friendId, text, now = Date.now()) {
 // EP gibt es für Teilnahme, Platzierung, genaue Ansagen und Online/Tages-
 // Bonus; Erfolge geben zusätzlich ACHIEVEMENT_XP. Ladder nur gegen andere
 // Menschen, Gäste/Bots bekommen keine EP/Ladder.
-function recordGame(store, t) {
+function recordGame(store, t, refDate) {
   ensureStore(store);
   if (!store || !t || t.tutorial || t.phase !== 'gameEnd') return null;
-  const humans = (t.players || []).filter(p => p.claimed && !p.isBot && p.profileId);
+  // Wie bei evaluateAchievements: nur bereits vorhandene Profile
+  // werten – ein Spielende legt kein Profil (wieder) an.
+  const humans = (t.players || []).filter(p => p.claimed && !p.isBot && p.profileId && store.players[p.profileId]);
   if (!humans.length) return null;
   const placeMap = placements(t);
   const awardProgress = p => {
@@ -953,16 +992,26 @@ function recordGame(store, t) {
       levelBefore:xp.levelBefore, levelAfter:xp.levelAfter, levelUp:xp.levelUp, ladder };
   };
   if (t.daily) {
-    const dailyAward = recordDaily(store, t);
-    if (!dailyAward) return null;
-    for (const award of dailyAward.awards) {
-      const p = humans.find(x => x.seat === award.seat);
-      if (p) Object.assign(award, awardProgress(p), { won:placeMap[p.seat].place === 1 });
-      delete award.prof;
+    const dailyAward = recordDaily(store, t, refDate);
+    if (dailyAward) {
+      for (const award of dailyAward.awards) {
+        const p = humans.find(x => x.seat === award.seat);
+        if (p) Object.assign(award, awardProgress(p), { won:placeMap[p.seat].place === 1 });
+        delete award.prof;
+      }
+      const achievements = evaluateAchievements(store, t);
+      return { category:'daily', categoryLabel:'Tägliche Herausforderung', points:0,
+        awards:dailyAward.awards, dailyAward, achievements };
     }
-    const achievements = evaluateAchievements(store, t);
-    return { category:'daily', categoryLabel:'Tägliche Herausforderung', points:0,
-      awards:dailyAward.awards, dailyAward, achievements };
+    // Challenge verfallen: Das Spiel wurde noch zur Challenge von
+    // gestern gestartet, endet aber erst heute. Kein Nachholen – es
+    // zählt nicht mehr als Tages-Ergebnis, wird aber wie ein normales
+    // Bot-Spiel gewertet (EP/Erfolge), statt ganz unter den Tisch zu
+    // fallen. Ist das Datum dagegen heute, war das Spiel nur schon
+    // gewertet (Doppel-Schutz in recordDaily) → nichts tun.
+    const today = refDate || berlinDateKey();
+    if (t.dailyDate === today) return null;
+    t = Object.assign({}, t, { daily:false, dailyExpired:true });
   }
   if (store.countedGames[t.id]) return null;
   const category = categoryOf(t);
@@ -1056,4 +1105,4 @@ function leaderboard(store, profileId = '') {
   }
   return result;
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES };

@@ -64,7 +64,7 @@ const DB = require('../db');
     players: { [store.id]: { id: store.id, name: store.name, xp: store.xp,
       categories: {}, achievements: {}, counters: {},
       ladder: { points: 20, games: 0, wins: 0, seconds: 0, lasts: 0, bestPlace: null } } },
-    countedGames: {}, storeEpoch: 1,
+    countedGames: {}, storeEpoch: require('../ranking').STORE_EPOCH,
   });
   fs.writeFileSync(rankingFile, fileStore({ id: 'file-profil', name: 'Datei', xp: 250 }));
 
@@ -92,7 +92,7 @@ const DB = require('../db');
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
     const d = await r.json(); assert.ok(r.ok, JSON.stringify(d)); return d;
   };
-  await post1('/api/profile', { profile: { id: 'db-profil', name: 'Datenbank' } });
+  await post1('/api/profile', { create: true, profile: { id: 'db-profil', name: 'Datenbank' } });
   await server1._flushDb();
   const inDb = JSON.parse(backing2.get('ranking'));
   assert.ok(inDb.players['db-profil'], 'Neues Profil landet in der DB');
@@ -151,20 +151,23 @@ const DB = require('../db');
   assert.strictEqual(await server4._dbReady(), true, 'Reset-Start erfolgreich');
   assert.deepStrictEqual(Object.keys(server4._ranking().players), [],
     'Alter Store wurde nicht zurückgesetzt');
-  const archiv = JSON.parse(backing3.get('ranking-prereset-2026-12-29'));
+  // Archiv-Key trägt die verworfene Generation (hier: keine Angabe im
+  // alten Stand → „unbekannt“), damit spätere Resets frühere Archive
+  // nicht überschreiben.
+  const archiv = JSON.parse(backing3.get('ranking-prereset-2026-12-29-epochunbekannt'));
   assert.strictEqual(archiv.players['alt-profil'].xp, 999,
     'Notfall-Sicherung des alten Stands fehlt');
   const frisch = JSON.parse(backing3.get('ranking'));
   assert.deepStrictEqual(Object.keys(frisch.players), [],
     'DB-Stand nach Reset nicht leer');
-  assert.strictEqual(frisch.storeEpoch, 1, 'Neuer Store ohne aktuelle Generation');
+  assert.strictEqual(frisch.storeEpoch, require('../ranking').STORE_EPOCH, 'Neuer Store ohne aktuelle Generation');
   // Zweiter Start mit derselben DB: bleibt leer, Archiv bleibt liegen.
   delete require.cache[require.resolve('../server')];
   const server5 = require('../server');
   assert.strictEqual(await server5._dbReady(), true, 'Start nach Reset erfolgreich');
   assert.deepStrictEqual(Object.keys(server5._ranking().players), [],
     'Reset bleibt nicht leer');
-  assert.ok(backing3.has('ranking-prereset-2026-12-29'), 'Archiv nach Neustart weg');
+  assert.ok(backing3.has('ranking-prereset-2026-12-29-epochunbekannt'), 'Archiv nach Neustart weg');
 
   DB._setDriverForTest(undefined);
   delete process.env.DATABASE_URL;

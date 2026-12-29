@@ -8,8 +8,8 @@ const server=require('../server');
  const post=async(p,b)=>{const r=await fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const d=await r.json();assert.ok(r.ok,JSON.stringify(d));return d;};
  const get=async p=>{const r=await fetch(base+p);assert.ok(r.ok);return r.json();};
  const prof={id:'p-http-1',name:'Dennis',avatar:'rot-zauberer',title:'Schattenwanderer',color:'#e6c877',cardBack:'standard'};
- await post('/api/profile',{profile:prof});
- await post('/api/profile',{profile:{...prof,id:'p-http-2',name:'Sophia'}});
+ await post('/api/profile',{create:true,profile:prof});
+ await post('/api/profile',{create:true,profile:{...prof,id:'p-http-2',name:'Sophia'}});
  await post('/api/presence',{profile:{...prof,id:'p-http-2',name:'Sophia'},sessionId:'sophia-main',deviceId:'sophia-device',presenceVersion:2,active:true,screen:'main'});
  let friends=await post('/api/friends',{profile:prof,friendId:'p-http-2',action:'add'});
  // Anfrage allein macht noch keine Freundschaft:
@@ -109,6 +109,11 @@ const server=require('../server');
  assert.strictEqual(ach.achievementXp,50);
  assert.strictEqual(ach.progress.level,1);
  const day=await get('/api/daily'); assert.ok(day.date);
+ // Genau eine offene Challenge pro Tag: Solange heute ungespielt,
+ // meldet der Server die heutige Challenge als offen (Badge = 1).
+ const dayMine=await get('/api/daily?profileId=p-http-1');
+ assert.strictEqual(dayMine.open,true,'Heutige Challenge muss offen sein, solange ungespielt');
+ assert.strictEqual(dayMine.doneToday,false,'Heutige Challenge fälschlich als erledigt gemeldet');
  // Ein-Spiel-Regel: Dennis verlässt das Tages-Spiel bewusst (Platz wird
  // frei, Tisch ohne Menschen löst sich auf) – sonst dürfte er gleich
  // kein neues Spiel erstellen.
@@ -154,7 +159,7 @@ const server=require('../server');
  // Fortschritts-Backup über HTTP: Snapshot wiederherstellen (Server
  // hätte seine Datei verloren), danach steht der Fortschritt wieder.
  // Falsche Profil-ID wird abgelehnt, Mail-Kopplung ist vorbereitet.
- const snap={v:1,epoch:1,id:'p-http-1',name:'Dennis',avatar:'rot-zauberer',title:'Schattenwanderer',color:'#e6c877',cardBack:'standard',
+ const snap={v:1,epoch:require('../ranking').STORE_EPOCH,id:'p-http-1',name:'Dennis',avatar:'rot-zauberer',title:'Schattenwanderer',color:'#e6c877',cardBack:'standard',
    xp:250,ladder:{points:45,games:3,wins:1,seconds:0,lasts:0,bestPlace:2},
    categories:{'bots-schatten':{points:300,games:2,wins:1,streak:1,bestStreak:1,lossStreak:0,bestLossStreak:0}},
    achievements:{'first-win':123456},counters:{exactRounds:7,exactCountedGames:{}}};
@@ -175,7 +180,7 @@ const server=require('../server');
  const altResp=await post('/api/profile/restore',{profile:profAlt,snapshot:{...snap,id:'p-http-alt',name:'Altlast',epoch:0}});
  assert.strictEqual(altResp.reset,true,'Alter Snapshot nicht als Reset erkannt');
  assert.strictEqual(altResp.progress.xp,0,'Alter Snapshot hat Fortschritt eingespielt');
- assert.strictEqual(altResp.storeEpoch,1,'Aktuelle Store-Generation fehlt in der Antwort');
+ assert.strictEqual(altResp.storeEpoch,require('../ranking').STORE_EPOCH,'Aktuelle Store-Generation fehlt in der Antwort');
  const altBoard=await get('/api/ranking?profileId=p-http-alt');
  assert.strictEqual(altBoard.profile,undefined,'Alter Snapshot legt das Profil als Hülle wieder an');
  // Freischalt-Overlays exakt EINMAL (Dennis): Der per Snapshot
@@ -210,7 +215,7 @@ const server=require('../server');
  // Private Nachrichten über HTTP: Freund adden (wie aus „Alle
  // Profile“), Nachricht schreiben, nur Empfänger sieht sie, Invite
  // aus der Freundes-/Profil-Liste heraus funktioniert weiter.
- await post('/api/profile',{profile:{...prof,id:'p-http-3',name:'Dritter'}});
+ await post('/api/profile',{create:true,profile:{...prof,id:'p-http-3',name:'Dritter'}});
  const dmBad=await fetch(base+'/api/dm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:{...prof,id:'p-http-3',name:'Dritter'},friendId:'p-http-1',text:'Ich bin kein Freund'})});
  assert.strictEqual(dmBad.status,400,'DM ohne Freundschaft nicht abgelehnt');
  const dmMsg=await post('/api/dm',{profile:prof,friendId:'p-http-2',text:'Privat: Morgen 19 Uhr?'});
@@ -297,7 +302,7 @@ const server=require('../server');
  // die wartende Lobby an die Setup-Ansicht zurück (existing) und der
  // Client steigt mit dem gespeicherten Token wieder ein.
  const rp={...prof,id:'p-http-10',name:'Rueckkehr'};
- await post('/api/profile',{profile:rp});
+ await post('/api/profile',{create:true,profile:rp});
  const rt1=await post('/api/tables',{name:'Rueckkehr',profile:rp,playerCount:4,rounds:5,mode:'basis'});
  const rtBack=await post('/api/tables',{name:'Rueckkehr',profile:rp,playerCount:4,rounds:5,mode:'basis',rejoinLobby:true});
  assert.strictEqual(rtBack.existing,true,'Wartende Lobby wird der Setup-Ansicht nicht als Wiedereinstieg gemeldet');
@@ -319,8 +324,8 @@ const server=require('../server');
  // „Spiel erstellen“ heißen, sondern übernimmt die geänderten
  // Einstellungen in die BESTEHENDE Lobby – beigetretene Spieler bleiben
  // am Tisch und sehen die neuen Werte.
- const sp1={...prof,id:'p-http-11',name:'Steller'}; await post('/api/profile',{profile:sp1});
- const sp2={...prof,id:'p-http-12',name:'Mitspielerin'}; await post('/api/profile',{profile:sp2});
+ const sp1={...prof,id:'p-http-11',name:'Steller'}; await post('/api/profile',{create:true,profile:sp1});
+ const sp2={...prof,id:'p-http-12',name:'Mitspielerin'}; await post('/api/profile',{create:true,profile:sp2});
  const st=await post('/api/tables',{name:'Steller',profile:sp1,playerCount:4,rounds:5,mode:'basis'});
  const sj=await post(`/api/tables/${st.tableId}/join`,{name:'Mitspielerin',profile:sp2});
  // Nur der Gastgeber darf ändern:
@@ -341,10 +346,10 @@ const server=require('../server');
  assert.strictEqual(sv.totalRounds,8,'Mitspielerin sieht die neue Rundenzahl nicht in der Lobby');
  assert.strictEqual(sv.hostSeat,0,'Gastgeber wechselt durch die Einstellungsänderung');
  // Spielerzahl schrumpfen geht nur bis zur Zahl der Beigetretenen:
- await post('/api/profile',{profile:{...prof,id:'p-http-13',name:'VollHost'}});
+ await post('/api/profile',{create:true,profile:{...prof,id:'p-http-13',name:'VollHost'}});
  const voll=await post('/api/tables',{name:'VollHost',profile:{...prof,id:'p-http-13',name:'VollHost'},playerCount:4,rounds:5,mode:'basis'});
  for (const [i,pid] of ['p-http-14','p-http-15','p-http-16'].entries()) {
-   await post('/api/profile',{profile:{...prof,id:pid,name:'Voll'+i}});
+   await post('/api/profile',{create:true,profile:{...prof,id:pid,name:'Voll'+i}});
    await post(`/api/tables/${voll.tableId}/join`,{name:'Voll'+i,profile:{...prof,id:pid,name:'Voll'+i}});
  }
  const zuKlein=await fetch(base+`/api/tables/${voll.tableId}/settings`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:voll.token,playerCount:3,rounds:5,mode:'basis'})});

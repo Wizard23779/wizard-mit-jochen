@@ -137,7 +137,10 @@ console.log('OK Dev: Seite existiert, kein Einstieg/Link in der normalen App');
 
   // Wertungs-Sperre: Selbst wenn an einem Dev-Tisch ein Profil säße,
   // darf nichts in Rangliste/Liga/EP/Erfolge geschrieben werden.
+  // Das Profil wird vorher regulär angelegt (Erstellen-Ablauf) – die
+  // Wertung selbst legt seit Epoche 2 keine Profile mehr an.
   const ranking = server._ranking();
+  require('../ranking').upsertProfile(ranking, { id: 'dev-test-profil', name: 'Dev' });
   const before = JSON.stringify({ players: ranking.players, counted: ranking.countedGames });
   const dt = E.createTable({ dev: true, playerCount: 3, totalRounds: 1, mode: 'basis' });
   dt.phase = 'gameEnd';
@@ -145,13 +148,13 @@ console.log('OK Dev: Seite existiert, kein Einstieg/Link in der normalen App');
   assert.strictEqual(server._maybeRecordRanking(dt), null, 'Dev-Spiel wurde gewertet');
   assert.strictEqual(JSON.stringify({ players: ranking.players, counted: ranking.countedGames }), before,
     'Dev-Spiel hat den Ranglisten-Store verändert');
-  assert.ok(!ranking.players['dev-test-profil'], 'Dev-Profil in der Rangliste aufgetaucht');
+  assert.strictEqual(ranking.players['dev-test-profil'].xp, 0, 'Dev-Spiel hat EP geschrieben');
   // Kontrolle: Derselbe Tisch OHNE Dev-Kennzeichen wird ganz normal gewertet.
   const nt = E.createTable({ playerCount: 3, totalRounds: 1, mode: 'basis' });
   nt.phase = 'gameEnd';
   nt.players[0].profileId = 'dev-test-profil'; nt.players[0].claimed = true; nt.players[0].score = 30;
   server._maybeRecordRanking(nt);
-  assert.ok(ranking.players['dev-test-profil'], 'Kontrolle fehlgeschlagen: normales Spiel muss werten');
+  assert.ok(ranking.players['dev-test-profil'].xp > 0, 'Kontrolle fehlgeschlagen: normales Spiel muss werten');
   console.log('OK Dev: keine Rangliste/Liga/EP/Erfolge aus Dev-Spielen (Kontrolle wertet normal)');
 
   server.close();

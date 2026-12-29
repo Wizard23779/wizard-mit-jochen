@@ -111,10 +111,12 @@ const RANKING_FILE = process.env.SHADOWTRICK_RANKING_FILE
 // Komplett-Reset (Dennis, 29.12.2026): Vor dem Zurücksetzen auf die
 // neue Store-Generation (siehe STORE_EPOCH in ranking.js) wird der
 // alte Stand einmalig als Notfall-Sicherung abgelegt – in der DB
-// unter diesem Key bzw. als Datei neben der Ranking-Datei. Sie wird
-// NICHT wieder eingespielt, solange Dennis es nicht ausdrücklich sagt.
-const PRERESET_ARCHIVE_KEY = 'ranking-prereset-2026-12-29';
-const PRERESET_ARCHIVE_FILE = RANKING_FILE ? RANKING_FILE + '.prereset-2026-12-29' : null;
+// unter einem Key bzw. als Datei neben der Ranking-Datei, jeweils mit
+// der verworfenen Generation im Namen, damit ein späterer Reset das
+// Archiv eines früheren Resets nicht überschreibt. Sie wird NICHT
+// wieder eingespielt, solange Dennis es nicht ausdrücklich sagt.
+const preresetArchiveKey = oldEpoch => 'ranking-prereset-2026-12-29-epoch' + (oldEpoch ?? 'unbekannt');
+const preresetArchiveFile = oldEpoch => RANKING_FILE ? RANKING_FILE + '.prereset-2026-12-29-epoch' + (oldEpoch ?? 'unbekannt') : null;
 let ranking = R.emptyStore();
 function loadRanking() {
   if (!RANKING_FILE) return;
@@ -124,11 +126,12 @@ function loadRanking() {
       if (!fs.existsSync(file)) continue;
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (!data || !data.players || !data.countedGames) continue;
+      const archiveFile = preresetArchiveFile(data.storeEpoch);
       if (data.storeEpoch !== R.STORE_EPOCH && Object.keys(data.players).length
-          && PRERESET_ARCHIVE_FILE && !fs.existsSync(PRERESET_ARCHIVE_FILE)) {
+          && archiveFile && !fs.existsSync(archiveFile)) {
         // Notfall-Sicherung des alten Stands, bevor ensureStore ihn
         // wegen der alten Store-Generation verwirft.
-        try { fs.copyFileSync(file, PRERESET_ARCHIVE_FILE); } catch {}
+        try { fs.copyFileSync(file, archiveFile); } catch {}
       }
       if (Object.keys(data.players).length) {
         ranking = R.ensureStore(data);
@@ -226,7 +229,7 @@ async function initDb() {
       // mit dem frischen (bereits generationsbereinigten) Speicherstand
       // neu starten und ihn sofort führend in die DB schreiben – so
       // bleibt der Neustart leer, auch über weitere Deploys hinweg.
-      try { await rankingDb.saveDoc(PRERESET_ARCHIVE_KEY, doc); }
+      try { await rankingDb.saveDoc(preresetArchiveKey(doc.storeEpoch), doc); }
       catch (e) { console.error('Notfall-Sicherung vor dem Reset fehlgeschlagen:', e.message); }
       if (ranking.storeEpoch !== R.STORE_EPOCH) ranking = R.emptyStore();
       dbActive = true;
@@ -437,7 +440,7 @@ function maybeRecordRanking(t) {
   // Rangliste, keine Liga-Punkte, keine EP, keine Erfolge.
   if (t.dev) return null;
   recordSeries(t);
-  const award = R.recordGame(ranking, t);
+  const award = R.recordGame(ranking, t, berlinDateKey());
   if (award) {
     t.rankingAward = award;
     if (award.dailyAward) t.dailyAward = award.dailyAward;
@@ -452,10 +455,21 @@ function maybeRecordRanking(t) {
 // Identität von vor dem Reset. Solche Anfragen dürfen das alte
 // Profil NICHT still wieder anlegen (kein Upsert) – der Client
 // verwirft die Identität und der Spieler erstellt bewusst ein
-// neues Profil. Ohne Epochen-Angabe (null) gilt der bisherige
-// Weg (neue/legacy Clients ohne gespeicherte Generation).
+// neues Profil.
+// Verschärfung (Epoche 2): Die Epochen-Angabe allein reicht nicht –
+// nach dem ersten Reset legte ein alter Client Dennis' Profil per
+// Heartbeat OHNE Epochen-Angabe still wieder an. Darum gilt jetzt
+// unabhängig von der Generation: Ein Profil entsteht NUR über den
+// ausdrücklichen Profil-Erstellen-Ablauf (POST /api/profile mit
+// create:true aus dem Profil-Formular) oder über einen Fortschritts-
+// Snapshot der laufenden Generation (Restore). Heartbeat/Presence,
+// Freunde, Chat, DMs und Mail-Kopplung dürfen unbekannte Profil-IDs
+// NICHT anlegen – sie antworten stattdessen mit dem Reset-Signal,
+// worauf der Client seine lokale Identität verwirft.
 const staleClientEpoch = b => !!b && b.storeEpoch !== null && b.storeEpoch !== undefined
   && Number.isFinite(Number(b.storeEpoch)) && Number(b.storeEpoch) !== R.STORE_EPOCH;
+const profileKnown = id => !!(id && ranking.players[id]);
+const resetSignal = extra => ({ ok: true, reset: true, storeEpoch: R.STORE_EPOCH, ...(extra || {}) });
 function cloneForRematch(old, requesterSeat, nextSeries) {
   const host = old.players[requesterSeat];
   const series = nextSeries && old.series && !old.series.finished
@@ -1098,9 +1112,16 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { ok: true, reset: true, storeEpoch: R.STORE_EPOCH });
         const prof = E.normalizeProfile(b.profile, b.name);
         if (!prof.profileId) return json(res, 400, { error: 'Profil-ID fehlt.' });
+        // Anlage-Regel (Epoche 2): Ein NEUES Profil entsteht hier nur
+        // mit dem ausdrücklichen Erstellen-Kennzeichen aus dem
+        // Profil-Formular (create:true). Ohne das Kennzeichen werden
+        // nur bereits vorhandene Profile aktualisiert; eine unbekannte
+        // ID bekommt das Reset-Signal statt einer leeren Hülle.
+        if (!profileKnown(prof.profileId) && b.create !== true)
+          return json(res, 200, resetSignal({ unknownProfile: true }));
         R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack });
         saveRanking();
-        return json(res, 200, { ok: true });
+        return json(res, 200, { ok: true, storeEpoch: R.STORE_EPOCH });
       }
       // Fortschritts-Wiederherstellung: Client schickt seinen lokal
       // gesicherten Snapshot (localStorage), Server führt ihn mit dem
@@ -1146,14 +1167,26 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         const prof = E.normalizeProfile(b.profile, b.name);
         if (!prof.profileId) return json(res, 400, { error: 'Profil-ID fehlt.' });
+        // Anlage-Regel (Epoche 2): Mail-Kopplung setzt ein vorhandenes
+        // Profil voraus und legt keines an.
+        if (!profileKnown(prof.profileId))
+          return json(res, 200, resetSignal({ unknownProfile: true }));
         R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack });
         const out = R.linkEmail(ranking, prof.profileId, b.email);
         if (!out.ok) return json(res, 400, { error: out.error });
         saveRanking();
         return json(res, 200, { ok: true, email: out.email, linkedAt: out.linkedAt });
       }
-      if (req.method === 'GET' && parts[1] === 'daily' && parts.length === 2)
-        return json(res, 200, R.dailyLeaderboard(ranking, berlinDateKey()));
+      if (req.method === 'GET' && parts[1] === 'daily' && parts.length === 2) {
+        // Genau EINE offene Challenge: die von heute. Alte Tage sind
+        // verfallen und werden weggeräumt; der Status sagt dem Client,
+        // ob die heutige Challenge für dieses Profil noch offen ist.
+        const date = berlinDateKey();
+        if (R.pruneDaily(ranking, date)) saveRanking();
+        const board = R.dailyLeaderboard(ranking, date);
+        const status = R.dailyStatus(ranking, date, url.searchParams.get('profileId') || '');
+        return json(res, 200, { ...board, open: status.open, doneToday: status.done, myScore: status.score, myGames: status.games });
+      }
       if (req.method === 'GET' && parts[1] === 'achievements' && parts.length === 2)
         return json(res, 200, R.achievementsFor(ranking, url.searchParams.get('profileId') || ''));
       // Freischalt-Overlays: Gesehen-Status pro Profil serverseitig
@@ -1188,6 +1221,14 @@ const server = http.createServer(async (req, res) => {
           notePresence({ sessionId, deviceId, profileId:'' });
           return json(res, 200, { ok:true, guest:true, invites:[] });
         }
+        // Anlage-Regel (Epoche 2): Der Heartbeat legt KEIN Profil an.
+        // Unbekannte Profil-ID (z. B. Identität von vor dem Reset,
+        // egal ob mit, ohne oder mit veralteter Epochen-Angabe) →
+        // Reset-Signal statt leerer Hülle; der Client verwirft seine
+        // lokale Identität und bietet die Profil-Erstellung an.
+        // Genau hier kam Dennis' Profil nach dem ersten Reset zurück.
+        if (!profileKnown(prof.profileId))
+          return json(res, 200, resetSignal({ unknownProfile: true, invites: [] }));
         if (active) notePresence({ sessionId, deviceId, profileId:prof.profileId });
         const out = R.heartbeat(ranking, { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack }, Date.now(), { presence:active });
         // Einladungen nur für noch lebende Lobbys ausliefern (Geister-Spiele
@@ -1208,6 +1249,10 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
         if (!prof.profileId)
           return json(res, 403, { error:'Nur mit Profil kannst du im Lobby-Chat schreiben. Als Gast kannst du mitlesen.' });
+        // Anlage-Regel (Epoche 2): Schreiben setzt ein vorhandenes
+        // Profil voraus – der Chat legt keines (wieder) an.
+        if (!profileKnown(prof.profileId))
+          return json(res, 403, { error:'Profil unbekannt – bitte erst ein neues Profil erstellen.' });
         const message = R.addChatMessage(ranking,
           { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack },
           b.text);
@@ -1231,6 +1276,9 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
         if (!prof.profileId)
           return json(res, 403, { error: 'Nur mit Profil kannst du privat schreiben.' });
+        // Anlage-Regel (Epoche 2): wie beim Chat kein Anlegen per DM.
+        if (!profileKnown(prof.profileId))
+          return json(res, 403, { error: 'Profil unbekannt – bitte erst ein neues Profil erstellen.' });
         try {
           const message = R.sendDm(ranking,
             { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack },
@@ -1251,6 +1299,10 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && parts[1] === 'friends' && parts.length === 2) {
         const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
         if (!prof.profileId) return json(res, 400, { error:'Profil-ID fehlt.' });
+        // Anlage-Regel (Epoche 2): Freunde-Aktionen setzen ein
+        // vorhandenes Profil voraus und legen keines (wieder) an.
+        if (!profileKnown(prof.profileId))
+          return json(res, 400, { error:'Profil unbekannt – bitte erst ein neues Profil erstellen.' });
         R.upsertProfile(ranking, { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack });
         if (b.action === 'invite') {
           const inv = R.addInvite(ranking, prof.profileId, b.friendId, b.tableId);

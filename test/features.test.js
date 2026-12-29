@@ -45,16 +45,40 @@ assert.strictEqual(dailyHands('x').rounds, 8);
 {
   const store = R.emptyStore();
   const t = E.createTable({ daily:true, dailyDate:'2026-12-28', seed:'s', profile:{id:'p1',name:'Dennis'} });
+  R.upsertProfile(store, { id:'p1', name:'Dennis' }); // Profil entsteht im Erstellen-Ablauf, nicht durch die Wertung
   E.startGame(t); t.phase='gameEnd';
   t.players[0].score=120; t.players[0].stats.maxExactBid=10; t.players[0].stats.bombeLast=true;
-  const award = R.recordGame(store, t);
+  const award = R.recordGame(store, t, '2026-12-28');
   assert.ok(award.dailyAward);
   assert.strictEqual(R.dailyLeaderboard(store,'2026-12-28').list[0].score, 120);
   const ach = R.achievementsFor(store,'p1');
   assert.ok(ach.achievements.find(a=>a.id==='exact-10').unlocked);
   assert.ok(ach.achievements.find(a=>a.id==='daily-win').unlocked);
   assert.ok(ach.unlockedCardBacks.includes('phoenix'));
-  assert.strictEqual(R.recordGame(store,t), null); // keine Doppelwertung
+  assert.strictEqual(R.recordGame(store,t,'2026-12-28'), null); // keine Doppelwertung
+  // Genau EINE offene Challenge pro Tag (Dennis): Die vom Vortag
+  // verfällt – kein Nachholen, kein Aufsammeln.
+  {
+    const s2 = R.emptyStore();
+    R.upsertProfile(s2, { id:'p1', name:'Dennis' });
+    s2.daily['2026-12-27'] = { p1:{ profileId:'p1', score:50, games:1, at:1 } };
+    const board2 = R.dailyLeaderboard(s2, '2026-12-28');
+    assert.deepStrictEqual(board2.list, [], 'Tages-Rangliste zeigt nur den laufenden Tag');
+    assert.strictEqual(s2.daily['2026-12-27'], undefined, 'Vortages-Challenge ist nicht verfallen');
+    assert.strictEqual(R.dailyStatus(s2,'2026-12-28','p1').open, true, 'Heutige Challenge muss offen sein');
+    s2.daily['2026-12-28'] = { p1:{ profileId:'p1', score:70, games:1, at:2 } };
+    const st2 = R.dailyStatus(s2,'2026-12-28','p1');
+    assert.strictEqual(st2.done, true, 'Heutige Challenge nach Ergebnis nicht erledigt');
+    assert.strictEqual(st2.score, 70);
+    // Über Mitternacht gelaufenes Spiel: zählt NICHT als Tages-
+    // Ergebnis nach (kein Nachholen), wird aber normal gewertet.
+    const tLate = E.createTable({ daily:true, dailyDate:'2026-12-27', seed:'s', profile:{id:'p1',name:'Dennis'} });
+    E.startGame(tLate); tLate.phase='gameEnd'; tLate.players[0].score=200;
+    const lateAward = R.recordGame(s2, tLate, '2026-12-28');
+    assert.ok(lateAward && !lateAward.dailyAward, 'Verfallene Challenge wurde als Tages-Ergebnis gewertet');
+    assert.strictEqual(R.dailyStatus(s2,'2026-12-28','p1').score, 70, 'Verfallenes Spiel hat das Tages-Ergebnis verändert');
+    console.log('features.test.js Tages-Challenge: eine pro Tag, Vortag verfällt OK');
+  }
   // Freischalt-Overlays: Neue Erfolge sind genau einmal „neu“ – nach
   // dem Als-gesehen-Markieren (serverseitig im Profil) kommen sie
   // nicht wieder, auch nicht über achievementsFor.
@@ -122,6 +146,7 @@ console.log('features.test.js OK');
 {
   const R = require('../ranking');
   const store = R.emptyStore();
+  R.upsertProfile(store, { id:'p1', name:'Dennis' }); // Wertung setzt ein vorhandenes Profil voraus
   const mk = (id, won) => ({ id, phase:'gameEnd', difficulty:'bannkreis', playerCount:4, totalRounds:8,
     players:[{seat:0,claimed:true,isBot:false,profileId:'p1',name:'Dennis',score:won?100:0,stats:{exactRounds:5}},
       {seat:1,claimed:true,isBot:true,score:won?0:100}] });
@@ -153,6 +178,7 @@ console.log('features.test.js OK');
   assert.strictEqual(t.players[3].isGuest, false, 'Bot ist kein Gast');
   t.phase = 'gameEnd'; t.players[0].score = 200;
   const store = R.emptyStore();
+  R.upsertProfile(store, { id:'p-sophia', name:'Sophia' }); // Wertung setzt ein vorhandenes Profil voraus
   const award = R.recordGame(store, t);
   assert.ok(award, 'Profil-Spielerin wird gewertet');
   assert.ok(!award.awards.some(a => a.seat === 0), 'Gast in Ranglisten-Wertung');
@@ -290,6 +316,8 @@ console.log('features.test.js OK');
     'Liga-Tabelle falsch');
 
   const store = R.emptyStore();
+  for (const [id, name] of [['p1','Dennis'],['p2','Sophia'],['p3','Uwe'],['p4','Anna']])
+    R.upsertProfile(store, { id, name }); // Wertung setzt vorhandene Profile voraus
   const online = { id:'ladder-1', phase:'gameEnd', difficulty:'schatten', playerCount:4, totalRounds:8,
     players:[
       {seat:0,claimed:true,isBot:false,profileId:'p1',name:'Dennis',title:'Magierjäger',score:100,stats:{exactRounds:3}},

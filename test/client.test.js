@@ -185,8 +185,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v96'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=96') && swJs.includes('/style.css?v=96'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v97'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=97') && swJs.includes('/style.css?v=97'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -1116,9 +1116,29 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   for (const marker of ['function wipeLocalProfileIdentity()', 'function localStoreEpoch()',
     "'wiz-profile-created'", "'wiz-profile-id'", "'wiz-unlock-seen-pending'",
     'storeEpoch:localStoreEpoch()', 'if (prev !== null) wipeLocalProfileIdentity();',
-    'if (out.reset) return;', 'if (!isRetry) saveProfile(prof, true);'])
+    'if (out.reset) {', 'if (!isRetry) saveProfile(prof, true);',
+    // Epoche 2: Heartbeat verwirft die Identität auch beim
+    // Unbekannt-Signal (gleiche Generation), und das Profil-Formular
+    // schickt das ausdrückliche Erstellen-Kennzeichen mit.
+    'out.unknownProfile', 'create: true', 'let lastProfileSaveAt = 0'])
     assert.ok(appJs.includes(marker), `Reset-Identität: Marker fehlt: ${marker}`);
   console.log('OK Client: Komplett-Reset verwirft lokale Profil-Identität, Profil-Erstellung erscheint');
+}
+
+// Effekt-Animationen (Dennis): Sonderkarten und Magier bekommen kurze
+// Effekte über dem Tisch (Riss-Strudel + Einsaugen, Weltenfresser-Maul,
+// Farbwechsel-Trumpf-Puls, Magier je Kartenfarbe). Leichtgewichtig
+// (CSS/DOM), per Tipp überspringbar, und bei „Animationen reduzieren“
+// (motionReduced) startet kein Effekt.
+{
+  for (const marker of ['function playCardFx(', 'function observeFxState(', 'function suckTrickCards(',
+    'fx-vortex', 'fx-maw', 'fx-trump-pulse', 'SUIT_FX_COLORS', "case 'farbwechsel'",
+    "c.kind === 'zauberer'", 'if (motionReduced() || !cardId) return;'])
+    assert.ok(appJs.includes(marker), `Effekt-Animationen: Marker fehlt: ${marker}`);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
+  for (const marker of ['#fx-layer{', '.fx-vortex{', '.fx-maw{', '.fx-sucked', '@keyframes fxSuck', '.fx-fireball{', '.fx-rays{'])
+    assert.ok(css.includes(marker), `Effekt-Animationen: CSS fehlt: ${marker}`);
+  console.log('OK Client: Effekt-Animationen für Sonderkarten und Magier verdrahtet (inkl. Reduzieren-Option)');
 }
 
 // Umbenennungen (eigene Namen statt übernommener Vorbilder): Sonderkarten
@@ -1693,6 +1713,14 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.ok(appJs.includes('id="daily-open-badge"') && appJs.includes('function refreshDailyBadge')
     && appJs.includes('function markDailyDone') && appJs.includes('function dailyOpenCount'),
     'Offene-Challenge-Badge/Logik fehlt');
+  // Genau EINE offene Challenge pro Tag (Dennis): Die Badge zählt nur
+  // die heutige – 1, solange heute ungespielt, sonst keine. Kein
+  // Aufsammeln verpasster Tage mehr; der Server-Status (doneToday)
+  // wird im Challenge-Menü und im Ranglisten-Reiter ausgewertet.
+  assert.ok(appJs.includes("dailyDoneList().includes(berlinToday().key) ? 0 : 1"),
+    'Badge zählt nicht nur die heutige Challenge');
+  assert.ok(appJs.includes('data.doneToday') && appJs.includes('daily.doneToday'),
+    'Server-Tagesstatus wird nicht ausgewertet');
   assert.ok(css.includes('.cal-glyph') && css.includes('.daily-badge') && css.includes('.strip-icon svg'),
     'Stile für Kalenderblatt/Badge/Glyphen fehlen');
   // Musik: KEIN Schnellschalter/Symbol in der Leiste (Dennis-Korrektur) –
