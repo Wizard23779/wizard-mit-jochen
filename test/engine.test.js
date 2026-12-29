@@ -1426,3 +1426,68 @@ function scenario(hands, plays, trump='rot') {
 }
 
 console.log('Alle Engine-Tests bestanden.');
+
+{ // Riss ändert die Bedienpflicht NICHT (Dennis): Gelb angespielt,
+  // dann Riss → wer Gelb auf der Hand hat, MUSS Gelb legen. Abwurf
+  // einer anderen Farbe ist verboten; Sonderkarten/Magier/Gaukler
+  // bleiben wie immer spielbar. Der Riss selbst ist farblos und
+  // löscht die angespielte Farbe nicht.
+  const t = E.createTable({ playerCount: 4, hostToken: 'h' });
+  t.phase = 'playing'; t.round = 3; t.trump = 'blau'; t.leader = 0; t.current = 0;
+  const hands = [['gelb-05','rot-02','blau-03'], ['sonder-bombe','rot-03','blau-04'],
+    ['gelb-09','rot-13','gruen-07'], ['gelb-02','rot-12','sonder-drache']];
+  t.players.forEach((p,i)=>{ p.claimed=true; p.hand=[...hands[i]]; p.bid=0; });
+  E.playCard(t, 0, 'gelb-05');
+  E.playCard(t, 1, 'sonder-bombe');
+  const legal2 = E.legalCards(t, 2);
+  assert.ok(legal2.includes('gelb-09'), 'Nach Riss: Gelb muss spielbar sein');
+  assert.ok(!legal2.includes('rot-13') && !legal2.includes('gruen-07'),
+    'Nach Riss: andere Farben sind trotz Riss verboten');
+  assert.throws(() => E.playCard(t, 2, 'rot-13'), /Farbe bekennen/,
+    'Nach Riss: Rot-Abwurf mit Gelb auf der Hand muss abgelehnt werden');
+  E.playCard(t, 2, 'gelb-09');
+  const legal3 = E.legalCards(t, 3);
+  assert.ok(legal3.includes('gelb-02') && legal3.includes('sonder-drache') && !legal3.includes('rot-12'),
+    'Nach Riss: auch der letzte Spieler muss Gelb bedienen, Sonderkarte bleibt erlaubt');
+  console.log('OK Riss: angespielte Farbe muss auch nach dem Riss bedient werden');
+}
+{ // Riss als erste Karte (Dennis): keine Farbe angespielt → freie
+  // Wahl bleibt wie bisher. Kommt danach die erste Zahlenkarte, gilt
+  // sie als angespielte Farbe und muss von den Folgenden bedient werden.
+  const t = E.createTable({ playerCount: 3, hostToken: 'h' });
+  t.phase = 'playing'; t.round = 3; t.trump = 'blau'; t.leader = 0; t.current = 0;
+  const hands = [['sonder-bombe','rot-02'], ['gelb-05','rot-03'], ['gelb-09','rot-13']];
+  t.players.forEach((p,i)=>{ p.claimed=true; p.hand=[...hands[i]]; p.bid=0; });
+  E.playCard(t, 0, 'sonder-bombe');
+  const legal1 = E.legalCards(t, 1);
+  assert.ok(legal1.includes('gelb-05') && legal1.includes('rot-03'),
+    'Riss zuerst: noch keine Farbe angespielt, freie Wahl');
+  E.playCard(t, 1, 'gelb-05');
+  const legal2 = E.legalCards(t, 2);
+  assert.ok(legal2.includes('gelb-09') && !legal2.includes('rot-13'),
+    'Riss, dann Gelb: Gelb ist jetzt angespielt und muss bedient werden');
+  assert.throws(() => E.playCard(t, 2, 'rot-13'), /Farbe bekennen/,
+    'Riss, dann Gelb: Rot-Abwurf mit Gelb auf der Hand muss abgelehnt werden');
+  console.log('OK Riss zuerst: freie Wahl, erste Zahlenkarte danach legt die Farbe fest');
+}
+{ // Bots halten die Riss-Bedienpflicht in allen Stilen ein: Nach
+  // Gelb + Riss darf kein Bot eine fremde Farbe abwerfen, solange er
+  // Gelb auf der Hand hat.
+  for (const lvl of ['lehrling','schatten','bannkreis','erzmagier']) {
+    const t = E.createTable({ playerCount: 3, hostToken: 'h', difficulty: lvl });
+    t.phase = 'playing'; t.round = 3; t.trump = 'blau'; t.leader = 0; t.current = 0;
+    const hands = [['gelb-05','rot-02','blau-02'], ['sonder-bombe','rot-03','blau-03'], ['gelb-09','rot-13','sonder-fee']];
+    t.players.forEach((p,i)=>{ p.claimed=true; p.hand=[...hands[i]]; p.bid=0;
+      if (i===2) { p.isBot = true; p.botDifficulty = lvl; } });
+    E.playCard(t, 0, 'gelb-05');
+    E.playCard(t, 1, 'sonder-bombe');
+    const legal = E.legalCards(t, 2);
+    for (let seed = 1; seed <= 4; seed++) {
+      const m = E.botPlay(t, 2, rng(seed * 977 + lvl.length), lvl);
+      assert.notStrictEqual(m.cardId, 'rot-13',
+        `Bot (${lvl}) wirft nach Riss Rot ab, obwohl Gelb auf der Hand ist`);
+      assert.ok(legal.includes(m.cardId), `Bot (${lvl}) wählt nach Riss eine illegale Karte`);
+    }
+  }
+  console.log('OK Riss: Bots bedienen die angespielte Farbe nach dem Riss');
+}

@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v105'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=105') && swJs.includes('/style.css?v=105'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v106'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=106') && swJs.includes('/style.css?v=106'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -2024,4 +2024,41 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
     'Online gegen Spieler', 'zweite Tipp auf dieselbe Karte'])
     assert.ok(anleitungHtml.includes(keep), `Anleitung: neuer Inhalt fehlt: ${keep}`);
   console.log('OK Client: Anleitung neu verfasst (keine Spielzeit/Einsteiger/Altersangabe, aktuelle Regeln)');
+}
+
+// Verbindung / Wiedereinstieg (Dennis): Spieler flogen raus oder das
+// Spiel hing („Verbindung zum Spiel weg“). Ursachen im Client: (1)
+// fetch ganz ohne Zeitlimit – ein hängender Abruf blockierte das
+// Polling lautlos für Minuten; (2) Versions-Rücksprung nach Server-
+// Wiederherstellung wurde für immer verworfen – Spiel fror trotz
+// Verbindung ein; (3) Kaltstart-Prüfung löschte den gespeicherten
+// Platz beim ersten 404 sofort. Jetzt: Timeout per AbortController,
+// kein überlappendes Polling, Versions-Resync, 404-Gnadenfrist auch
+// im Hauptmenü – und eine sichtbare Verbindungs-Leiste mit aktivem
+// „Wiederverbinden“-Knopf (Abruf abbrechen, Sitz neu binden, frisch
+// pollen) statt nur passiv zu warten.
+{
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  for (const marker of ['function api(path, opts = {})', 'AbortController', 'timeoutMs',
+    'te.timeout = true', 'let pollInFlight = false', 'let pollOwner = 0',
+    'if (pollInFlight) return;', 'function pollVersionAction(',
+    'function setConnLost(', 'function reconnectNow()', 'pollCtrl.abort()',
+    'function seatGoneMark(', 'function seatGoneClear(', 'wiz-seat-404-',
+    "pollGoneDecision(seatGoneMark(cand.tableId), Date.now()) === 'gone'"])
+    assert.ok(appJs.includes(marker), `Verbindung: Marker fehlt: ${marker}`);
+  for (const marker of ['id="connbar"', 'id="connbar-text"', 'id="reconnect-btn"', 'Wiederverbinden'])
+    assert.ok(indexHtml.includes(marker), `Verbindung: Leiste fehlt in index.html: ${marker}`);
+  for (const marker of ['#connbar{', '#reconnect-btn{', '#connbar.hidden{display:none}'])
+    assert.ok(css.includes(marker), `Verbindung: CSS fehlt: ${marker}`);
+  assert.ok(appJs.includes("rb.onclick = () => reconnectNow()"), 'Wiederverbinden-Knopf nicht verdrahtet');
+  // Versions-Entscheidung als echte Logik: frischer/gleicher Stand gilt,
+  // Rücksprung (Server-Wiederherstellung) löst EINEN Resync aus.
+  const vm2 = appJs.match(/function pollVersionAction\([\s\S]*?\n\}/);
+  assert.ok(vm2, 'pollVersionAction in app.js gefunden');
+  const vctx = {};
+  vm.runInNewContext(vm2[0] + '; this.act = pollVersionAction;', vctx);
+  assert.strictEqual(vctx.act(12, 10), 'apply', 'neuere Version muss gelten');
+  assert.strictEqual(vctx.act(10, 10), 'apply', 'gleiche Version muss gelten');
+  assert.strictEqual(vctx.act(7, 10), 'resync', 'zurückgesprungene Version muss Resync auslösen');
+  console.log('OK Client: Verbindung mit Timeout, Resync, Gnadenfrist und Wiederverbinden-Knopf');
 }

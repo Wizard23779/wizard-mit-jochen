@@ -489,6 +489,10 @@ function bid(t, seat, n) {
 function ledSuit(t) {
   for (const play of (t.trick || [])) {
     const c = CARDS[play.cardId];
+    // Riss/Nebel sind farblos: Sie setzen keine Farbe und löschen eine
+    // schon angespielte Farbe NICHT (Dennis-Regel): Gelb angespielt →
+    // Riss → für alle Folgenden muss weiter Gelb bedient werden.
+    if (c.special === 'bombe' || c.special === 'nebel') continue;
     if (c.kind === 'suit') return t.einfarbig ? (t.trump || 'einfarbig') : c.suit;
     if (c.special === 'jongleur' || c.special === 'wolke')
       return t.einfarbig ? (t.trump || 'einfarbig') : play.choice;

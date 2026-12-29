@@ -24,6 +24,24 @@ function saveSeat(id, tok) {
     localStorage.setItem('wiz-token-' + id, tok);
     localStorage.setItem('wiz-last-table', JSON.stringify({ tableId:id, token:tok, savedAt:Date.now() }));
   } catch {}
+  seatGoneClear(id); // Kontakt steht wieder: 404-Neustart-Markierung weg
+}
+// Erster 404 für einen gespeicherten Platz: Zeitpunkt merken, damit ein
+// einzelner 404 im Server-Neustart-Fenster (Render wacht auf, neue
+// Instanz lädt den Stand noch) den Platz nicht sofort endgültig löscht
+// – Gnadenfrist wie im Polling (pollGoneDecision). Erst wenn der erste
+// 404 älter als die Frist ist, gilt das Spiel als weg.
+function seatGoneMark(id) {
+  try {
+    const k = 'wiz-seat-404-' + id;
+    const v = +localStorage.getItem(k) || 0;
+    if (v) return v;
+    localStorage.setItem(k, String(Date.now()));
+  } catch {}
+  return Date.now();
+}
+function seatGoneClear(id) {
+  try { localStorage.removeItem('wiz-seat-404-' + id); } catch {}
 }
 function clearSeat(id) {
   try {
@@ -58,6 +76,8 @@ function pollGoneDecision(firstGoneAt, now) {
   return now - firstGoneAt >= GONE_GRACE_MS ? 'gone' : 'wait';
 }
 let pollGoneSince = null;
+let pollInFlight = false; // kein Stapel überlappender Polling-Abrufe
+let pollOwner = 0; // Besitzer der Polling-Sperre (Reconnect übernimmt)
 let state = null, pollTimer = null, shownEvents = new Set(), toastQueue = [], toastBusy = false, toastTimer = null;
 let lastVersion = -1, eventsReady = false, currentToast = null;
 // Polling-Antworten können sich überholen (langsames Netz/Server-Start):
@@ -66,6 +86,15 @@ let lastVersion = -1, eventsReady = false, currentToast = null;
 let pollSeq = 0;
 function shouldApplyPoll(seq, latestSeq, version, appliedVersion) {
   return seq === latestSeq && version >= appliedVersion;
+}
+// Server-Neustart/-Wiederherstellung (Render): Der Tisch kommt aus
+// einer etwas älteren Sicherung zurück, seine Version ist kleiner als
+// die zuletzt gesehene. Früher verwarf der Client dann JEDE Antwort
+// für immer – das Spiel fror trotz intakter Verbindung ein. Darum:
+// 'resync' = einmal sauber neu synchronisieren (Version zurücksetzen,
+// Ansagen nicht nachholen), danach gilt wieder der Server-Stand.
+function pollVersionAction(serverVersion, appliedVersion) {
+  return serverVersion >= appliedVersion ? 'apply' : 'resync';
 }
 let modalOpen = false; // für Handy-Zurück: erst Dialog schließen, nicht Spiel verlassen
 const CARD_INFO = {
@@ -178,6 +207,9 @@ function ledSuitOf(plays, trump, einfarbig) {
   for (const play of (plays || [])) {
     const c = CARDS[play.cardId];
     if (!c) continue;
+    // Riss/Nebel sind farblos (Dennis-Regel wie in der Engine): Eine
+    // angespielte Farbe bleibt auch nach einem Riss die Stichfarbe.
+    if (c.special === 'bombe' || c.special === 'nebel') continue;
     if (c.kind === 'suit') return einfarbig ? (trump || 'einfarbig') : c.suit;
     if (c.special === 'jongleur' || c.special === 'wolke')
       return einfarbig ? (trump || 'einfarbig') : play.choice;
@@ -220,13 +252,36 @@ function derivedZoomSuit(play, plays, trump, einfarbig) {
   if (!info || info.einfarbig) return '';
   return info.suit || 'none';
 }
-async function api(path, opts) {
-  const r = await fetch(path, opts);
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error(d.error || 'Fehler'); e.status = r.status; throw e; }
-  return d;
+let pollCtrl = null; // laufender Polling-Abruf (für den aktiven Neuverbindungs-Abbruch)
+async function api(path, opts = {}) {
+  // Zeitlimit per Abbruch (Dennis-Befund „Spiel hängt“): Ohne Timeout
+  // kann ein einzelner hängender Abruf – tote Verbindung ohne Abbruch-
+  // Signal, Server-Kaltstart auf Render – das Polling minutenlang
+  // blockieren, ohne dass je ein Fehler sichtbar wird. Mit Limit bricht
+  // der Abruf ab, das Polling versucht es frisch und die Verbindungs-
+  // Leiste mit dem Wiederverbinden-Knopf erscheint.
+  const { poll: isPoll, timeoutMs, ...fetchOpts } = opts;
+  const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs || 15000) : null;
+  if (isPoll && ctrl) pollCtrl = ctrl;
+  try {
+    const r = await fetch(path, { ...fetchOpts, signal: ctrl ? ctrl.signal : undefined });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(d.error || 'Fehler'); e.status = r.status; throw e; }
+    return d;
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      const te = new Error('Server antwortet nicht (Zeit überschritten).');
+      te.timeout = true;
+      throw te;
+    }
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (isPoll && pollCtrl === ctrl) pollCtrl = null;
+  }
 }
-const post = (path, body) => api(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
+const post = (path, body) => api(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), timeoutMs: 20000 });
 function showErr(e) { const el = $('#err'); if (el) el.textContent = e.message; else alert(e.message); }
 function modeText(s) {
   if (!s || !s.mode) return '';
@@ -4448,7 +4503,7 @@ async function checkSavedTable() {
     let s = null;
     try { s = await api(`/api/tables/${cand.tableId}?token=${encodeURIComponent(cand.token)}`); }
     catch (e) {
-      if (e.status === 404) {
+      if (e.status === 404 && pollGoneDecision(seatGoneMark(cand.tableId), Date.now()) === 'gone') {
         clearSeat(cand.tableId);
         // Nicht kommentarlos verschwinden: klar sagen, was los ist.
         if (hint && document.body.contains(btn)) {
@@ -4457,7 +4512,15 @@ async function checkSavedTable() {
         }
         continue;
       }
-      s = { mySeat: 0, phase: '?' }; // Verbindung weg: Platz nicht wegwerfen
+      // Netzfehler oder 404 innerhalb der Gnadenfrist (Server startet
+      // evtl. gerade neu und stellt das Spiel gleich wieder her):
+      // Platz nicht wegwerfen, Button trotzdem zeigen – Antippen
+      // versucht es, das Polling hat seine eigene Gnadenfrist.
+      s = { mySeat: 0, phase: '?' };
+      if (e.status === 404 && hint && document.body.contains(btn)) {
+        hint.textContent = 'Dein Spiel wird noch gesucht – der Server startet evtl. gerade neu.';
+        hint.classList.remove('hidden');
+      }
     }
     if (s && s.kicked) {
       clearSeat(cand.tableId);
@@ -4596,18 +4659,56 @@ setInterval(() => {
   const vc = document.getElementById('vote-clock');
   if (vc) vc.textContent = `noch ${Math.max(0, Math.ceil((+vc.dataset.deadline - Date.now()) / 1000))} s`;
 }, 250);
+// Verbindungs-Leiste (festes Element außerhalb der Spielansicht):
+// Erscheint, sobald das Polling gestört ist – mit einem Knopf, der die
+// Verbindung AKTIV neu aufbaut, statt nur passiv weiter zu warten.
+let connLost = false;
+function setConnLost(lost, msg) {
+  connLost = !!lost;
+  const bar = $('#connbar');
+  if (!bar) return;
+  if (lost && tableId) {
+    const t = $('#connbar-text');
+    if (t && msg) t.textContent = msg;
+    bar.classList.remove('hidden');
+  } else bar.classList.add('hidden');
+}
+function reconnectNow() {
+  // Aktiv neu verbinden (Dennis): hängenden Abruf abbrechen, Sitz aus
+  // dem Gerätespeicher neu binden und sofort einen frischen
+  // Spielstand holen – nicht erst auf den nächsten Polling-Takt warten.
+  if (pollCtrl) { try { pollCtrl.abort(); } catch {} pollCtrl = null; }
+  pollOwner++; // abgebrochener Abruf darf die neue Sperre nicht lösen
+  pollInFlight = false;
+  pollGoneSince = null;
+  setConnLost(false);
+  if (tableId && token) saveSeat(tableId, token);
+  if (tableId) startPolling();
+}
 function startPolling() {
   clearInterval(pollTimer);
   const tick = async () => {
+    if (pollInFlight) return; // kein Stapel hängender Abrufe aufbauen
+    pollInFlight = true;
+    const owner = ++pollOwner; // nur der Besitzer gibt die Sperre frei
     const seq = ++pollSeq;
     const tickTable = tableId;
     try {
-      const s = await api(`/api/tables/${tickTable}?token=${encodeURIComponent(token || '')}`);
+      const s = await api(`/api/tables/${tickTable}?token=${encodeURIComponent(token || '')}`, { poll: true, timeoutMs: 12000 });
       if (tickTable !== tableId) return; // Tisch inzwischen gewechselt/verlassen
-      if (!shouldApplyPoll(seq, pollSeq, s.version, lastVersion)) return; // veraltet
+      if (seq !== pollSeq) return; // überholte Antwort (Aktion/Reconnect war schneller)
       if (s.kicked) { handleKicked(); return; } // per Abstimmung rausgeflogen
       if (followRematch(s)) return; // Revanche startet – an den neuen Tisch wechseln
+      if (pollVersionAction(s.version, lastVersion) === 'resync') {
+        // Server hat den Tisch aus einer älteren Sicherung
+        // wiederhergestellt (Version zurückgesprungen): einmal sauber
+        // neu synchronisieren statt jede Antwort für immer zu
+        // verwerfen – sonst friert das Spiel trotz Verbindung ein.
+        lastVersion = -1; eventsReady = false; shownEvents.clear();
+      }
+      if (!shouldApplyPoll(seq, pollSeq, s.version, lastVersion)) return; // veraltet
       pollGoneSince = null;
+      setConnLost(false);
       if (s.mySeat !== null && s.mySeat !== undefined) saveSeat(tableId, token);
       // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
       if (!eventsReady) { eventsReady = true; for (const ev of s.events) shownEvents.add(ev.id); }
@@ -4624,10 +4725,12 @@ function startPolling() {
         if (pollGoneDecision(pollGoneSince, Date.now()) === 'wait') {
           const el = $('#err');
           if (el) el.textContent = 'Verbindung zum Spiel weg – ich versuch\'s weiter …';
+          setConnLost(true, 'Verbindung zum Spiel weg – Server startet evtl. neu.');
           return;
         }
         // Spiel ist wirklich weg: Daten weg, klarer Hinweis im Menü
         pollGoneSince = null;
+        setConnLost(false);
         clearInterval(pollTimer); pollTimer = null;
         clearSeat(tableId);
         tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
@@ -4635,10 +4738,16 @@ function startPolling() {
         history.replaceState({ shadowtrickGuard:true }, '', '/');
         home();
       } else {
-        // Verbindungsabbruch: Platz bleibt, Polling läuft weiter
+        // Verbindungsabbruch/Zeitlimit: Platz bleibt, Polling läuft
+        // weiter – und die Leiste bietet den aktiven Neuaufbau an.
         const el = $('#err');
         if (el && !el.textContent) el.textContent = 'Verbindung weg – ich versuch\'s weiter …';
+        setConnLost(true, e.timeout ? 'Server antwortet nicht.' : 'Verbindung weg.');
       }
+    } finally {
+      // Nur der Besitzer gibt die Sperre frei (ein abgebrochener alter
+      // Abruf darf einem frischen Poll nicht dazwischenfunken).
+      if (owner === pollOwner) pollInFlight = false;
     }
   };
   tick(); pollTimer = setInterval(tick, 900);
@@ -4689,11 +4798,22 @@ async function act(body) {
   const actTable = tableId;
   try {
     const s = await post(`/api/tables/${actTable}/action`, { token, ...body });
-    if (actTable !== tableId || s.version < lastVersion) return;
+    if (actTable !== tableId) return;
+    // Server-Neustart: Version zurückgesprungen (s.version < lastVersion)
+    // → der Server-Stand gilt, neu synchronisieren statt zu verwerfen.
+    // Ansagen dabei nicht nachholen: gezeigte Ereignisse aus der
+    // Antwort neu als bekannt markieren.
+    if (s.version < lastVersion) { lastVersion = s.version; shownEvents = new Set((s.events || []).map(ev => ev.id)); }
+    setConnLost(false);
     if (followRematch(s)) return; // Revanche startet – an den neuen Tisch wechseln
     state = s; lastVersion = state.version; queueEvents(state);
     observeAudioState(state); observeFxState(state); if (state.paused) freezeToast(); render(); pumpToast();
-  } catch (e) { if (actTable === tableId) showErr(e); }
+  } catch (e) {
+    if (actTable === tableId) {
+      if (!e.status) setConnLost(true, e.timeout ? 'Server antwortet nicht.' : 'Verbindung weg.');
+      showErr(e);
+    }
+  }
 }
 // Spiel verlassen: Der Platz wird auch beim Server freigegeben
 // (Lobby: Platz frei + Führungs-Nachfolge; laufendes Spiel: Bot
@@ -5528,7 +5648,9 @@ function showIntro() {
   // damit auch ein frühes Zurück nicht aus Spiel/App wirft.
   armBackGuard();
   window.addEventListener('popstate', handleBackButton);
-  CARDS = await api('/cards.json').catch(()=>({}));
+  CARDS = await api('/cards.json', { timeoutMs: 45000 }).catch(()=>({}));
+  const rb = $('#reconnect-btn'); // Wiederverbinden-Knopf der Verbindungs-Leiste
+  if (rb) rb.onclick = () => reconnectNow();
   if ('serviceWorker' in navigator) {
     // Neuer Service Worker wird aktiv, aber die Seite lädt NIE von selbst
     // neu: Das sah im Menü wie ein kurzer Neustart aus. HTML/JS/CSS sind
