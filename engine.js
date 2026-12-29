@@ -327,7 +327,7 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
     t.werwolfDone = true;
     const taken = t.trumpCard || t.deck.pop();
     if (!taken) { // letztes Blatt komplett verteilt: Werwolf bleibt, Besitzer wählt Trumpf
-      emit(t, `Mondbestie! ${holder.name} hat die Mondbestie und bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
+      emit(t, `Mondbestie! ${holder.name} bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
       t.phase='trumpChoice'; t.pending={type:'trumpChoice', seat:holder.seat, reason:'werwolf'}; t.current=holder.seat; t.version++; return;
     }
     holder.hand = holder.hand.filter(id => id !== 'sonder-werwolf');
@@ -339,9 +339,9 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
       // Verdeckte Karte in Runde 1: eigene Karte bleibt verdeckt, also auch
       // keine Namens-Info an den Besitzer. Die NEU-Markierung erscheint,
       // sobald die Hand offen ist.
-      emit(t, `Mondbestie! ${holder.name} tauscht mit dem Stapel und bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
+      emit(t, `Mondbestie! ${holder.name} bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
     } else {
-      emit(t, `Mondbestie! ${holder.name} nimmt ${cardLabel(CARDS[taken])} vom Stapel und bestimmt den Trumpf.`, taken, true, 6000, 0, true);
+      emit(t, `Mondbestie! ${holder.name} nimmt ${cardLabel(CARDS[taken])} und bestimmt den Trumpf.`, taken, true, 6000, 0, true);
       // Private Info nur für den Besitzer, welche Karte neu auf seiner Hand ist.
       emit(t, `Mondbestie! Du nimmst ${cardLabel(CARDS[taken])} – sie ist auf deiner Hand als NEU markiert.`, taken, false, 5400, 0, false, holder.seat);
     }
@@ -356,9 +356,7 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
       // Magier, Gaukler, Drache, Fee, Bombe, Gestaltenwandler, Bannkreis,
       // Umkehr, Farbwechsel, Nebel, Dieb, Werwolf: keine Wahl, kein Trumpf.
       t.trump = null;
-      const article = ['bombe','werwolf','umkehr'].includes(tc.special) ? 'eine' : 'ein';
-      const cardName = tc.kind === 'zauberer' ? 'Magier' : tc.name;
-      emit(t, `Trumpfkarte ist ${article} ${cardName} – kein Trumpf in dieser Runde.`, t.trumpCard, false, 4500, 0, true);
+      emit(t, `Kein Trumpf in dieser Runde.`, t.trumpCard, false, 4500, 0, true);
     }
   }
   beginBidding(t, rng);
@@ -404,9 +402,9 @@ function bid(t, seat, n) {
   if (t.players.every(p=>p.bid!==null)) {
     t.phase='playing'; t.current=t.leader;
     if (bidModeOf(t) === 'verdeckt')
-      emit(t, 'Alle Ansagen aufgedeckt: ' + t.players.map(p=>`${p.name} ${p.bid}`).join(' · ') + '.', null, true, 6000);
+      emit(t, 'Ansagen aufgedeckt!', null, true, 6000);
     else if (bidModeOf(t) === 'geheim')
-      emit(t, 'Alle haben angesagt – die Ansagen bleiben bis zum Rundenende geheim.', null, false, 4500);
+      emit(t, 'Alle haben angesagt – Ansagen bleiben geheim.', null, false, 4500);
   } else if (bidModeOf(t) === 'offen') {
     t.current = (seat + 1) % t.playerCount;
   } else {
@@ -594,24 +592,24 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
   } else if (c.special === 'bannkreis') {
     const dead = t.trick.filter(x=>x.cardId!==cardId && (CARDS[x.cardId].kind==='special'||CARDS[x.cardId].kind==='zauberer') && CARDS[x.cardId].special!=='farbwechsel')
       .map(x=>CARDS[x.cardId].name);
-    const choiceText = choice ? ` ${p.name} wählt ${SUIT_LABEL[choice]} – der Bannkreis zählt als 3 in ${SUIT_LABEL[choice]}.` : '';
+    const choiceText = choice ? ` Zählt als 3 in ${SUIT_LABEL[choice]}.` : '';
     emit(t, dead.length ? `Bannkreis! ${p.name} zerstört: ${dead.join(', ')}.${choiceText}`
-      : choice ? `Bannkreis!${choiceText}`
+      : choice ? `Bannkreis! ${p.name} wählt ${SUIT_LABEL[choice]}.${choiceText}`
       : `Bannkreis! ${p.name} spielt die ${trumpValueText(t, 3)}.`, cardId, false, 5400, ACTION_DELAY);
   }
-  else if (c.special === 'bombe') emit(t, `Berstkugel! ${p.name} sprengt den Stich – niemand bekommt ihn.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen – wer den nächsten gewinnt, bekommt beide.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'umkehr') emit(t, `Umkehr! Der erste Gaukler gewinnt jetzt alles.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'bombe') emit(t, `Berstkugel! ${p.name} sprengt den Stich.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'umkehr') emit(t, `Umkehr! Erster Gaukler sticht alles.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'gestaltenwandler') emit(t, `Doppelgänger! ${p.name} spielt ihn als ${choice==='zauberer'?'Magier':'Gaukler'}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'jongleur') emit(t, `Klingentänzer! ${p.name} spielt 7½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'wolke') emit(t, `Sturmwirbel! ${p.name} spielt 9½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'fluchweberin') emit(t, `Fluchweberin! ${p.name} verflucht den Stich – die niedrigste Zahlenkarte gewinnt.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'bluttrinker') emit(t, `Bluttrinker! ${p.name} spielt die ${trumpValueText(t, 8)} und saugt am Stich.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'fluchweberin') emit(t, `Fluchweberin! Niedrigste Zahlenkarte gewinnt.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'bluttrinker') emit(t, `Bluttrinker! ${p.name} spielt die ${trumpValueText(t, 8)}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'dieb') {
     const canSwap = p.hand.length > 0 && t.players.some(x => x.seat !== seat && x.hand.length > 0);
-    if (!canSwap) emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – zum Tauschen ist nix mehr da.`, cardId, false, 5400, ACTION_DELAY);
+    if (!canSwap) emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – niemand zum Tauschen da.`, cardId, false, 5400, ACTION_DELAY);
     else {
-      emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} und tauscht eine Karte.`, cardId, false, 5400, ACTION_DELAY);
+      emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} und tauscht.`, cardId, false, 5400, ACTION_DELAY);
       t.phase = 'diebChoice'; t.pending = { type:'dieb', seat }; t.version++; return;
     }
   }
@@ -644,7 +642,7 @@ function diebSwap(t, seat, targetSeat, giveCardId, rng) { rng = resolveRng(t, rn
   // beiden Beteiligten jeweils erhalten haben, erfährt nur jeder selbst
   // (private Ansage wie beim Klingentänzer-Weitergeben).
   const group = 'dieb-' + (t.eventSeq + 1);
-  emit(t, `Dieb! ${p.name} tauscht eine Karte mit ${target.name}.`, null, false, 5400, 0, false, null, group);
+  emit(t, `Dieb! ${p.name} tauscht mit ${target.name}.`, null, false, 5400, 0, false, null, group);
   emit(t, `Dieb! Du bekommst ${cardLabel(CARDS[got])} von ${target.name}.`, got, false, 5400, 0, false, seat, group);
   emit(t, `Dieb! ${p.name} gibt dir ${cardLabel(CARDS[giveCardId])}.`, giveCardId, false, 5400, 0, false, targetSeat, group);
   t.phase = 'playing'; t.pending = null;
@@ -671,10 +669,10 @@ function finishTrick(t) {
   if (res.winner !== null && t.pot > 0) { const st=t.players[res.winner].stats||(t.players[res.winner].stats={}); st.nebelPotWin = true; }
   if (res.winner !== null) {
     const w = t.players[res.winner];
-    const extra = t.pot ? ` und bekommt den Nebel-Pott dazu (${t.pot+1} Stiche)` : '';
-    emit(t, `${w.name} gewinnt den Stich mit ${cardLabel(CARDS[res.cardId])}${extra}.`, res.cardId, true, 6000);
-  } else if (res.reason === 'bombe') emit(t, `Berstkugel! Niemand bekommt den Stich. ${t.players[res.leader].name} spielt als Nächster aus.`, 'sonder-bombe', true, 6000);
-  else if (res.reason === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen. ${t.players[res.leader].name} spielt als Nächster aus.`, 'sonder-nebel', true, 6000);
+    const extra = t.pot ? ' samt Nebel-Pott' : '';
+    emit(t, `${w.name} holt den Stich${extra}.`, res.cardId, true, 4200);
+  } else if (res.reason === 'bombe') emit(t, `Berstkugel! Niemand bekommt den Stich.`, 'sonder-bombe', true, 4200);
+  else if (res.reason === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen.`, 'sonder-nebel', true, 4200);
   t.version++;
 }
 function collectTrick(t, rng) {
@@ -705,7 +703,7 @@ function collectTrick(t, rng) {
   if (wolkeDue) {
     t.phase='wolkeChoice'; t.pending={type:'wolke', seat:res.winner};
     t.afterWolke = { jongleur: !!jongleur && !bann, cardsLeft };
-    emit(t, `${t.players[res.winner].name} gewinnt den Sturmwirbel-Stich und muss seine Ansage um 1 ändern.`, 'sonder-wolke', false, 5400, ACTION_DELAY);
+    emit(t, `Sturmwirbel-Stich an ${t.players[res.winner].name} – Ansage um 1 ändern!`, 'sonder-wolke', false, 5400, ACTION_DELAY);
     t.version++; return;
   }
   afterTrickEffects(t, !!jongleur && !bann, cardsLeft, rng);
@@ -717,9 +715,10 @@ function wolkeAdjust(t, seat, delta, rng) {
   if (p.bid + delta < 0 || p.bid + delta > cardsThisRound(t)) throw new Error('Ansage kann nicht weiter in diese Richtung.');
   p.bid += delta;
   if (bidModeOf(t) === 'geheim') {
-    // Geheime Ansage nicht über die Wolke verraten: öffentlich nur neutral,
-    // Richtung/neue Zahl nur privat für den Spieler selbst.
-    emit(t, `${p.name} ändert seine Ansage um 1.`, 'sonder-wolke');
+    // Geheime Ansage nicht über den Sturmwirbel verraten (Dennis):
+    // öffentlich nur „passt seine Ansage an“ – keine Zahl, keine
+    // Richtung. Neuer Wert nur privat für den Spieler selbst.
+    emit(t, `${p.name} passt seine Ansage an.`, 'sonder-wolke');
     emit(t, `Du änderst deine Ansage um ${delta>0?'+1':'−1'} auf ${p.bid}.`, 'sonder-wolke', false, 5400, 0, false, seat);
   } else {
     emit(t, `${p.name} ändert seine Ansage um ${delta>0?'+1':'−1'} auf ${p.bid}.`, 'sonder-wolke');
@@ -731,7 +730,7 @@ function wolkeAdjust(t, seat, delta, rng) {
 function afterTrickEffects(t, jongleur, cardsLeft, rng) {
   if (jongleur && cardsLeft) {
     t.phase = 'jongleurPass'; t.pending = { type:'jongleur', choices:{} };
-    emit(t, 'Klingentänzer! Jeder gibt jetzt eine Karte nach links weiter.', 'sonder-jongleur', false, 5400, ACTION_DELAY);
+    emit(t, 'Klingentänzer! Alle geben eine Karte nach links.', 'sonder-jongleur', false, 5400, ACTION_DELAY);
     t.version++; return;
   }
   nextTrickOrRoundEnd(t, rng);
@@ -1060,6 +1059,15 @@ function knownBid(t, viewerSeat, targetSeat) {
   if (bidModeOf(t) === 'geheim' && !['roundEnd','gameEnd'].includes(t.phase)) return null;
   if (bidModeOf(t) === 'verdeckt' && t.phase === 'bidding') return null;
   return t.players[targetSeat].bid;
+}
+function knownTricks(t, viewerSeat, targetSeat) {
+  // Schweigegelübde (Dennis): Auch die bereits gemachten Stiche der
+  // ANDEREN bleiben bis zur Runden-Auswertung geheim – nur die eigene
+  // Stichzahl sieht man selbst. In allen anderen Modi (und nach der
+  // Enthüllung am Rundenende) sind Stichzahlen offen wie bisher.
+  if (viewerSeat === targetSeat) return t.players[targetSeat].tricks;
+  if (bidModeOf(t) === 'geheim' && !['roundEnd','gameEnd'].includes(t.phase)) return null;
+  return t.players[targetSeat].tricks;
 }
 function estimatedNeed(t, viewerSeat, targetSeat) {
   const b = knownBid(t, viewerSeat, targetSeat);
@@ -2320,7 +2328,7 @@ function viewFor(t, seat) {
     pot:t.pot, version:t.version, mySeat:seat, hostSeat: t.hostSeat ?? 0, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,
       choices: t.pending.choices ? Object.keys(t.pending.choices).map(Number) : undefined } : null,
-    trick: t.trick, lastTrick:t.lastTrick, trickHistory:t.trickHistory || [], emotes:t.emotes || [],
+    trick: t.trick, lastTrick:t.lastTrick, emotes:t.emotes || [],
     daily:!!t.daily, dailyDate:t.dailyDate || null, dev:!!t.dev, rematchId:t.rematchId || null, series:t.series || null,
     rankingAward: t.rankingAward || null, achievementAward:t.achievementAward || null, dailyAward:t.dailyAward || null, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
     legal: seat!==null ? legalCards(t,seat) : [],
@@ -2330,7 +2338,7 @@ function viewFor(t, seat) {
       profileId: p.seat===seat ? (p.profileId || null) : null,
       // Verdeckt: fremde Ansagen erst nach dem Aufdecken. Geheim: erst am
       // Rundenende. Eigene Ansage sieht man immer.
-      bid: knownBid(t, seat, p.seat), bidDone: p.bid !== null, tricks:p.tricks,
+      bid: knownBid(t, seat, p.seat), bidDone: p.bid !== null, tricks:knownTricks(t, seat, p.seat),
       score:p.score, handCount:p.hand.length,
       hand: p.seat===seat ? (forehead?[]:p.hand) : (forehead?p.hand:[]),
       foreheadHidden: p.seat===seat && forehead,
@@ -2339,6 +2347,6 @@ function viewFor(t, seat) {
     })),
   };
 }
-module.exports = { BOT_PROFILES, BOT_NAMES, pickBotProfiles, AVATARS, PROFILE_TITLES, PROFILE_COLORS, CARD_BACKS, EMOTES, sendEmote, seedFromString, tableRng, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
+module.exports = { BOT_PROFILES, BOT_NAMES, pickBotProfiles, AVATARS, PROFILE_TITLES, PROFILE_COLORS, CARD_BACKS, EMOTES, sendEmote, seedFromString, tableRng, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, knownTricks, buildDeck, normalizeMode, CARDS, cardLabel, createTable, joinTable, startGame, nextRound,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
   jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY, leaveTable };

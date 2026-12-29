@@ -958,6 +958,17 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, R.dailyLeaderboard(ranking, berlinDateKey()));
       if (req.method === 'GET' && parts[1] === 'achievements' && parts.length === 2)
         return json(res, 200, R.achievementsFor(ranking, url.searchParams.get('profileId') || ''));
+      // Freischalt-Overlays: Gesehen-Status pro Profil serverseitig
+      // merken, damit neue Erfolge/Belohnungen genau einmal groß
+      // gezeigt werden (auch nach Deploy/Gerätewechsel).
+      if (req.method === 'POST' && parts[1] === 'profile' && parts[2] === 'unlock-seen' && parts.length === 3) {
+        const b = await readBody(req);
+        const prof = E.normalizeProfile(b.profile, b.name);
+        if (!prof.profileId) return json(res, 400, { error: 'Profil-ID fehlt.' });
+        const rest = R.markUnlocksSeen(ranking, prof.profileId, Array.isArray(b.ids) ? b.ids.map(String).slice(0, 60) : []);
+        saveRanking();
+        return json(res, 200, { ok: true, newUnlocks: rest });
+      }
       if (req.method === 'POST' && parts[1] === 'presence' && parts.length === 2) {
         const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
         const sessionId = cleanPresenceId(b.sessionId);

@@ -157,7 +157,7 @@ const server = require('../server');
       trickPauseAt = now;
       assert.strictEqual(ts.trick.length, 4, 'alle Karten liegen auf dem Tisch');
       assert.strictEqual(ts.lastTrick.winner, null, 'in der Stich-Pause noch kein Gewinner');
-      assert.ok(!ts.events.some(e=>/gewinnt den Stich/.test(e.text)), 'noch keine Gewinner-Ansage');
+      assert.ok(!ts.events.some(e=>/holt den Stich/.test(e.text)), 'noch keine Gewinner-Ansage');
       // Pause-Button friert auch die Stichende-Pause ein
       await post(`/api/tables/${h4.tableId}/action`, { token:h4.token, type:'pause', paused:true });
       await new Promise(r => setTimeout(r, 900)); // länger als die Stich-Pause (650)
@@ -170,7 +170,7 @@ const server = require('../server');
     if (ts.phase === 'trickEnd') {
       assert.ok(pauseFrozen && resumedAt, 'Stich-Pause wurde eingefroren und fortgesetzt');
       assert.ok(now - resumedAt >= 400, `nach Weiter liegt der Stich noch (gemessen ${now-resumedAt} ms, Restpause ~650)`);
-      assert.ok(ts.events.some(e=>/gewinnt den Stich|Niemand bekommt|bleibt liegen/.test(e.text)),
+      assert.ok(ts.events.some(e=>/holt den Stich|Niemand bekommt|bleibt liegen/.test(e.text)),
         'Gewinner-Ansage erst nach der Stich-Pause');
       break;
     }

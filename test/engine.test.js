@@ -81,7 +81,7 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(t.lastTrick.winner, null, 'Nebel: kein Gewinner');
   assert.strictEqual(t.lastTrick.leader, 2, 'Rot 13 hätte ohne Nebel gewonnen');
   const ev = t.events[t.events.length-1];
-  assert.strictEqual(ev.text, `Nebel! Der Stich bleibt liegen. ${t.players[2].name} spielt als Nächster aus.`);
+  assert.strictEqual(ev.text, 'Nebel! Der Stich bleibt liegen.');
   E.collectTrick(t, rng(3));
   assert.strictEqual(t.pot, 1);
   assert.strictEqual(t.leader, 2, 'höchster ohne Nebel spielt aus, nicht Nebel-Spieler/alter Ausspieler');
@@ -327,7 +327,7 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(t.phase, 'trickEnd');
   assert.strictEqual(t.lastTrick.winner, 0);
   assert.strictEqual(t.events.length, 1, 'Gewinner-Ansage erst nach der Pause');
-  assert.strictEqual(t.events[0].duration, 6000, 'Gewinner-Ansage bleibt 6 s');
+  assert.strictEqual(t.events[0].duration, 4200, 'Gewinner-Ansage bleibt 4,2 s (Kommentator-Stil: kurz statt lang)');
   console.log('OK Stichende-Pause: erst liegen, dann Gewinner-Ansage');
 }
 { // Bombe: niemand bekommt den Stich, höchster Spieler OHNE Bombe spielt aus
@@ -394,12 +394,31 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(t.phase, 'wolkeChoice');
   assert.strictEqual(t.pending.seat, 1, 'Stich-Gewinner ändert, nicht der Wolke-Spieler');
   const mussEv = t.events[t.events.length-1];
-  assert.strictEqual(mussEv.text, 'Spieler 2 gewinnt den Sturmwirbel-Stich und muss seine Ansage um 1 ändern.');
+  assert.strictEqual(mussEv.text, 'Sturmwirbel-Stich an Spieler 2 – Ansage um 1 ändern!');
   assert.strictEqual(mussEv.delay, E.ACTION_DELAY); assert.strictEqual(mussEv.duration, 5400);
   E.wolkeAdjust(t, 1, 1, rng(3));
   assert.strictEqual(t.players[1].bid, 2);
   assert.strictEqual(t.events[t.events.length-1].text, 'Spieler 2 ändert seine Ansage um +1 auf 2.');
   console.log('OK Wolke-Ansagen: Spielen nur Farbe, Gewinner muss ändern, dann +1-Info');
+}
+{ // Wolke-Anpassung im Schweigegelübde: neuer Ansage-Wert darf in
+  // KEINER öffentlichen Meldung auftauchen (Dennis) – nur der Spieler
+  // selbst erfährt privat Richtung + neuen Wert.
+  const t = scenario([['sonder-wolke','blau-02'],['rot-13','blau-03'],['rot-02','blau-04']],
+    [[0,'sonder-wolke','rot'],[1,'rot-13'],[2,'rot-02']], 'gruen');
+  t.bidMode = 'geheim';
+  t.players[1].bid = 1;
+  E.collectTrick(t, rng(3));
+  assert.strictEqual(t.phase, 'wolkeChoice');
+  const before = t.events.length;
+  E.wolkeAdjust(t, 1, 1, rng(3));
+  assert.strictEqual(t.players[1].bid, 2);
+  const pub = E.viewFor(t, 0).events.filter(ev => ev.id > 0).slice(-4);
+  assert.ok(pub.some(ev => ev.text === 'Spieler 2 passt seine Ansage an.'), 'öffentlich nur neutrale Anpassungs-Meldung');
+  assert.ok(!pub.some(ev => /auf 2|\+1|−1/.test(ev.text)), 'kein neuer Wert/keine Richtung öffentlich');
+  const priv = E.viewFor(t, 1).events;
+  assert.ok(priv.some(ev => ev.text === 'Du änderst deine Ansage um +1 auf 2.'), 'privat erfährt der Spieler seinen neuen Wert');
+  console.log('OK Wolke im Schweigegelübde: Anpassung ohne Wert/Richtung nach außen');
 }
 { // Jongleur/Farbwechsel: beim Spielen nur die Bestimmung ansagen
   const j = scenario([['sonder-jongleur','rot-02'],['blau-03','rot-03'],['blau-04','rot-04']],
@@ -408,7 +427,7 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(jEv.text, 'Klingentänzer! Spieler 1 spielt 7½ in Blau.', 'Jongleur-Spielansage ohne Weitergeben-Versprechen');
   E.collectTrick(j, rng(3));
   assert.strictEqual(j.phase, 'jongleurPass', 'Weitergeben erst nach dem Stich');
-  assert.strictEqual(j.events[j.events.length-1].text, 'Klingentänzer! Jeder gibt jetzt eine Karte nach links weiter.');
+  assert.strictEqual(j.events[j.events.length-1].text, 'Klingentänzer! Alle geben eine Karte nach links.');
   E.jongleurPass(j, 0, 'rot-02'); E.jongleurPass(j, 1, 'rot-03'); E.jongleurPass(j, 2, 'rot-04');
   for (let seat = 0; seat < 3; seat++) {
     const priv = E.viewFor(j, seat).events.filter(ev => ev.text.includes('Du bekommst'));
@@ -440,7 +459,7 @@ function scenario(hands, plays, trump='rot') {
     const t = trumpRound(idx);
     assert.strictEqual(t.phase, 'bidding', name + ' aufgedeckt: keine Wahl');
     assert.strictEqual(t.trump, null, name + ' aufgedeckt: kein Trumpf');
-    assert.ok(t.events.some(ev => ev.text === `Trumpfkarte ist ein ${name} – kein Trumpf in dieser Runde.`), name + '-Info-Ansage');
+    assert.ok(t.events.some(ev => ev.text === 'Kein Trumpf in dieser Runde.'), name + '-Info-Ansage');
     assert.strictEqual(E.viewFor(t, 1).trump, null);
   }
   for (const [idx, name] of [[65,'Sturmwirbel'],[64,'Klingentänzer']]) {
@@ -467,7 +486,7 @@ function scenario(hands, plays, trump='rot') {
     // Ereignis-Texte kurz halten (Dennis: lange Ansagen zerhacken die
     // Punkte-Tabelle) – Mondbestie-Ansage nennt die genommene Karte,
     // ohne den alten Zusatz „hat die Mondbestie, tauscht …“.
-    assert.ok(t.events.some(ev => ev.text === 'Mondbestie! Spieler 1 nimmt Sturmwirbel vom Stapel und bestimmt den Trumpf.'),
+    assert.ok(t.events.some(ev => ev.text === 'Mondbestie! Spieler 1 nimmt Sturmwirbel und bestimmt den Trumpf.'),
       'Mondbestie-Ansage kurz: ' + t.events.map(ev => ev.text).join(' | '));
     assert.ok(!t.events.some(ev => ev.text.includes('hat die Mondbestie, tauscht')), 'alter Mondbestie-Langtext weg');
   }
@@ -739,9 +758,11 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(v.phase, 'playing', 'nach allen Ansagen wird gespielt');
   view = E.viewFor(v, 0);
   assert.ok(view.players.every(p => p.bid !== null), 'verdeckt: nach Aufdecken alle Ansagen sichtbar');
-  assert.ok(v.events.some(ev => ev.text.startsWith('Alle Ansagen aufgedeckt:')), 'Aufdeck-Ansage');
+  assert.ok(v.events.some(ev => ev.text === 'Ansagen aufgedeckt!'), 'Aufdeck-Ansage');
 
-  // Geheim: Ansagen bis Rundenende unsichtbar (außer eigene), Punkte/Stiche sichtbar
+  // Geheim (Schweigegelübde): Ansagen UND fremde Stichzahlen bis zum
+  // Rundenende unsichtbar (Dennis) – nur eigene Werte sieht man selbst,
+  // der Gesamtpunktestand (score) bleibt offen.
   const g = E.createTable({ playerCount: 4, rounds: 5, bidMode: 'geheim', hostToken: 'h' });
   assert.strictEqual(g.plusMinus, false, 'geheim: +1/-1 automatisch aus');
   E.startGame(g, rng(33));
@@ -753,8 +774,15 @@ function scenario(hands, plays, trump='rot') {
   view = E.viewFor(g, 0);
   assert.strictEqual(view.players[0].bid, 1, 'geheim: eigene Ansage sichtbar');
   assert.ok(view.players.slice(1).every(p => p.bid === null && p.bidDone), 'geheim: fremde Ansagen unsichtbar');
-  assert.ok(view.players.every(p => typeof p.tricks === 'number' && typeof p.score === 'number'), 'Stiche/Punkte bleiben sichtbar');
+  assert.strictEqual(typeof view.players[0].tricks, 'number', 'geheim: eigene Stichzahl sichtbar');
+  assert.ok(view.players.slice(1).every(p => p.tricks === null), 'geheim: fremde Stichzahlen unsichtbar');
+  assert.ok(view.players.every(p => typeof p.score === 'number'), 'Punktestand bleibt sichtbar');
   assert.strictEqual(E.knownBid(g, 1, 0), null, 'Bot kennt geheime Ansage nicht');
+  assert.strictEqual(E.knownTricks(g, 1, 0), null, 'fremde Stichzahl im Schweigegelübde geheim');
+  assert.strictEqual(E.knownTricks(g, 0, 0), g.players[0].tricks, 'eigene Stichzahl bekannt');
+  // Kein Karten-Verlauf mehr an Clients: nur Runden-Ergebnisse + letzter Stich
+  assert.ok(!('trickHistory' in view), 'API-Zustand ohne Stich-Karten-Historie');
+  assert.ok(Array.isArray(view.history) && 'lastTrick' in view, 'Runden-Ergebnisse + letzter Stich bleiben');
 
   // Komplette Schnell-Partien verdeckt + geheim mit Bots laufen durch
   for (const bidMode of ['verdeckt', 'geheim']) {

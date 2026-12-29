@@ -227,6 +227,7 @@ function ensureProfileProgress(prof) {
   if (!prof || typeof prof !== 'object') return prof;
   if (prof.email === undefined) prof.email = null;
   if (prof.linkedAt === undefined) prof.linkedAt = null;
+  if (!Array.isArray(prof.unlockSeen)) prof.unlockSeen = [];
   prof.categories = prof.categories || {};
   prof.achievements = prof.achievements || {};
   prof.counters = prof.counters || {};
@@ -570,10 +571,32 @@ function dailyLeaderboard(store, date) {
     return { id:e.profileId, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'', xp:progress.xp, level:progress.level, league:leagueForPoints(p.ladder ? p.ladder.points : LADDER_START), score:e.score, games:e.games||1 };
   }).sort((a,b)=>b.score-a.score || a.name.localeCompare(b.name)) };
 }
+// Freischaltungen, die dem Spieler noch nicht als Overlay gezeigt
+// wurden (Dennis): neue Erfolge inkl. ihrer Belohnungen (Titel,
+// Kartenrücken). Der Gesehen-Status liegt im Profil (unlockSeen),
+// überlebt also Deploys und Gerätewechsel am selben Profil.
+function newUnlocksFor(store, profileId) {
+  ensureStore(store); const p = store.players[profileId];
+  if (!p) return [];
+  ensureProfileProgress(p);
+  const unlocked = p.achievements || {}, seen = new Set(p.unlockSeen || []);
+  return ACHIEVEMENTS.filter(a => unlocked[a.id] && !seen.has(a.id))
+    .map(a => ({ id:a.id, icon:a.icon, name:a.name, reward:a.reward || '', title:a.title || null, cardBack:a.cardBack || null }));
+}
+function markUnlocksSeen(store, profileId, ids) {
+  ensureStore(store); const p = store.players[profileId];
+  if (!p) return [];
+  ensureProfileProgress(p);
+  const unlocked = p.achievements || {}, seen = new Set(p.unlockSeen || []);
+  for (const id of Array.isArray(ids) ? ids : []) if (unlocked[id]) seen.add(String(id));
+  p.unlockSeen = [...seen];
+  return newUnlocksFor(store, profileId);
+}
 function achievementsFor(store, profileId) {
   ensureStore(store); const p = store.players[profileId] || {};
   const unlocked = p.achievements || {};
-  return { achievements: ACHIEVEMENTS.map(a=>({ ...a, unlocked:!!unlocked[a.id], unlockedAt:unlocked[a.id]||null })),
+  return { newUnlocks: newUnlocksFor(store, profileId),
+    achievements: ACHIEVEMENTS.map(a=>({ ...a, unlocked:!!unlocked[a.id], unlockedAt:unlocked[a.id]||null })),
     unlockedTitles: ACHIEVEMENTS.filter(a=>a.title&&unlocked[a.id]).map(a=>a.title),
     titles: ACHIEVEMENTS.filter(a=>a.title).map(a=>({ title:a.title, desc:a.desc, unlocked:!!unlocked[a.id] })),
     unlockedCardBacks: ['standard', ...ACHIEVEMENTS.filter(a=>a.cardBack&&unlocked[a.id]).map(a=>a.cardBack)],
@@ -981,7 +1004,7 @@ function leaderboard(store, profileId = '') {
       })
       .sort((a,b)=>b.points-a.points || b.wins-a.wins || b.winRate-a.winRate || a.name.localeCompare(b.name));
   }
-  const result = { categories:{ ladder:'⚔️ Ladder · Online gegen Menschen', ...CATEGORIES },
+  const result = { categories:{ ladder:'⚔️ Online gegen Spieler', ...CATEGORIES },
     lists:out, ladderStart:LADDER_START, ladderDeltas:LADDER_DELTAS,
     leagues:leagueTable(),
     achievementXp:ACHIEVEMENT_XP };
@@ -994,4 +1017,4 @@ function leaderboard(store, profileId = '') {
   }
   return result;
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES };

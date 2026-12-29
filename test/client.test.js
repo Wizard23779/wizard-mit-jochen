@@ -39,7 +39,7 @@ assert.ok(appJs.includes('Standard – Ansagen nacheinander'), 'Standard-Ansage-
 assert.ok(!appJs.includes('Offen – nacheinander, alle hören mit'), 'alter Offen-Modusname noch im Setup');
 assert.ok(!appJs.includes('Offene Ansage'), 'altes Label „Offene Ansage“ noch im Client');
 const anleitungHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'anleitung.html'), 'utf8');
-assert.ok(anleitungHtml.includes('<strong>Standard</strong> (Ansagen nacheinander)'), 'Anleitung: Standard-Modus fehlt');
+assert.ok(anleitungHtml.includes('<strong>Standard – Ansagen nacheinander:</strong>'), 'Anleitung: Standard-Modus fehlt');
 assert.ok(!anleitungHtml.includes('<strong>Offen</strong>'), 'Anleitung: alter Offen-Modusname noch da');
 console.log('OK Client: Ansage-Modus „Standard – Ansagen nacheinander“');
 
@@ -78,7 +78,7 @@ console.log('OK Client: Runde 1 ohne Hellsehen/Stirn, Option „Runde 1 mit Trum
   const iLiga = html.indexOf('data-rules-section="liga"');
   assert.ok(iPrinzip > -1 && iPrinzip < iKarten && iKarten < iModi && iModi < iApp && iApp < iLiga,
     'Anleitung: Abschnitte in falscher Reihenfolge');
-  assert.ok(html.indexOf('Worum geht es?') < iKarten, 'Anleitung: Spielprinzip nicht zuerst');
+  assert.ok(html.indexOf('Erst die Punkte, dann der Rest') < iKarten, 'Anleitung: Spielprinzip nicht zuerst');
   assert.ok(appJs.includes('wireRulesTabs'), 'Anleitung: Reiter-Logik fehlt in app.js');
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
   assert.ok(css.includes('.rules-nav') && css.includes('.rules-tab'), 'Anleitung: Reiter-Stil fehlt');
@@ -101,10 +101,15 @@ assert.ok(appJs.includes('Einfarben-Fluch aktiv – nur der Zahlenwert zählt'),
 assert.ok(appJs.includes('mode-strip'), 'Modus-Leiste im Spiel fehlt');
 console.log('OK Client: aktiver Einfarben-Fluch im Spiel sichtbar');
 
-// Ausspieler-Symbol: deutliches Badge + Status, auch in der Ansage-Phase
+// Ausspieler-Symbol: deutliches Badge + Status, auch in der Ansage-Phase.
+// Statuszeile im Kommentator-Stil (Dennis): nur das aktuelle Ereignis,
+// keine Verkettung veralteter Meldungen, kein „Stich liegt – kurz gucken“.
 for (const marker of ['▶ SPIELT AUS', 'leader-chip', 'isLeaderSeat', 'Du spielst aus',
-  'startet die Runde', 'spielt als Nächster aus', 'own-leader'])
-  assert.ok(appJs.includes(marker), `Ausspieler-Marker fehlt: ${marker}`);
+  'spielt aus.', 'holt den Stich.', 'Stich ist durch.', 'own-leader'])
+  assert.ok(appJs.includes(marker), `Ausspieler-/Kommentator-Marker fehlt: ${marker}`);
+for (const gone of ['Stich liegt – kurz gucken', 'startet die Runde', 'spielt als Nächster aus',
+  'legt … ·', 'leaderStatusText'])
+  assert.ok(!appJs.includes(gone), `Verkettete Alt-Meldung noch im Client: ${gone}`);
 assert.ok(!appJs.includes('▶ START'), 'altes START-Badge noch da');
 const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
 assert.ok(css.includes('.chip.leader-chip') && css.includes('.badge.leader'), 'Ausspieler-Stil fehlt');
@@ -112,8 +117,8 @@ console.log('OK Client: Ausspieler-Symbol am Badge und im Status');
 
 // Hauptmenü mit Banner + Untermenüs (Setup/Optionen), Intro nur beim Laden
 for (const marker of ['menu-banner', 'banner-card', 'function mainMenu', 'function setupMenu',
-  'function optionsMenu', '▶ Spiel erstellen', '🎓 Tutorial spielen', '📖 Regeln', '⚙ Optionen',
-  '📱 App installieren', 'Zurück zum Hauptmenü', 'Spiel einrichten', 'Standard-Schwierigkeit',
+  'function optionsMenu', '▶ Spiel erstellen', '🎓 Tutorial spielen', 'ICONS.book} Regeln', 'ICONS.gear} Optionen',
+  'ICONS.install} App installieren', 'Zurück zum Hauptmenü', 'Spiel einrichten', 'Standard-Schwierigkeit',
   'Tempo (Pausen', 'Ansagen-Dauer', 'Animationen reduzieren', 'wiz-tempo', 'wiz-announce',
   'wiz-reduce-motion', 'reduce-motion', 'getOptions'])
   assert.ok(appJs.includes(marker), `Hauptmenü-Marker fehlt: ${marker}`);
@@ -180,8 +185,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v86'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=86') && swJs.includes('/style.css?v=86'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v88'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=88') && swJs.includes('/style.css?v=88'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -189,9 +194,13 @@ assert.ok(!css.includes("url('/menu-bg.webp') center top/cover"),
   'Hauptmenü-Hintergrund zeigt noch die dunkle Bildoberkante');
 for (const marker of ['Musik: An', 'Musik: Aus', 'opt-music-state', "sfxClick('primary')"])
   assert.ok(appJs.includes(marker), `Musik-Optionen/Klick-Marker fehlt: ${marker}`);
-assert.ok(!appJs.includes('musicToggleHtml') && !appJs.includes('id="music-toggle"'),
-  'Musik-Schalter steht noch im Hauptmenü');
-assert.ok(!css.includes('.music-toggle'), 'Alter Musik-Schalter noch gestylt');
+assert.ok(!appJs.includes('musicToggleHtml') && !appJs.includes('id="music-toggle"')
+  && !appJs.includes('id="menu-music"') && !appJs.includes("$('#menu-music')"),
+  'Musik-Schalter steht noch im Hauptmenü/in der Leiste');
+assert.ok(!appJs.includes('Schnellschalter gibt es oben im Hauptmenü'),
+  'Optionen behaupten noch einen Musik-Schnellschalter im Hauptmenü');
+assert.ok(!css.includes('.music-toggle') && !css.includes('.strip-icon.music-off'),
+  'Alter Musik-Schalter/Leisten-Symbol noch gestylt');
 console.log('OK Client: Intro-Musik mit Crossfade ins Hauptmenü');
 
 // Obere Leiste im Spiel: Runde + Ansagen-Summe groß, Über-/Unteransage
@@ -237,7 +246,7 @@ for (const marker of ['function openQrScanner', 'id="menu-friends-online"', 'fri
   'Kamera-Berechtigung abgelehnt', 'kein Shadowtrick-Einladungscode',
   'ShadowtrickApp', "matchMedia('(display-mode: standalone)')",
   'navigator.standalone', 'btn.remove()',
-  "isStandaloneApp() ? '' : '<button"])
+  "isStandaloneApp() ? '' : `<button class=\"btn main-btn menu-install\" id=\"install-app\">"])
   assert.ok(appJs.includes(marker), `Scanner/Install-Marker fehlt: ${marker}`);
 assert.ok(!appJs.includes('✓ App ist installiert'),
   'Install-Button darf in der App nicht mehr als „installiert“ stehen');
@@ -246,10 +255,10 @@ assert.ok(css.includes('.qr-box') && css.includes('.qr-frame'), 'Scanner-Stil fe
 console.log('OK Client: QR-Scanner, Install-Button nur im Browser');
 
 // Profil + Rangliste im Hauptmenü (Buttons, Menüs, Avatare, Tabs)
-for (const marker of ['👤 Profil', '🏆 Rangliste', 'id="menu-profile"', 'id="menu-ranking"',
+for (const marker of ['ICONS.person} Profil', 'ICONS.trophy} Rangliste', 'id="menu-profile"', 'id="menu-ranking"',
   'function profileMenu', 'function rankingMenu', 'function getProfile', 'function saveProfile',
   'function avatarHtml', 'avatar-grid', 'data-avatar', 'prof-name', 'prof-title', 'data-color',
-  'ranking-tabs', 'data-ranking-tab', 'Online gegen Menschen', 'Bots · Lehrling',
+  'ranking-tabs', 'data-ranking-tab', 'Online gegen Spieler', 'Bots · Lehrling',
   'Bots · Aufsteiger', 'Bots · Bannkreis-Meister', 'own-row', 'menu-grid',
   "enterScreen('profile')", "enterScreen('ranking')", '/api/ranking', '/api/profile',
   'profile: ident.profile', 'wiz-profile-id', 'wiz-avatar', 'Rangliste ('])
@@ -280,9 +289,9 @@ console.log('OK Client: Profil + Rangliste im Hauptmenü mit Avataren');
   for (const marker of ['Gegen Bots · Lehrling', 'Gegen Bots · Aufsteiger', 'Gegen Bots · Bannkreis-Meister',
     'Gegen Bots · Erzmagier'])
     assert.ok(rankingJs.includes(marker), `Schwierigkeits-Name fehlt in ranking.js: ${marker}`);
-  for (const marker of ['(Lehrling, Aufsteiger, Bannkreis-Meister, Erzmagier)', '<strong>Lehrling</strong>',
+  for (const marker of ['<strong>Lehrling</strong>',
     '<strong>Aufsteiger</strong>', '<strong>Bannkreis-Meister</strong>', '<strong>Erzmagier</strong>',
-    'Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100, Erzmagier 150)'])
+    'Klassen-Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100, Erzmagier 150)'])
     assert.ok(anleitungHtml.includes(marker), `Schwierigkeits-Name fehlt in der Anleitung: ${marker}`);
   const displaySources = appJs + serverJs + engineJs + rankingJs + anleitungHtml;
   for (const gone of ['Gaukler-Lehrling', 'Schatten-Spieler', 'Gaukler-Lehrlinge',
@@ -312,7 +321,7 @@ console.log('OK Client: Selfie-Rechte mit Einstellungen-Button und Retry');
 
 // Profil-Ansicht aufgeräumt: Level+EP kompakt in der Kopf-Karte, EINE
 // Liga-Karte, Statistik-Raster ohne Dubletten, Wertung „Online gegen
-// Menschen“ statt „Ladder · …“, kein Staffel-Erklärsatz im Profil.
+// Spieler“ statt „Ladder · …“, kein Staffel-Erklärsatz im Profil.
 {
   const menuSrc = appJs.slice(appJs.indexOf('function profileMenu()'),
     appJs.indexOf('function loadProfileStats'));
@@ -328,7 +337,7 @@ console.log('OK Client: Selfie-Rechte mit Einstellungen-Button und Retry');
     'Profil: genau eine Liga-Karte erwartet');
   for (const marker of ['profile-league-box', 'leagueLogo(myLeague.id)',
     'Liga ${myLeague.label}', 'Noch ${myLeague.pointsToNext} Punkte bis',
-    "key === 'ladder' ? '⚔️ Online gegen Menschen'"])
+    "key === 'ladder' ? '⚔️ Online gegen Spieler'"])
     assert.ok(statsSrc.includes(marker), `Profil-Liga/Wertung-Marker fehlt: ${marker}`);
   for (const gone of ['EP gesamt', "stat(progress.level,", "stat(progress.xp,",
     "stat(ladder.points,", 'stat(myLeague.icon', 'Ladder · Online',
@@ -512,10 +521,10 @@ console.log('OK Client: Hauptmenü-Lobby mit Symbol-Leiste, Sozialmenü und Prof
 // Alle Profile / Freunde), kein verschachtelter Listen-Umschalter.
 // Jeder Reiter zeigt direkt seine Ansicht, immer nur eine Liste.
 {
-  for (const marker of ['data-lobby-tab="chat">💬 Chat</button>',
-    'data-lobby-tab="online">🟢 Gerade online</button>',
-    'data-lobby-tab="all">👥 Alle Profile</button>',
-    'data-lobby-tab="friends">👥 Freunde</button>',
+  for (const marker of ['data-lobby-tab="chat">${ICONS.chat} Chat</button>',
+    'data-lobby-tab="online">${ICONS.person} Gerade online</button>',
+    'data-lobby-tab="all">${ICONS.friends} Alle Profile</button>',
+    'data-lobby-tab="friends">${ICONS.friends} Freunde</button>',
     "['chat', 'online', 'all', 'friends'].includes(tab)",
     "lobbyTab === 'online'", "lobbyTab === 'all'", "lobbyTab === 'friends'",
     'id="lobby-friends-pane"', 'function loadLobbyFriends', 'function socialFriendRow',
@@ -539,9 +548,9 @@ console.log('OK Client: Hauptmenü-Lobby mit Symbol-Leiste, Sozialmenü und Prof
 // Kein doppelter „Alle Profile“-Button: Nur der gleichrangige Reiter im
 // Lobby-Fenster heißt so – kein toter Doppel-Button.
 {
-  const labelCount = (appJs.match(/👥 Alle Profile/g) || []).length;
+  const labelCount = (appJs.match(/Alle Profile<\/button>/g) || []).length;
   assert.strictEqual(labelCount, 1, '„Alle Profile“ kommt als Button mehrfach vor');
-  assert.ok(appJs.includes('data-lobby-tab="all">👥 Alle Profile</button>'),
+  assert.ok(appJs.includes('data-lobby-tab="all">${ICONS.friends} Alle Profile</button>'),
     'Funktionierender Alle-Profile-Reiter fehlt');
   console.log('OK Client: Genau ein Alle-Profile-Button, kein Doppel-Button');
 }
@@ -646,7 +655,7 @@ console.log('OK Client: Hauptmenü-Lobby mit Symbol-Leiste, Sozialmenü und Prof
 for (const marker of ['function displayName', 'Magierjäger Dennis · Lv. 7',
   'displayName(m, { own:m.own })', 'displayName(p, { own:p.own })',
   'displayName(r, { own:r.id===me.id })', 'displayName(state.players[a.seat])',
-  "['ladder','⚔️ Ladder · Online gegen Menschen']", "rankingMenu('ladder')",
+  "['ladder','⚔️ Online gegen Spieler']", "rankingMenu('ladder')",
   'level-box', 'level-bar', '${ladder.points} Punkte', 'Levelaufstieg',
   '⭐ EP:', '⚔️ Punkte:', 'cacheOwnProgress', 'progressFromXp',
   'Gast · ohne EP/Punkte', 'jeder Erfolg gibt +'])
@@ -689,7 +698,7 @@ console.log('OK Client: Private Nachrichten an Freunde');
     assert.ok(!appJs.includes(gone), `Spieler-Liste/Suche noch in Freunde-Ansicht: ${gone}`);
   for (const marker of ['Spieler findest du im Tab „Alle Profile“',
     'Spieler findest du im Sozialmenü im Tab „Alle Profile“',
-    'data-lobby-tab="all">👥 Alle Profile</button>'])
+    'data-lobby-tab="all">${ICONS.friends} Alle Profile</button>'])
     assert.ok(appJs.includes(marker), `Freunde-Hinweis/Alle-Profile-Tab fehlt: ${marker}`);
   // Badge-Logik: eigene rote Zahl für Anfragen, per Heartbeat aktuell
   for (const marker of ['function setReqBadge', "querySelector('.req-badge')",
@@ -795,10 +804,12 @@ console.log('OK Client: Private Nachrichten an Freunde');
   // 6) Bannkreis mit eigener Farbwahl und normale Karten: keine Ableitung
   assert.strictEqual(dctx.info({ seat: 0, cardId: 'sonder-bannkreis', choice: 'rot' }, [], null, false), null, 'Bannkreis-Wahl bleibt eigenes Badge');
   assert.strictEqual(dctx.info({ seat: 0, cardId: 'rot-05', choice: null }, [], null, false), null, 'Zahlenkarte ohne Ableitung');
-  // Verdrahtung in Tischkarte, letztem Stich, Verlauf und Zoom
+  // Verdrahtung in Tischkarte, letztem Stich und Zoom (der Verlauf zeigt
+  // seit Dennis' Korrektur keine Stich-Karten mehr – keine Verdrahtung dort).
   for (const marker of ['derivedSuitBadge(play, state.trick, state.trump, state.einfarbig)',
-    'derivedSuitBadge(play, lt.plays', 'derivedSuitSuffix(pl, tr.plays', 'data-zoom-dsuit', "dataset.zoomDsuit"])
+    'derivedSuitBadge(play, lt.plays', 'data-zoom-dsuit', "dataset.zoomDsuit"])
     assert.ok(appJs.includes(marker), `Dieb-Anzeige nicht verdrahtet: ${marker}`);
+  assert.ok(!appJs.includes('derivedSuitSuffix(pl, tr.plays'), 'Verlauf zeigt noch Stich-Karten mit Farb-Zusatz');
   assert.ok(css.includes('.suit-dot.suit-none'), 'Farblos-Punkt-Stil fehlt');
   assert.ok(dctx.badge(dieb, [dieb], null, false).includes('suit-dot suit-none'), 'Farblos zeigt den kleinen Punkt statt Banner');
   assert.ok(dctx.badge(dieb, trick2, null, false).includes('suit-dot suit-rot'), 'Farb-Punkt in Rot an der Karte');
@@ -858,7 +869,7 @@ console.log('OK Client: Private Nachrichten an Freunde');
   assert.ok(appJs.includes('${suitChoiceBadge(play)}${derivedSuitBadge(play, state.trick'), 'Tischkarte zeigt Farb-Badges');
   assert.ok(!appJs.includes('${esc(choiceSuffix(play))}'), 'Letzter Stich: kein Farb-Text zusätzlich zum Badge');
   assert.ok(!appJs.includes('${esc(derivedSuitSuffix(play, lt.plays'), 'Letzter Stich: kein Zählt-als-Text zusätzlich zum Badge');
-  assert.ok(appJs.includes('derivedSuitSuffix(pl, tr.plays'), 'Verlauf (nur Text) behält den Farb-Zusatz als einzige Anzeige');
+  assert.ok(!appJs.includes('derivedSuitSuffix(pl, tr.plays'), 'Verlauf zeigt keine Stich-Karten mehr (Dennis: keine Karten-Historie)');
   // Großansicht: Farbe als reine Textzeile (kein Badge nötig)
   assert.ok(appJs.includes('Gewählte Farbe: ${SUIT_LABEL[choiceSuit]}'), 'Zoom: gewählte Farbe als Textzeile');
   assert.ok(appJs.includes('Zählt als ${c.value} in: ${SUIT_LABEL[derivedSuit]}'), 'Zoom: abgeleitete Farbe als Textzeile');
@@ -959,7 +970,8 @@ assert.ok(css.includes('.main-menu .menu-bottom{margin-top:auto}'),
 console.log('OK Client: Hauptmenü Banner oben, Buttons unten');
 
 // Liga-Anzeige: nirgends „Ladder <Zahl>“, nur „<Zahl> Punkte“ + Liga-Badge.
-for (const bad of ['Ladder ${', "'Ladder ' +", '· Ladder ', 'Ladder-Punkte', 'Ladderpunkte', '⚔️ Ladder:'])
+for (const bad of ['Ladder ${', "'Ladder ' +", '· Ladder ', 'Ladder-Punkte', 'Ladderpunkte', '⚔️ Ladder:',
+  'Ladder · Online', 'Online gegen Menschen'])
   assert.ok(!appJs.includes(bad), `alte Ladder-Anzeige noch da: ${bad}`);
 for (const good of ['${p.ladderPoints ?? 20} Punkte', '${ladder.points} Punkte',
   "(p.ladderPoints ?? 20) + ' Punkte'", '${a.ladder.pointsAfter} Punkte'])
@@ -970,7 +982,7 @@ console.log('OK Client: Punkte-Anzeige statt Ladder-Zahl');
 // getrennter Rangliste/Ligen, eigener Stand oben, Reiter für Ladder,
 // Bot-Listen, Tages-Rangliste und Liga-Stufen (alle 15 Stufen mit
 // Grenzen, Aufstiegs-Abstand, Abstiegs-Puffer und eigenen Logos).
-for (const marker of ['id="menu-ranking"', '>🏆 Rangliste & Liga</button>',
+for (const marker of ['id="menu-ranking"', 'ICONS.trophy} Rangliste & Liga</button>',
   "$('#menu-ranking').onclick = () => rankingMenu('ladder')",
   'function rankingMenu', "enterScreen('ranking')",
   'function leagueMenuHtml', 'function leagueStatusHtml', 'function leagueStagesHtml',
@@ -1311,8 +1323,9 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
     'Beitreten-Button nutzt nicht dieselben Stil-Klassen wie der Start-Button');
   assert.ok(joinBtn[1].split(' ').includes('portal-play'),
     'Beitreten-Button ohne Portal-Stil-Klasse');
-  assert.ok(menuSrc.includes('<span class="portal-play-label">🚪 Spiel beitreten</span>'),
+  assert.ok(menuSrc.includes('<span class="portal-play-label">${ICONS.key} Spiel beitreten</span>'),
     'Beitreten-Button ohne Portal-Label wie beim Start-Button');
+  assert.ok(!appJs.includes('🚪'), 'Tür-Symbol noch irgendwo im Client (Dennis: weg damit)');
   assert.ok(appJs.includes("$('#menu-join').onclick = e => portalToJoin(e.currentTarget)"),
     'Beitreten-Button ohne Flammen-Übergang (portalToJoin)');
   assert.ok(appJs.includes('function portalToJoin(btn) { portalBurn(btn, openGamesMenu); }'),
@@ -1340,7 +1353,7 @@ for (const marker of ['function friendButtons', 'function bindFriendButtons', 'f
   'function updateDmNotice', 'function showDmToast', 'dm-toast', 'Neue Nachricht von', 'clearDmUnreadLocal',
   'id="menu-join"', 'function openGamesMenu', '/api/open-games', 'portalToJoin', 'data-open-join',
   'function loadLobbyInviteFriends', 'data-lobby2-invite', 'Freunde einladen',
-  'give-selected', 'give-badge', 'id="give-confirm"', 'id="dieb-confirm"', 'let giveSelection',
+  'give-selected', 'give-badge', 'id="dieb-confirm"', 'let giveSelection',
   'function suitChoiceBadge', 'suit-dot suit-', 'function choiceSuffix', 'data-zoom-choice',
   'function bannkreisNeedsChoice', 'excludeSuit', 'Aktueller Trumpf ist',
   'function sortHand', 'sortHand(me.hand, state.trump)'])
@@ -1357,7 +1370,13 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   const zoomAt = ht.indexOf('cardZoom(id, why)');
   assert.ok(passAt >= 0 && diebAt >= 0 && zoomAt > diebAt, 'Weitergabe-Schritte laufen noch in den Zoom');
   assert.ok(ht.includes('giveSelection = id'), 'Weitergabe-Auswahl wird nicht markiert');
-  console.log('OK Client: Weitergabe markiert statt Zoom, Bestätigungs-Buttons verdrahtet');
+  // Klingentänzer: KEIN großer Bestätigungs-Button mehr (Dennis) – der
+  // zweite Tipp auf die markierte Karte (Markierung = Tippziel) gibt ab.
+  assert.ok(!appJs.includes('id="give-confirm"'), 'Großer Weitergeben-Button noch da');
+  assert.ok(ht.includes("if (giveSelection === id)") && ht.includes("act({type:'jongleur', cardId:id})"),
+    'Bestätigung über die Karten-Markierung fehlt');
+  assert.ok(appJs.includes('Markierte Karte nochmal antippen = weitergeben'), 'Hinweiszeile zur Markierungs-Bestätigung fehlt');
+  console.log('OK Client: Weitergabe markiert statt Zoom, Bestätigung per Karten-Markierung (kein großer Button)');
 }
 
 // --- Dennis/Sophia-Fixes: doppelte Anfrage-Buttons, späte Sozial-
@@ -1472,7 +1491,7 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   console.log('OK Client: Rejoin kompakte Pille + rotes ✕ mit Verlassen-Rückfrage');
 }
 
-// ---------- Nacht-Bau v86: Menü-Umbau, Musik-Schalter, Einladen, Lobby ----------
+// ---------- Nacht-Bau v86: Menü-Umbau, Musik nur in Optionen, Einladen, Lobby ----------
 {
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
   const menuAt = appJs.indexOf('function mainMenu()');
@@ -1494,16 +1513,34 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   const profSrc = appJs.slice(profAt, profAt + 6000);
   assert.ok(profSrc.includes('id="prof-achievements"'), 'Erfolge-Button fehlt im Profil');
   assert.ok(profSrc.includes('Erfolge'), 'Erfolge-Beschriftung fehlt im Profil');
-  // Leisten-Symbole: Sozial = EINE Figur (👤), Freunde = zwei (👥).
-  assert.ok(menuSrc.includes('id="menu-players" title="Sozialmenü" aria-label="Sozialmenü öffnen">👤'),
-    'Sozialmenü-Symbol ist nicht eine Figur');
-  assert.ok(menuSrc.includes('👥'), 'Freunde-Symbol (zwei Figuren) fehlt');
-  // Musik-Schnellschalter in der Leiste, gleiche Einstellung wie Optionen.
-  assert.ok(menuSrc.includes('id="menu-music"'), 'Musik-Schnellschalter fehlt im Hauptmenü');
-  assert.ok(appJs.includes('function setMusic'), 'Gemeinsamer setMusic-Helfer fehlt');
+  // Leisten-Symbole dunkel & einheitlich (Dennis): Gold-Glyphen (SVG)
+  // statt bunter Emojis – Sozial = EINE Figur, Freunde = zwei Figuren,
+  // Tages-Challenge = Kalenderblatt mit heutiger Tageszahl + roter
+  // Badge für offene Challenges.
+  assert.ok(menuSrc.includes('id="menu-players" title="Sozialmenü" aria-label="Sozialmenü öffnen">${ICONS.person}'),
+    'Sozialmenü-Symbol ist nicht die dunkle Einzel-Figur');
+  assert.ok(menuSrc.includes('${ICONS.friends}'), 'Freunde-Symbol (zwei Figuren) fehlt');
+  assert.ok(menuSrc.includes('${ICONS.chat}'), 'Chat-Symbol fehlt');
+  assert.ok(menuSrc.includes('${dailyIconHtml()}'), 'Kalender-Symbol der Tages-Challenge fehlt');
+  for (const gone of ['📅', '💬', '👤', '👥', '🚪'])
+    assert.ok(!menuSrc.includes(gone), `Altes Emoji noch in der Leiste: ${gone}`);
+  assert.ok(appJs.includes('class="cal-glyph"') && appJs.includes('id="cal-day"') && appJs.includes('berlinToday'),
+    'Kalenderblatt mit Tageszahl fehlt');
+  assert.ok(appJs.includes('id="daily-open-badge"') && appJs.includes('function refreshDailyBadge')
+    && appJs.includes('function markDailyDone') && appJs.includes('function dailyOpenCount'),
+    'Offene-Challenge-Badge/Logik fehlt');
+  assert.ok(css.includes('.cal-glyph') && css.includes('.daily-badge') && css.includes('.strip-icon svg'),
+    'Stile für Kalenderblatt/Badge/Glyphen fehlen');
+  // Musik: KEIN Schnellschalter/Symbol in der Leiste (Dennis-Korrektur) –
+  // geschaltet wird nur in den Optionen (dort muss der Schalter stehen).
+  assert.ok(!menuSrc.includes('id="menu-music"'), 'Musik-Symbol steht noch in der Leiste');
+  assert.ok(!menuSrc.includes("$('#menu-music')"), 'Musik-Schnellschalter noch im Hauptmenü verdrahtet');
+  assert.ok(!menuSrc.includes('🔊') && !menuSrc.includes('🔇'), 'Lautstärke-Symbol noch im Hauptmenü');
+  assert.ok(appJs.includes('id="opt-music"'), 'Musik-Schalter fehlt in den Optionen');
+  assert.ok(appJs.includes('function setMusic'), 'setMusic-Helfer für den Optionen-Schalter fehlt');
   assert.ok(appJs.includes("localStorage.setItem('wiz-music'"), 'setMusic schreibt die Einstellung nicht');
-  assert.ok(css.includes('.strip-icon.music-off'), 'Musik-Aus-Stil fehlt');
-  console.log('OK Client: Menü-Umbau (Spiel erstellen, Challenge-Symbol, Erfolge im Profil, 👤/👥, Musik-Schalter)');
+  assert.ok(!css.includes('.strip-icon.music-off'), 'Musik-Aus-Stil für das Leisten-Symbol noch da');
+  console.log('OK Client: Menü-Umbau (Spiel erstellen, Kalender-Challenge mit Tageszahl + Badge, Erfolge im Profil, dunkle Gold-Symbole, kein Musik-Symbol in der Leiste)');
 }
 {
   // Musik-Umschalter funktional: setMusic schreibt dieselbe
@@ -1518,7 +1555,7 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.strictEqual(store['wiz-music'], '0', 'Musik aus wird nicht gespeichert');
   ctx.setMusic(true);
   assert.strictEqual(store['wiz-music'], '1', 'Musik an wird nicht gespeichert');
-  console.log('OK Client: Musik-Schnellschalter schaltet dieselbe Einstellung wie die Optionen');
+  console.log('OK Client: Musik-Schalter in den Optionen schaltet die gespeicherte Einstellung');
 }
 {
   // Einladen-Menü schlank: keine externen Kanal-Buttons mehr.
@@ -1535,21 +1572,53 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   // Lobby: Zurück-Button + Gastgeber-Kennzeichnung + Start-Recht beim
   // aktuellen Gastgeber (hostSeat), nicht starr bei Sitz 0.
   assert.ok(appJs.includes('id="lobby-back"'), 'Zurück-Button fehlt in der Lobby');
-  assert.ok(appJs.includes("lb.onclick = () => leaveGame()"), 'Zurück-Button nutzt den Verlassen-Ablauf nicht');
+  // Zurück in der Lobby = nur ein Schritt in die Setup-Ansicht (Dennis),
+  // KEIN Verlassen/Dialog – der Tisch bleibt bestehen (Rejoin möglich).
+  assert.ok(appJs.includes("lb.onclick = () => setupMenu()"), 'Lobby-Zurück führt nicht in die Setup-Ansicht');
+  assert.ok(!appJs.includes("lb.onclick = () => leaveGame()"), 'Lobby-Zurück darf nicht mehr verlassen');
   assert.ok(appJs.includes('⭐ Gastgeber'), 'Gastgeber-Kennzeichnung fehlt in der Lobby');
   assert.ok(appJs.includes('state.mySeat===(state.hostSeat ?? 0)'), 'Start-Recht hängt nicht am hostSeat');
   console.log('OK Client: Lobby-Zurück-Button, Gastgeber-Chip, Start-Recht per hostSeat');
 }
 {
-  // Anleitung überarbeitet: keine Altersangabe, keine fremden
-  // Beispiel-Namen, korrekte Letzte-Runde-Passage.
-  for (const gone of ['10 Jahren', 'ab ca. 10', 'Anna', 'Clara'])
+  // Tisch-Layout + Nebel-Anzeige + Spielverlauf (Dennis): Karten auf
+  // eigener Ring-Ebene statt in den Boxen, Nebel als Mini-Karte in der
+  // Mitte (kein Text-Pott), Verlauf nur mit Runden-Ergebnissen.
+  for (const marker of ['const RING', 'trick-layer', 'table-card', 'pot-stack', "cardImg('sonder-nebel')", 'pot-count'])
+    assert.ok(appJs.includes(marker), `Tisch-/Nebel-Marker fehlt: ${marker}`);
+  assert.ok(!appJs.includes('Nebel-Pott:'), 'Text-Pott noch im Client');
+  assert.ok(!appJs.includes('trickHistory'), 'Client nutzt noch die Stich-Karten-Historie');
+  assert.ok(css.includes('.trick-layer') && css.includes('.pot-stack img'), 'Ring-/Pott-Stile fehlen');
+  console.log('OK Client: Karten-Ring getrennt von Boxen, Nebel als Mini-Karte, Verlauf ohne Kartenlisten');
+}
+{
+  // Freischalt-Overlays (Dennis): Erfolge direkt am Spielende zeigen +
+  // im Hauptmenü alles Neue gesammelt – Gesehen-Status serverseitig.
+  for (const marker of ['function showUnlockOverlay', 'function checkUnlockNews', 'function markUnlocksSeen',
+    '/api/profile/unlock-seen', 'unlock-overlay', 'unlockShownGameKey', 'data.newUnlocks || []'])
+    assert.ok(appJs.includes(marker), `Freischalt-Overlay-Marker fehlt: ${marker}`);
+  assert.ok(appJs.includes('Neuer Erfolg freigeschaltet!'), 'Spielende-Overlay-Titel fehlt');
+  assert.ok(appJs.includes('Das ist neu bei dir:'), 'Hauptmenü-Overlay-Titel fehlt');
+  assert.ok(css.includes('#unlock-overlay'), 'Overlay-Stil fehlt');
+  console.log('OK Client: Freischalt-Overlays am Spielende + im Hauptmenü, Gesehen-Status serverseitig');
+}
+{
+  // Anleitung komplett neu verfasst (Dennis): eigene Formulierungen,
+  // eigene Gliederung – keine Spielzeit-Angabe, kein Einsteiger-Satz,
+  // keine Altersangabe, keine fremden Beispiel-Namen, korrekte
+  // Letzte-Runde-Passage, aktuelle Regeln (Schweigegelübde-Geheimhaltung,
+  // Spielverlauf ohne Kartenlisten, Umkehr-Ausnahme beim Gaukler).
+  for (const gone of ['10 Jahren', 'ab ca. 10', 'Anna', 'Clara', '30–60', 'Minuten',
+    'Die komplette Anleitung', 'Stich liegt – kurz gucken'])
     assert.ok(!anleitungHtml.includes(gone), `Anleitung enthält noch: ${gone}`);
   assert.ok(!/\bBen\b/.test(anleitungHtml), 'Anleitung enthält noch Beispiel-Name Ben');
   assert.ok(!anleitungHtml.includes('es bleibt kein Stapel übrig – also auch kein Trumpf'),
     'Alte pauschale Letzte-Runde-Passage noch in der Anleitung');
   for (const keep of ['Morrigan', 'Vargrim', 'Thessa', 'Geht das Deck exakt auf',
-    '4 Spieler × 15 Runden', 'Auch in der letzten Runde wird eine Karte aufgedeckt'])
+    '4 Spieler × 15 Runden', 'Auch in der letzten Runde wird eine Karte aufgedeckt',
+    'Ablauf &amp; Punkte', 'Einstellungen &amp; Modi', 'Erst die Punkte, dann der Rest',
+    'Ausnahme Umkehr', 'passt seine Ansage an', 'nachschlagen geht nicht',
+    'Online gegen Spieler', 'zweite Tipp auf dieselbe Karte'])
     assert.ok(anleitungHtml.includes(keep), `Anleitung: neuer Inhalt fehlt: ${keep}`);
-  console.log('OK Client: Anleitung ohne Altersangabe/Alt-Namen, Letzte Runde korrekt je Deck');
+  console.log('OK Client: Anleitung neu verfasst (keine Spielzeit/Einsteiger/Altersangabe, aktuelle Regeln)');
 }

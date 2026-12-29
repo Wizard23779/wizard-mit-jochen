@@ -70,7 +70,7 @@ function shouldApplyPoll(seq, latestSeq, version, appliedVersion) {
 let modalOpen = false; // für Handy-Zurück: erst Dialog schließen, nicht Spiel verlassen
 const CARD_INFO = {
   zauberer:'Magier: gewinnt fast jeden Stich. Nur ein früher gespielter Magier oder der Urwyrm schlägt ihn.',
-  narr:'Gaukler: verliert fast jeden Stich. Nur wenn alle Gaukler spielen, gewinnt der erste.',
+  narr:'Gaukler: verliert fast jeden Stich – nur wenn alle Gaukler spielen, gewinnt der erste. Ausnahme Umkehr: Dann sticht der erste Gaukler alles.',
   drache:'Urwyrm: höchste Karte, schlägt sogar Magier. Nur das Irrlicht schlägt ihn.',
   fee:'Irrlicht: niedrigste Karte, verliert alles – außer gegen den Urwyrm, den es schlägt.',
   bombe:'Berstkugel: sprengt den Stich, niemand bekommt ihn.',
@@ -459,9 +459,9 @@ function getOptions() {
 function applyReduceMotion() {
   document.body.classList.toggle('reduce-motion', getOptions().reduceMotion);
 }
-// Musik an/aus: EINE Stelle für Optionen-Schalter und den Schnell-
-// schalter oben im Hauptmenü – beide schreiben dieselbe gespeicherte
-// Einstellung ('wiz-music') und wenden sie sofort an.
+// Musik an/aus wird nur in den Optionen geschaltet (kein Schnell-
+// schalter in der Leiste/im Hauptmenü). Der Helfer schreibt die
+// gespeicherte Einstellung ('wiz-music') und wendet sie sofort an.
 function setMusic(on) {
   localStorage.setItem('wiz-music', on ? '1' : '0');
   unlockAudio(); applyAudioOptions();
@@ -1603,6 +1603,7 @@ function renderLobbyCounts(data) {
   const stats = $('#lobby-modal-stats');
   if (stats) stats.textContent = `${data.onlinePlayers} Spieler online · ${data.onlineGames} Spiele online`
     + ` (${data.runningGames} laufen, ${data.waitingGames} warten) · ${data.profileCount} Profile`;
+  refreshDailyBadge(); // Tageszahl/Badge aktuell halten (auch nach Mitternacht)
 }
 // Freunde-Anzeige in der oberen Leiste: grüner Punkt + Anzahl, wenn
 // Freunde online sind; graues, entsättigtes Symbol, wenn keiner da ist.
@@ -1713,7 +1714,7 @@ async function inviteFriendFlow(friendId) {
 function openFriendsOnline() {
   if (!hasProfile()) {
     modal(`<div id="friends-online-content">
-      <h3>👥 Freunde online</h3>
+      <h3>${ICONS.friends} Freunde online</h3>
       <div class="hint lobby-empty">Als Gast siehst du keine Freunde. Leg dir ein Profil an, dann zeigt die Leiste, wer von deinen Freunden online ist.</div>
       <button type="button" class="btn" id="friends-online-create">👤 Profil anlegen</button>
       <button type="button" class="btn secondary" onclick="closeModal()">Schließen</button>
@@ -1722,9 +1723,9 @@ function openFriendsOnline() {
     return;
   }
   modal(`<div id="friends-online-content">
-    <h3>👥 Freunde online</h3>
+    <h3>${ICONS.friends} Freunde online</h3>
     <div id="friends-online-list"><div class="hint">Lade …</div></div>
-    <button type="button" class="btn" id="friends-online-social">👥 Alle Freunde & Spieler ansehen</button>
+    <button type="button" class="btn" id="friends-online-social">${ICONS.friends} Alle Freunde & Spieler ansehen</button>
     <button type="button" class="btn secondary" onclick="closeModal()">Schließen</button>
   </div>`, 'lobby-modal');
   $('#friends-online-social').onclick = () => openLobby('friends');
@@ -1946,13 +1947,13 @@ function openLobby(tab = 'chat') {
   lobbyTab = ['chat', 'online', 'all', 'friends'].includes(tab) ? tab : 'chat';
   const canChat = hasProfile();
   modal(`<div id="lobby-modal-content">
-    <h3>👥 Sozialmenü</h3>
+    <h3>${ICONS.friends} Sozialmenü</h3>
     <div class="lobby-modal-stats" id="lobby-modal-stats">Lade Lobby …</div>
     <div class="lobby-tabs">
-      <button type="button" class="ranking-tab" data-lobby-tab="chat">💬 Chat</button>
-      <button type="button" class="ranking-tab" data-lobby-tab="online">🟢 Gerade online</button>
-      <button type="button" class="ranking-tab" data-lobby-tab="all">👥 Alle Profile</button>
-      <button type="button" class="ranking-tab" data-lobby-tab="friends">👥 Freunde</button>
+      <button type="button" class="ranking-tab" data-lobby-tab="chat">${ICONS.chat} Chat</button>
+      <button type="button" class="ranking-tab" data-lobby-tab="online">${ICONS.person} Gerade online</button>
+      <button type="button" class="ranking-tab" data-lobby-tab="all">${ICONS.friends} Alle Profile</button>
+      <button type="button" class="ranking-tab" data-lobby-tab="friends">${ICONS.friends} Freunde</button>
     </div>
     <div id="lobby-chat-pane">
       <div class="lobby-chat-list" id="lobby-chat-list"><div class="hint">Lade Chat …</div></div>
@@ -2063,6 +2064,7 @@ async function dailyMenu() {
       <td class="ranking-player">${avatarHtml(r.avatar,r.color,'small',r.avatarImg)}<span>${esc(displayName(r, { own:r.id===prof.id }))}</span></td>
       <td><b>${r.score}</b></td><td>${r.games}</td></tr>`).join('')}</table>`
       : '<div class="hint">Heute noch kein Ergebnis. Sei der Erste!</div>';
+    if (data.list.some(r => r.id === prof.id)) markDailyDone(berlinToday().key);
   } catch { const el=$('#daily-list'); if(el) el.innerHTML='<div class="err">Tages-Rangliste nicht erreichbar.</div>'; }
 }
 // Freunde-Bildschirm: alle 4 s leise nachladen, damit neue Anfragen,
@@ -2077,11 +2079,11 @@ function stopFriendsScreenRefresh() {
 }
 async function friendsMenu() {
   if (!hasProfile()) {
-    menuShell('👥 Freunde', '<div class="hint">Als Gast gibt es keine Freundesliste. Leg dir im Profil eins an, dann siehst du, wer online ist, und kannst Freunde einladen.</div>');
+    menuShell('Freunde', '<div class="hint">Als Gast gibt es keine Freundesliste. Leg dir im Profil eins an, dann siehst du, wer online ist, und kannst Freunde einladen.</div>');
     enterScreen('friends'); return;
   }
   const prof = getProfile();
-  menuShell('👥 Freunde', `
+  menuShell('Freunde', `
     <div id="invite-box" class="hidden"></div>
     <h3 class="menu-subheading">Meine Freunde</h3><div id="friend-list"><div class="hint">Lade …</div></div>
     <div class="err" id="err"></div>`);
@@ -2140,9 +2142,111 @@ function portalToSetup(btn) { portalBurn(btn, setupMenu); }
 function portalToJoin(btn) { portalBurn(btn, openGamesMenu); }
 // „Spiel beitreten“: Liste offener, wartender Lobbys (Server-Endpunkt
 // /api/open-games). Beitreten führt direkt in die Lobby des Spiels.
+// ---------- Dunkle Menü-Symbole (Dennis) ----------
+// Einheitliche, düstere Bildsprache statt bunter Standard-Emojis:
+// feine Gold-Glyphen (SVG, currentColor) auf dunklem Grund – in der
+// oberen Leiste und im Hauptmenü dieselben Symbole.
+const svgIcon = inner => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+const ICONS = {
+  chat: svgIcon('<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>'),
+  person: svgIcon('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
+  friends: svgIcon('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
+  trophy: svgIcon('<path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 5H4a2 2 0 0 0-2 2c0 2 1.8 3.6 5 3.6"/><path d="M17 5h3a2 2 0 0 1 2 2c0 2-1.8 3.6-5 3.6"/>'),
+  book: svgIcon('<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>'),
+  gear: svgIcon('<circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>'),
+  key: svgIcon('<circle cx="8" cy="16" r="5"/><path d="M11.6 12.4L21 3"/><path d="M16.5 7.5l3 3"/>'),
+  install: svgIcon('<path d="M12 3v11"/><path d="M6.5 10.5L12 16l5.5-5.5"/><path d="M4 20h16"/>'),
+};
+// Tages-Challenge-Symbol: Kalenderblatt mit der HEUTIGEN Tageszahl
+// (Europe/Berlin), Wochentags-Kürzel klein darüber (Dennis).
+function berlinToday() {
+  const now = new Date();
+  return {
+    day: new Intl.DateTimeFormat('de-DE', { timeZone:'Europe/Berlin', day:'numeric' }).format(now),
+    dow: new Intl.DateTimeFormat('de-DE', { timeZone:'Europe/Berlin', weekday:'short' }).format(now).replace(/\./g, ''),
+    key: new Intl.DateTimeFormat('en-CA', { timeZone:'Europe/Berlin', year:'numeric', month:'2-digit', day:'2-digit' }).format(now),
+  };
+}
+function dailyIconHtml() {
+  const t = berlinToday();
+  return `<span class="cal-glyph" aria-hidden="true"><span class="cal-dow" id="cal-dow">${t.dow}</span><span class="cal-day" id="cal-day">${t.day}</span></span><span class="daily-badge hidden" id="daily-open-badge"></span>`;
+}
+// Offene Tages-Challenges lokal zählen (Dennis): Tage, an denen die
+// App offen war und die Challenge nicht abgeschlossen wurde. Der
+// heutige Tag zählt als offen, bis die Challenge gespielt wurde.
+function dailyOpenList() { try { return JSON.parse(localStorage.getItem('wiz-daily-open') || '[]'); } catch { return []; } }
+function dailyDoneList() { try { return JSON.parse(localStorage.getItem('wiz-daily-done') || '[]'); } catch { return []; } }
+function dailyOpenCount() {
+  const done = new Set(dailyDoneList());
+  return dailyOpenList().filter(d => !done.has(d)).length;
+}
+function markDailySeen() {
+  const { key } = berlinToday();
+  const open = dailyOpenList().filter(d => d <= key);
+  if (!dailyDoneList().includes(key) && !open.includes(key)) open.push(key);
+  localStorage.setItem('wiz-daily-open', JSON.stringify(open.slice(-14)));
+}
+function markDailyDone(dateKey) {
+  if (!dateKey) return;
+  const done = dailyDoneList();
+  if (!done.includes(dateKey)) { done.push(dateKey); localStorage.setItem('wiz-daily-done', JSON.stringify(done.slice(-30))); }
+  localStorage.setItem('wiz-daily-open', JSON.stringify(dailyOpenList().filter(d => d !== dateKey)));
+  refreshDailyBadge();
+}
+// ---------- Freischalt-Overlays (Dennis) ----------
+// Neuer Erfolg direkt am Spielende einmal groß zeigen; beim nächsten
+// Hauptmenü-Besuch zusätzlich alles Neue (Erfolge, Titel,
+// Kartenrücken) gesammelt zeigen – jeweils genau EINMAL: Der
+// Gesehen-Status liegt serverseitig im Profil (unlockSeen).
+let unlockOverlayTimer = null, unlockShownGameKey = '', unlockNewsChecked = false;
+function showUnlockOverlay(items, title) {
+  if (!items || !items.length) return;
+  let el = $('#unlock-overlay');
+  if (!el) { el = document.createElement('div'); el.id = 'unlock-overlay'; document.body.appendChild(el); }
+  el.innerHTML = `<div class="unlock-title">${esc(title || '🎉 Neu freigeschaltet!')}</div>`
+    + items.map(a => `<div class="unlock-row"><span class="unlock-icon">${esc(a.icon || '✨')}</span><span class="unlock-main"><b>${esc(a.name)}</b>${a.reward ? `<small>${esc(a.reward)}</small>` : ''}</span></div>`).join('')
+    + `<button type="button" class="btn slim unlock-close">Alles klar!</button>`;
+  el.classList.remove('hidden');
+  el.querySelector('.unlock-close').onclick = hideUnlockOverlay;
+  el.onclick = e => { if (e.target === el) hideUnlockOverlay(); };
+  clearTimeout(unlockOverlayTimer);
+  unlockOverlayTimer = setTimeout(hideUnlockOverlay, 8000);
+}
+function hideUnlockOverlay() {
+  const el = $('#unlock-overlay');
+  if (el) el.classList.add('hidden');
+  clearTimeout(unlockOverlayTimer);
+}
+async function markUnlocksSeen(ids) {
+  if (!ids || !ids.length || !hasProfile()) return;
+  try { await post('/api/profile/unlock-seen', { profile: getProfile(), ids }); } catch { /* Server merkt es sich beim nächsten Mal */ }
+}
+async function checkUnlockNews() {
+  if (unlockNewsChecked || !hasProfile()) return;
+  unlockNewsChecked = true;
+  try {
+    const data = await api('/api/achievements?profileId=' + encodeURIComponent(getProfile().id));
+    const items = data.newUnlocks || [];
+    if (!items.length) return;
+    if (currentScreen !== 'main') { unlockNewsChecked = false; return; } // später im Hauptmenü zeigen
+    showUnlockOverlay(items, '🎁 Das ist neu bei dir:');
+    markUnlocksSeen(items.map(a => a.id));
+  } catch { unlockNewsChecked = false; }
+}
+function refreshDailyBadge() {
+  const t = berlinToday();
+  const dayEl = $('#cal-day'), dowEl = $('#cal-dow');
+  if (dayEl) dayEl.textContent = t.day;
+  if (dowEl) dowEl.textContent = t.dow;
+  const badge = $('#daily-open-badge');
+  if (!badge) return;
+  const n = dailyOpenCount();
+  badge.textContent = n > 9 ? '9+' : String(n);
+  badge.classList.toggle('hidden', n === 0);
+}
 async function openGamesMenu() {
   modal(`<div id="open-games-content">
-    <h3>🚪 Offene Spiele</h3>
+    <h3>Offene Spiele</h3>
     <div id="open-games-list"><div class="hint">Lade offene Spiele …</div></div>
     <button type="button" class="btn secondary" onclick="closeModal()">Schließen</button>
   </div>`, 'lobby-modal');
@@ -2177,11 +2281,10 @@ function mainMenu() {
         <div class="strip-online-total none-online" id="lobby-online-total" title="Spieler online" aria-label="Spieler online"><span class="online-total-dot" aria-hidden="true"></span><span id="lobby-online-count">… online</span></div>
         <div class="strip-spacer"></div>
         <div class="strip-actions">
-          <button type="button" class="strip-icon" id="menu-daily" title="Tages-Challenge" aria-label="Tages-Challenge öffnen">📅</button>
-          <button type="button" class="strip-icon" id="menu-chat" title="Chat" aria-label="Chat öffnen">💬</button>
-          <button type="button" class="strip-icon" id="menu-players" title="Sozialmenü" aria-label="Sozialmenü öffnen">👤</button>
-          <button type="button" class="strip-icon friends-indicator none-online" id="menu-friends-online" title="Keine Freunde online" aria-label="Keine Freunde online"><span class="strip-emoji" aria-hidden="true">👥</span><span class="friends-dot" aria-hidden="true"></span><span class="friends-count hidden" id="friends-online-count"></span></button>
-          <button type="button" class="strip-icon ${getOptions().music ? '' : 'music-off'}" id="menu-music" title="Musik an/aus" aria-label="Musik an oder aus schalten">${getOptions().music ? '🔊' : '🔇'}</button>
+          <button type="button" class="strip-icon" id="menu-daily" title="Tages-Challenge" aria-label="Tages-Challenge öffnen">${dailyIconHtml()}</button>
+          <button type="button" class="strip-icon" id="menu-chat" title="Chat" aria-label="Chat öffnen">${ICONS.chat}</button>
+          <button type="button" class="strip-icon" id="menu-players" title="Sozialmenü" aria-label="Sozialmenü öffnen">${ICONS.person}</button>
+          <button type="button" class="strip-icon friends-indicator none-online" id="menu-friends-online" title="Keine Freunde online" aria-label="Keine Freunde online"><span class="strip-emoji" aria-hidden="true">${ICONS.friends}</span><span class="friends-dot" aria-hidden="true"></span><span class="friends-count hidden" id="friends-online-count"></span></button>
           <button type="button" class="strip-icon menu-close" id="menu-close" title="Spiel schließen" aria-label="Spiel schließen">✕</button>
         </div>
       </div>
@@ -2194,14 +2297,14 @@ function mainMenu() {
       </div>
       <div class="hint hidden" id="rejoin-hint"></div>
       <button class="btn main-btn primary portal-play" id="menu-play"><span class="portal-play-label">▶ Spiel erstellen</span></button>
-      <button class="btn main-btn primary portal-play" id="menu-join"><span class="portal-play-label">🚪 Spiel beitreten</span></button>
+      <button class="btn main-btn primary portal-play" id="menu-join"><span class="portal-play-label">${ICONS.key} Spiel beitreten</span></button>
       <div class="menu-grid">
-        <button class="btn main-btn" id="menu-profile">👤 Profil</button>
-        <button class="btn main-btn" id="menu-ranking">🏆 Rangliste & Liga</button>
-        <button class="btn main-btn" id="menu-rules">📖 Regeln</button>
-        <button class="btn main-btn" id="menu-options">⚙ Optionen</button>
+        <button class="btn main-btn" id="menu-profile">${ICONS.person} Profil</button>
+        <button class="btn main-btn" id="menu-ranking">${ICONS.trophy} Rangliste & Liga</button>
+        <button class="btn main-btn" id="menu-rules">${ICONS.book} Regeln</button>
+        <button class="btn main-btn" id="menu-options">${ICONS.gear} Optionen</button>
       </div>
-      ${isStandaloneApp() ? '' : '<button class="btn main-btn menu-install" id="install-app">📱 App installieren</button>'}
+      ${isStandaloneApp() ? '' : `<button class="btn main-btn menu-install" id="install-app">${ICONS.install} App installieren</button>`}
       <div class="err" id="err"></div>
       </div>
     </div>`;
@@ -2211,13 +2314,6 @@ function mainMenu() {
   $('#menu-chat').onclick = () => openLobby('chat');
   $('#menu-players').onclick = () => openLobby('online');
   $('#menu-friends-online').onclick = () => openFriendsOnline();
-  const musicBtn = $('#menu-music');
-  if (musicBtn) musicBtn.onclick = () => {
-    const on = !getOptions().music;
-    setMusic(on);
-    musicBtn.textContent = on ? '🔊' : '🔇';
-    musicBtn.classList.toggle('music-off', !on);
-  };
   $('#menu-profile').onclick = profileMenu;
   $('#menu-ranking').onclick = () => rankingMenu('ladder');
   $('#menu-rules').onclick = showRules;
@@ -2227,6 +2323,9 @@ function mainMenu() {
   $('#menu-close').onclick = closeGameFromMenu;
   updateInstallButton();
   enterScreen('main');
+  markDailySeen();
+  refreshDailyBadge();
+  checkUnlockNews();
   startPresence();
   startLobbyPolling();
   checkSavedTable();
@@ -2242,7 +2341,7 @@ function profileMenu() {
   app.innerHTML = `
     ${bannerHtml(true)}
     <div class="panel menu-panel">
-      <h2 class="menu-heading">👤 Profil</h2>
+      <h2 class="menu-heading">${ICONS.person} Profil</h2>
       <div class="profile-head profile-view-head">${avatarHtml(prof.avatar, prof.color, 'big', prof.avatarImg)}
         <div class="profile-head-main">
           <div class="profile-name" id="profile-display-name">${esc(displayName(prof))}</div>
@@ -2319,7 +2418,7 @@ async function loadProfileStats(prof) {
     <table class="scores profile-cat-table"><tr><th>Wertung</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Platz</th></tr>
     ${RANKING_TABS.map(([key,label]) => { const c = cats[key];
       const points = key === 'ladder' ? ladder.points : (c ? c.points : 0);
-      const catLabel = key === 'ladder' ? '⚔️ Online gegen Menschen' : label;
+      const catLabel = key === 'ladder' ? '⚔️ Online gegen Spieler' : label;
       return `<tr><td>${catLabel}</td><td><b>${points}</b></td><td>${c ? c.wins : 0}</td><td>${c ? c.games : 0}</td><td>${c ? '#' + c.place : '–'}</td></tr>`; }).join('')}
     </table>
     <div class="hint">EP gibt es pro Spiel für Teilnahme, Platzierung und genaue Ansagen, Erfolge geben je 50 EP. Punkte gibt es nur gegen andere Spieler nach Platzierung – alle Ligen und Grenzen stehen im Menü „Rangliste & Liga“ im Reiter „Liga-Stufen“.</div>
@@ -2652,7 +2751,7 @@ function leagueMenuHtml(points) {
 // Reiter des gemeinsamen Menüs „Rangliste & Liga“: Ladder online,
 // Bot-Listen je Schwierigkeit, Tages-Rangliste und Liga-Stufen.
 const RANKING_TABS = [
-  ['ladder','⚔️ Ladder · Online gegen Menschen'],
+  ['ladder','⚔️ Online gegen Spieler'],
   ['bots-lehrling','🤖 Bots · Lehrling'],
   ['bots-schatten','🤖 Bots · Aufsteiger'],
   ['bots-bannkreis','🤖 Bots · Bannkreis-Meister'],
@@ -2770,7 +2869,7 @@ function optionsMenu() {
       </select>
       <label class="chk plusminus-row music-option ${o.music?'':'music-off'}"><input type="checkbox" id="opt-music" ${o.music?'checked':''}>
         <span id="opt-music-state">${o.music ? '🔊 Musik: An' : '🔇 Musik: Aus'}</span></label>
-      <div class="hint">Dunkle Hintergrundmusik (Intro + Menü) – auf „Aus“ ist komplett Stille, auch im Intro. Schnellschalter gibt es oben im Hauptmenü.</div>
+      <div class="hint">Dunkle Hintergrundmusik (Intro + Menü) – auf „Aus“ ist komplett Stille, auch im Intro.</div>
       <label>Musik-Lautstärke <span id="opt-music-vol-label">${o.musicVolume}%</span></label>
       <input type="range" id="opt-music-volume" min="0" max="100" step="5" value="${o.musicVolume}">
       <label class="chk plusminus-row"><input type="checkbox" id="opt-sfx" ${o.sfx?'checked':''}>
@@ -3117,13 +3216,27 @@ function startPolling() {
   };
   tick(); pollTimer = setInterval(tick, 900);
 }
+let toastFinish = null; // Abschluss der gerade gezeigten Pille (für Ablösung)
 function queueEvents(s) {
-  for (const ev of (s.events || [])) if (!shownEvents.has(ev.id)) { shownEvents.add(ev.id); toastQueue.push(ev); }
+  let fresh = 0;
+  for (const ev of (s.events || [])) if (!shownEvents.has(ev.id)) { shownEvents.add(ev.id); toastQueue.push(ev); fresh++; }
+  if (!fresh) return;
+  // Kommentator-Prinzip (Dennis): Eine neuere Meldung löst die alte
+  // sofort ab – die laufende Pille wird stark verkürzt, statt dass sich
+  // veraltete Ansagen in einer langen Schlange abarbeiten.
+  if (toastBusy && toastFinish) { clearTimeout(toastTimer); toastTimer = setTimeout(toastFinish, 650); }
+  // Schlange deckeln: älteste öffentliche Meldungen fallen raus, private
+  // (seat) und gruppierte (Dieb/Klingentänzer) bleiben immer erhalten.
+  while (toastQueue.length > 3) {
+    const idx = toastQueue.findIndex(ev => ev.seat === null || ev.seat === undefined);
+    if (idx < 0) break;
+    toastQueue.splice(idx, 1);
+  }
 }
 function freezeToast() {
   // Pause: laufende Ansage einfrieren und später von vorn zeigen
   if (currentToast) { toastQueue.unshift(currentToast); currentToast = null; }
-  clearTimeout(toastTimer); toastBusy = false;
+  clearTimeout(toastTimer); toastBusy = false; toastFinish = null;
   $('#toast').classList.add('hidden');
 }
 function pumpToast() {
@@ -3138,7 +3251,8 @@ function pumpToast() {
     t.classList.remove('hidden');
     toastTimer = setTimeout(done, (ev.duration || 5400) * ((state && state.announceFactor) || 1));
   };
-  const done = () => { clearTimeout(toastTimer); t.classList.add('hidden'); toastBusy = false; currentToast = null; pumpToast(); };
+  const done = () => { clearTimeout(toastTimer); t.classList.add('hidden'); toastBusy = false; currentToast = null; toastFinish = null; pumpToast(); };
+  toastFinish = done;
   t.onclick = done;
   // Aktionskarte erst auf dem Tisch sehen lassen, dann kommt die Ansage.
   if (ev.delay) toastTimer = setTimeout(show, ev.delay * ((state && state.tempoFactor) || 1)); else show();
@@ -3216,9 +3330,10 @@ function bindShare() {
 }
 function dots(p) {
   if (p.bid === null) {
-    // Geheime Ansage: nur neutrale Stich-Punkte, kein Ansage-Ziel
-    if (state.bidMode === 'geheim' && p.tricks > 0)
-      return `<span class="dots">${'<span class="dot made"></span>'.repeat(p.tricks)}</span>`;
+    // Ansage geheim/verdeckt: keine Punkte-Anzeige. Im Schweigegelübde
+    // bleiben auch fremde Stichzahlen geheim (Dennis) – der Server
+    // liefert sie für Mitspieler gar nicht erst aus (tricks: null),
+    // die eigene Stichzahl läuft über den normalen Zweig unten.
     return '';
   }
   let h = '';
@@ -3231,11 +3346,6 @@ function isLeaderSeat(seat) {
   // der Rundenstarter. Am Runden-/Spielende gibt es noch keinen nächsten
   // Ausspieler, deshalb dort kein Symbol (Krone zeigt den Stich-Gewinner).
   return state.leader === seat && !['lobby','roundEnd','gameEnd'].includes(state.phase);
-}
-function leaderStatusText() {
-  const leader = state.players[state.leader];
-  if (!leader) return '';
-  return state.leader === state.mySeat ? 'Du spielst aus' : `${displayName(leader)} spielt aus`;
 }
 // Titel + Name + Level vollständig zeigen: Schrift wird stufenweise
 // kleiner und darf umbrechen, statt mit „...“ abzuschneiden.
@@ -3352,7 +3462,7 @@ function renderLobby() {
     <div class="players">${state.players.map(playerBox).join('')}</div>
     ${shareBlock()}
     ${hasProfile() ? `<div class="panel lobby-invite-panel">
-      <h3 class="menu-subheading">👥 Freunde einladen</h3>
+      <h3 class="menu-subheading">${ICONS.friends} Freunde einladen</h3>
       <div id="lobby-invite-list"><div class="hint">Lade Freunde …</div></div>
     </div>` : ''}
     ${state.mySeat===(state.hostSeat ?? 0)
@@ -3362,11 +3472,14 @@ function renderLobby() {
     <button class="btn secondary quit-btn" id="quit">✕ Spiel verlassen</button>
     <div class="err" id="err"></div>`;
   bindShare(); bindQuit();
-  // Zurück ins vorherige Menü (Hauptmenü): läuft über denselben
-  // sauberen Verlassen-Ablauf – Lobby-Platz wird freigegeben, die
-  // Führung wandert per Beitrittsreihenfolge weiter bzw. der Tisch
-  // wird aufgelöst, wenn niemand mehr da ist.
-  const lb = $('#lobby-back'); if (lb) lb.onclick = () => leaveGame();
+  // „← Zurück“ geht nur EINEN Schritt zurück in die Setup-Ansicht
+  // (Dennis) – OHNE Beenden-Dialog und OHNE den Tisch zu verlassen:
+  // Die Lobby bleibt serverseitig bestehen, der Platz bleibt besetzt
+  // und ist über „Zurück ins Spiel“ wieder erreichbar. Richtiges
+  // Verlassen läuft nur über „✕ Spiel verlassen“ hier am Tisch.
+  // setupMenu stoppt das Tisch-Polling, damit die Lobby-Ansicht die
+  // Setup-Ansicht nicht wieder übermalt.
+  const lb = $('#lobby-back'); if (lb) lb.onclick = () => setupMenu();
   if (hasProfile()) loadLobbyInviteFriends();
   const st = $('#start'); if (st) st.onclick = () => act({ type:'start' });
   enterScreen('lobby');
@@ -3409,66 +3522,89 @@ function trumpChoiceText() {
   const seat = state.pending.seat, me = state.mySeat;
   const name = displayName(state.players[seat]);
   if (state.pending.reason === 'werwolf')
-    return seat === me ? 'Du hast die Mondbestie und bestimmst den Trumpf – oder kein Trumpf.'
-      : `${name} hat die Mondbestie und bestimmt den Trumpf.`;
-  const c = CARDS[state.trumpCard];
-  if (!c) return seat === me ? 'Du bestimmst den Trumpf!' : `${name} bestimmt den Trumpf …`;
-  if (seat === me)
-    return c.special === 'wolke'
-      ? 'Trumpfkarte ist der Sturmwirbel – als Geber bestimmst du die Trumpffarbe.'
-      : 'Trumpfkarte ist der Klingentänzer – als Geber bestimmst du die Trumpffarbe.';
-  return `${name} bestimmt den Trumpf (${c.name} aufgedeckt).`;
+    return seat === me ? 'Du hast die Mondbestie – du bestimmst den Trumpf.'
+      : `${name} hat die Mondbestie – Trumpfwahl läuft.`;
+  return seat === me ? 'Du bestimmst den Trumpf.' : `${name} bestimmt den Trumpf.`;
 }
 function statusText() {
+  // Kommentator-Stil (Dennis): Die Zeile zeigt immer nur kurz und
+  // knackig, was GERADE geschieht – ein einziges aktuelles Ereignis,
+  // keine Verkettung veralteter Meldungen mit „·“ mehr.
   if (state.paused) return state.pausedBy === state.mySeat
-    ? '⏸ Pause – nur du kannst fortsetzen.'
-    : `⏸ Pause – nur ${state.pausedBy !== null && state.players[state.pausedBy] ? displayName(state.players[state.pausedBy]) : 'der Pausierer'} kann fortsetzen.`;
+    ? '⏸ Pause. Nur du kannst fortsetzen.'
+    : `⏸ Pause. Nur ${state.pausedBy !== null && state.players[state.pausedBy] ? displayName(state.players[state.pausedBy]) : 'der Pausierer'} kann fortsetzen.`;
   const me = state.mySeat, cur = state.players[state.current];
   switch (state.phase) {
     case 'trumpChoice': return trumpChoiceText();
     case 'bidding': {
-      const starter = state.leader===me ? 'Du startest die Runde' : `${displayName(state.players[state.leader])} startet die Runde`;
       if (state.bidMode && state.bidMode !== 'offen') {
         const mine = state.players[me];
-        if (!mine.bidDone) return `${starter} · ` + (state.bidMode === 'geheim'
-          ? 'Wie viele Stiche machst du? (geheim – keiner sieht es)'
-          : 'Wie viele Stiche machst du? (verdeckt – alle gleichzeitig)');
-        const waiting = state.players.filter(p=>!p.bidDone).map(p=>displayName(p)).join(', ');
-        return waiting ? `${starter} · Angesagt ✓ – warte auf ${waiting} …` : `${starter} · Alle haben angesagt …`;
+        if (!mine.bidDone) return state.bidMode === 'geheim' ? 'Du sagst geheim an.' : 'Du sagst verdeckt an.';
+        const waiting = state.players.filter(p=>!p.bidDone).map(p=>displayName(p));
+        return waiting.length ? `${waiting.join(', ')} sagt noch an.` : 'Alle haben angesagt.';
       }
-      return state.current===me ? `${starter} · Wie viele Stiche machst du?` : `${displayName(cur)} sagt an … · ${starter}`;
+      return state.current===me ? 'Du sagst an.' : `${displayName(cur)} sagt an.`;
     }
     case 'playing': {
       if (state.current===me)
-        return state.leader===me ? 'Du spielst aus – Karte antippen spielt sie direkt!' : 'Du bist dran – Karte antippen spielt sie direkt!';
-      return state.current===state.leader ? `${displayName(cur)} spielt aus …` : `${displayName(cur)} legt … · ${leaderStatusText()}`;
+        return state.leader===me ? 'Du spielst aus.' : 'Du bist dran.';
+      return state.current===state.leader ? `${displayName(cur)} spielt aus.` : `${displayName(cur)} legt.`;
     }
-    case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${displayName(state.players[state.pending.seat])} tauscht eine Karte …`;
-    case 'wolkeChoice': return state.pending.seat===me ? 'Sturmwirbel! Du musst deine Ansage um 1 ändern.' : `${displayName(state.players[state.pending.seat])} muss seine Ansage um 1 ändern …`;
-    case 'jongleurPass': return 'Klingentänzer! Jeder gibt eine Karte nach links.';
-    case 'trickPause': return 'Stich liegt – kurz gucken …';
+    case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${displayName(state.players[state.pending.seat])} tauscht eine Karte.`;
+    case 'wolkeChoice': return state.pending.seat===me ? 'Sturmwirbel! Du musst deine Ansage um 1 ändern.' : `${displayName(state.players[state.pending.seat])} ändert die Ansage um 1.`;
+    case 'jongleurPass': return 'Klingentänzer! Alle geben eine Karte nach links.';
+    case 'trickPause': return 'Stich ist durch.';
     case 'trickEnd': {
-      const next = state.lastTrick && state.players[state.lastTrick.leader];
-      if (!next) return 'Stich fertig.';
-      return state.lastTrick.leader===me ? 'Stich fertig · Du spielst als Nächster aus.' : `Stich fertig · ${displayName(next)} spielt als Nächster aus.`;
+      const w = state.lastTrick && state.players[state.lastTrick.winner];
+      if (!w) return 'Stich ist durch.';
+      return state.lastTrick.winner===me ? 'Du holst den Stich.' : `${displayName(w)} holt den Stich.`;
     }
-    case 'roundEnd': return `Runde ${state.round} fertig!`;
+    case 'roundEnd': return `Runde ${state.round} ist durch.`;
     case 'gameEnd': return 'Spiel vorbei!';
     default: return '';
   }
 }
-// Sitzpositionen relativ zum eigenen Platz (0 = ich, unten). [x%, y%, Seite]
-// Oben/unten werden per CSS an der Tischkante verankert (side-top/bottom),
-// damit Badge + Karte nie in die Topbar bzw. Statuszeile ragen.
+// Sitzpositionen der Spieler-BOXEN relativ zum eigenen Platz
+// (0 = ich, unten). [x%, y%, Seite] – nur noch die Boxen (Name, Ansage,
+// Punkte): Sie sitzen an der Tischkante und bleiben immer vollständig
+// sichtbar. Die gespielten Karten liegen getrennt davon auf einem
+// eigenen Ring um die Tischmitte (RING unten), damit sich Karten und
+// Boxen nie mehr überdecken (Dennis: „alles ragt ineinander rein“).
 const SEATS = {
-  3: { 0:[50,100,'bottom'], 1:[18,26,'left'], 2:[82,26,'right'] },
-  4: { 0:[50,100,'bottom'], 1:[17,48,'left'], 2:[50,0,'top'], 3:[83,48,'right'] },
-  5: { 0:[50,100,'bottom'], 1:[17,58,'left'], 2:[24,0,'top'], 3:[76,0,'top'], 4:[83,58,'right'] },
-  6: { 0:[50,100,'bottom'], 1:[17,69,'left'], 2:[17,33,'left'], 3:[50,0,'top'], 4:[83,33,'right'], 5:[83,69,'right'] },
+  3: { 0:[50,100,'bottom'], 1:[16,14,'left'], 2:[84,14,'right'] },
+  4: { 0:[50,100,'bottom'], 1:[15,56,'left'], 2:[50,0,'top'], 3:[85,56,'right'] },
+  5: { 0:[50,100,'bottom'], 1:[14,52,'left'], 2:[26,0,'top'], 3:[74,0,'top'], 4:[86,52,'right'] },
+  6: { 0:[50,100,'bottom'], 1:[13,53,'left'], 2:[17,0,'top'], 3:[50,0,'top'], 4:[83,0,'top'], 5:[87,53,'right'] },
+};
+// Ring-Positionen der Karten auf dem Tisch (Mittelpunkte, % der
+// Tischfläche) – gespielte Karten und in Runde 1 die verdeckten
+// Karten. Für jede Spielerzahl so gelegt, dass sich Karten weder
+// untereinander noch mit den Boxen überlappen – geprüft per
+// Layout-Test (test/layout.test.js) für schmale + normale Tische.
+const RING = {
+  3: { 0:[50,69], 1:[30,38], 2:[70,38] },
+  4: { 0:[50,69], 1:[22,32], 2:[50,31], 3:[78,32] },
+  5: { 0:[50,70], 1:[19,73], 2:[31,30], 3:[69,30], 4:[81,73] },
+  6: { 0:[50,71], 1:[18,73], 2:[19,29], 3:[50,29], 4:[81,29], 5:[82,73] },
 };
 function renderGame() {
   app.className = 'game'; document.body.className = '';
   applyReduceMotion();
+  // Tages-Challenge abgeschlossen → offene-Challenge-Badge abbauen.
+  if (state.daily && state.phase === 'gameEnd' && state.dailyAward) markDailyDone(state.dailyDate);
+  // Neue Erfolge direkt einmal als Overlay zeigen (Dennis) – danach
+  // serverseitig als gesehen markiert, damit es nicht wiederkommt.
+  if (state.phase === 'gameEnd' && state.achievementAward && hasProfile()) {
+    const ids = [...new Set((state.achievementAward || []).filter(a => a.seat === state.mySeat).flatMap(a => a.unlocked || []))];
+    const key = tableId + ':' + ids.join(',');
+    if (ids.length && unlockShownGameKey !== key) {
+      unlockShownGameKey = key;
+      api('/api/achievements?profileId=' + encodeURIComponent(getProfile().id)).then(data => {
+        const items = (data.achievements || []).filter(a => ids.includes(a.id));
+        if (items.length) { showUnlockOverlay(items, '✨ Neuer Erfolg freigeschaltet!'); markUnlocksSeen(ids); }
+      }).catch(() => {});
+    }
+  }
   // Weitergabe-Auswahl nur in den Auswahl-Phasen behalten.
   if (state.phase !== 'jongleurPass' && state.phase !== 'diebChoice') giveSelection = null;
   if (state.phase !== 'diebChoice') diebTarget = null;
@@ -3530,7 +3666,7 @@ function renderGame() {
       state.einfarbig ? '⚠ Einfarben-Fluch aktiv – nur der Zahlenwert zählt' : null,
       state.grossmagier ? 'Großmagier-Modus aktiv' : null].filter(Boolean).join(' · ')}</div>` : ''}
   <div class="table players-${n} ${['roundEnd','gameEnd'].includes(state.phase)?'score-stage':''}">`;
-  if (state.pot && !['roundEnd','gameEnd'].includes(state.phase)) html += `<div class="pot">🌫 Nebel-Pott: ${state.pot}</div>`;
+  if (state.pot && !['roundEnd','gameEnd'].includes(state.phase)) html += `<div class="pot" title="Stich liegt im Nebel" aria-label="Stich liegt im Nebel"><span class="pot-stack"><img src="${cardImg('sonder-nebel')}" alt="">${state.pot > 1 ? `<span class="pot-count">${state.pot}</span>` : ''}</span></div>`;
   if (state.paused) html += `<div class="pause-overlay"><div class="pause-box">
     <div class="pause-title">⏸ Pause</div>
     <div class="pause-sub">${state.pausedBy!==null && state.players[state.pausedBy] ? esc(displayName(state.players[state.pausedBy])) + ' hat pausiert.' : 'Das Spiel ist angehalten.'}</div>
@@ -3538,24 +3674,33 @@ function renderGame() {
       ? '<button class="btn" id="resume">▶ Weiter spielen</button>'
       : `<div class="pause-sub">Nur ${state.pausedBy!==null && state.players[state.pausedBy] ? esc(displayName(state.players[state.pausedBy])) : 'der Spieler, der pausiert hat'} kann die Pause beenden.</div>`}
     <button class="btn danger" id="pause-quit">✕ Spiel beenden</button></div></div>`;
+  // Boxen an der Tischkante (nur Name/Ansage/Punkte + in Runde 1 die
+  // verdeckte Karte am Platz). Gespielte Karten kommen in die eigene
+  // Ring-Ebene darunter – so überdeckt nichts mehr die Boxen.
+  let ringHtml = '';
   for (const p of ['roundEnd','gameEnd'].includes(state.phase) ? [] : state.players) {
     const rel = (p.seat - state.mySeat + n) % n;
     const [x, y, side] = SEATS[n][rel];
     const play = playOf(p.seat);
-    let cardHtml = '';
+    html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}</div>`;
+    if (!play && forehead && p.seat !== state.mySeat && p.hand.length) {
+      // Verdeckte Karte (Runde 1) liegt wie eine gespielte Karte auf
+      // dem Ring-Platz des Spielers – nicht mehr in der Box-Spalte.
+      const tag = tableLabel(p.hand[0]);
+      const [rx, ry] = RING[n][rel];
+      ringHtml += `<button type="button" class="seat-card table-card zoomable ${rel===0?'own-card':''}" style="left:${rx}%;top:${ry}%" data-zoom-card="${p.hand[0]}" data-zoom-owner="Verdeckte Karte von ${esc(displayName(p))}" aria-label="Verdeckte Karte von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(p.hand[0])}" src="${cardImg(p.hand[0])}" alt="">
+        ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}</button>`;
+    }
     if (play) {
       const winner = state.phase==='trickEnd' && state.lastTrick && state.lastTrick.winner===p.seat;
       const justPlayed = state.trick.length && state.trick[state.trick.length-1].seat===p.seat && ['playing','trickPause'].includes(state.phase);
       const tag = tableLabel(play.cardId, play);
-      cardHtml = `<button type="button" class="seat-card zoomable ${winner?'winner':''} ${justPlayed?'just-played':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, state.trick, state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><span class="card-wrap"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">${suitChoiceBadge(play)}${derivedSuitBadge(play, state.trick, state.trump, state.einfarbig)}</span>
+      const [rx, ry] = RING[n][rel];
+      ringHtml += `<button type="button" class="seat-card table-card zoomable ${rel===0?'own-card':''} ${winner?'winner':''} ${justPlayed?'just-played':''}" style="left:${rx}%;top:${ry}%" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, state.trick, state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><span class="card-wrap"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">${suitChoiceBadge(play)}${derivedSuitBadge(play, state.trick, state.trump, state.einfarbig)}</span>
         ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}${winner?'<span class="crown">👑</span>':''}</button>`;
-    } else if (forehead && p.seat !== state.mySeat && p.hand.length) {
-      const tag = tableLabel(p.hand[0]);
-      cardHtml = `<button type="button" class="seat-card zoomable" data-zoom-card="${p.hand[0]}" data-zoom-owner="Verdeckte Karte von ${esc(displayName(p))}" aria-label="Verdeckte Karte von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(p.hand[0])}" src="${cardImg(p.hand[0])}" alt="">
-        ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}</button>`;
     }
-    html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}${cardHtml}</div>`;
   }
+  if (ringHtml) html += `<div class="trick-layer">${ringHtml}</div>`;
   if (state.phase==='roundEnd' || state.phase==='gameEnd')
     html += `<div class="score-overlay" role="region" aria-label="Punkte-Tabelle">${scoreTable()}</div>`;
   html += `</div>
@@ -3574,8 +3719,10 @@ function renderGame() {
     html += `<div class="choice-row"><button class="suit-gruen" id="wolke-plus" ${myBid>=(state.cardsThisRound || state.round)?'disabled':''}>Ansage +1</button>
       <button class="suit-rot" id="wolke-minus" ${myBid<=0?'disabled':''}>Ansage −1</button></div>`;
   } else if (state.phase==='jongleurPass' && !(state.pending.choices||[]).includes(state.mySeat)) {
-    html += `<div class="dieb-row"><span>Karte zum Weitergeben antippen – sie wird gold markiert:</span>
-      <button class="btn slim" id="give-confirm" ${giveSelection?'':'disabled'}>✓ Weitergeben</button></div>`;
+    // Kein großer Bestätigungs-Button mehr (Dennis): Die kleine
+    // „✓ Weitergeben“-Markierung an der gewählten Karte IST das
+    // Tippziel – markierte Karte einfach nochmal antippen.
+    html += `<div class="dieb-row"><span>Karte antippen = gold markieren. Markierte Karte nochmal antippen = weitergeben.</span></div>`;
   } else if (state.phase==='diebChoice' && state.pending.seat===state.mySeat) {
     html += `<div class="dieb-row"><span>Mit wem tauschen? Dann deine Tauschkarte antippen (gold markiert):</span><div class="choice-row">${
       state.players.filter(p=>p.seat!==state.mySeat&&p.handCount>0).map(p=>
@@ -3689,7 +3836,7 @@ function scoreTable() {
     <div class="score-scroll"><table class="scores score-table">
     <colgroup><col class="col-player"><col class="col-num"><col class="col-num"><col class="col-num"><col class="col-total"></colgroup>
     <thead><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Runde</th><th>Gesamt</th></tr></thead>
-    <tbody>${rows.map(p=>`<tr><td class="score-player"><span class="score-player-inner">${playerAvatarHtml(p,'small')}<span class="score-name">${esc(displayName(p))}</span>${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</span></td><td>${p.bid??'–'}</td><td>${p.tricks}</td><td class="${cls(roundPts[p.seat] ?? 0)}">${last?fmt(roundPts[p.seat] ?? 0):'–'}</td><td class="${cls(p.score)}"><b>${p.score}</b></td></tr>`).join('')}</tbody>
+    <tbody>${rows.map(p=>`<tr><td class="score-player"><span class="score-player-inner">${playerAvatarHtml(p,'small')}<span class="score-name">${esc(displayName(p))}</span>${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</span></td><td>${p.bid??'–'}</td><td>${p.tricks??'–'}</td><td class="${cls(roundPts[p.seat] ?? 0)}">${last?fmt(roundPts[p.seat] ?? 0):'–'}</td><td class="${cls(p.score)}"><b>${p.score}</b></td></tr>`).join('')}</tbody>
     </table></div></div>`;
 }
 let diebTarget = null;
@@ -3716,10 +3863,6 @@ function bindGame() {
     diebTarget=+b.dataset.diebTarget;
     render();
   });
-  const gc=$('#give-confirm'); if (gc) gc.onclick=()=>{
-    if (!giveSelection) return;
-    const id=giveSelection; giveSelection=null; sfxCard(); act({type:'jongleur', cardId:id});
-  };
   const dc=$('#dieb-confirm'); if (dc) dc.onclick=()=>{
     if (diebTarget===null || !giveSelection) return;
     const target=diebTarget, id=giveSelection; diebTarget=null; giveSelection=null;
@@ -3760,23 +3903,26 @@ function showEmotes() {
   });
 }
 function showHistory() {
-  const rounds = state.history || [], tricks = state.trickHistory || [];
-  const roundHtml = rounds.map(h=>`<h4>Runde ${h.round} – Ansagen & Punkte</h4>
-    <table class="scores"><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Punkte</th><th>Gesamt</th></tr>
-    ${h.rows.map(r=>`<tr><td>${esc(displayName(state.players[r.seat] || r))}${r.isBot?' <span class="chip">BOT</span>':(guestChip(r)?' '+guestChip(r):'')}</td><td>${r.bid}</td><td>${r.tricks}</td><td>${r.points>0?'+':''}${r.points}</td><td><b>${r.score}</b></td></tr>`).join('')}</table>`).join('');
-  const trickHtml = tricks.length ? `<h4>Stiche</h4>` + tricks.map((tr,i)=>`<div class="history-trick">
-    <b>Runde ${tr.round}, Stich ${tricks.filter(x=>x.round===tr.round).indexOf(tr)+1}</b>
-    ${tr.pot?` · Nebel-Pott ${tr.pot}`:''}<br>
-    ${tr.plays.map(pl=>`${esc(displayName(state.players[pl.seat]))}: ${esc(cardLabel(pl.cardId))}${esc(choiceSuffix(pl))}${esc(derivedSuitSuffix(pl, tr.plays, tr.trump !== undefined ? tr.trump : state.trump, state.einfarbig))}${tr.winner===pl.seat?' 👑':''}`).join(' · ')}
-    <br><small>${tr.winner!==null&&tr.winner!==undefined?esc(displayName(state.players[tr.winner]))+' gewinnt':'Niemand bekommt den Stich'}${tr.bids&&tr.bids.some(b=>b!==null)?' · Ansagen: '+tr.bids.map((b,seat)=>esc(displayName(state.players[seat]))+' '+(b??'–')).join(', '):''}</small></div>`).join('')
-    : '<div class="hint">Noch keine Stiche gespielt.</div>';
-  modal(`<h3>📜 Spielverlauf</h3><div class="history-box">${roundHtml}${trickHtml}</div>
+  // Spielverlauf OHNE Karten-Historie (Dennis): Einzelne Karten
+  // vergangener Stiche werden nicht mehr gezeigt und auch nicht mehr
+  // an Clients ausgeliefert – nur die Runden-Ergebnisse (Ansage,
+  // Stiche, Punkte). Genau einen Stich zurück gibt es über „Letzter
+  // Stich“. Tabelle kompakt, damit auf Handy-Breite nichts seitlich
+  // wischt: kurze Spaltenköpfe, Namen umbrechend statt sprengend.
+  const rounds = state.history || [];
+  const roundHtml = rounds.length ? rounds.map(h=>`<h4>Runde ${h.round}</h4>
+    <table class="scores history-table"><tr><th class="h-name">Spieler</th><th>Ans.</th><th>St.</th><th>Pkt.</th><th>Ges.</th></tr>
+    ${h.rows.map(r=>`<tr><td class="h-name">${esc(displayName(state.players[r.seat] || r))}${r.isBot?' <span class="chip">BOT</span>':(guestChip(r)?' '+guestChip(r):'')}</td><td>${r.bid}</td><td>${r.tricks}</td><td>${r.points>0?'+':''}${r.points}</td><td><b>${r.score}</b></td></tr>`).join('')}</table>`).join('')
+    : '<div class="hint">Noch keine Runde fertig gespielt.</div>';
+  modal(`<h3>📜 Spielverlauf</h3><div class="history-box">${roundHtml}</div>
     <button class="btn" onclick="closeModal()">Schließen</button>`, 'history-modal');
 }
 // Auswahl zum Weitergeben/Tauschen: Antippen markiert die Karte nur
-// (goldener Rahmen + „Weitergeben“-Zeichen, KEINE Großansicht). Erst der
-// Bestätigungs-Button gibt sie wirklich ab; Antippen einer anderen
-// Karte wechselt die Auswahl.
+// (goldener Rahmen + Zeichen, KEINE Großansicht). Beim Klingentänzer
+// gibt der zweite Tipp auf die markierte Karte sie ab – die kleine
+// „✓ Weitergeben“-Markierung an der Karte ist das Tippziel, einen
+// großen Bestätigungs-Button gibt es nicht mehr (Dennis). Beim Dieb
+// bleibt der „✓ Tauschen“-Button als Bestätigung.
 let giveSelection = null;
 function clientLedSuit() {
   for (const play of (state.trick || [])) {
@@ -3795,10 +3941,16 @@ function bannkreisNeedsChoice(c) {
 function handTap(id) {
   const c = CARDS[id];
   if (state.paused) return cardZoom(id, 'Pause – erst auf Weiter tippen, dann geht es weiter.');
-  // Klingentänzer-Weitergabe: Antippen wählt die Karte nur an (Markierung),
-  // weitergegeben wird erst mit dem Bestätigungs-Button. Kein Zoom.
+  // Klingentänzer-Weitergabe: erster Tipp markiert die Karte (gold +
+  // „✓ Weitergeben“-Markierung), zweiter Tipp auf DIESELBE Karte gibt
+  // sie ab. Kein Zoom, kein Extra-Button.
   if (state.phase==='jongleurPass' && !(state.pending.choices||[]).includes(state.mySeat)) {
-    giveSelection = id; sfxCard(); render(); return;
+    if (giveSelection === id) {
+      giveSelection = null; sfxCard(); act({type:'jongleur', cardId:id});
+    } else {
+      giveSelection = id; sfxCard(); render();
+    }
+    return;
   }
   // Dieb-Tausch: Ziel gewählt -> Antippen markiert die Tauschkarte,
   // getauscht wird erst mit dem Bestätigungs-Button. Kein Zoom.

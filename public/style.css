@@ -93,12 +93,24 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 .mode-strip{flex:0 0 auto;margin-top:5px;text-align:center;font-size:12px;font-weight:bold;color:#f2d98c;background:#2b1d08;border:1px solid #8a713f;border-radius:8px;padding:3px 6px}
 .table{position:relative;flex:1 1 auto;min-height:0;margin-top:6px;border:1px solid #55431f;border-radius:18px;
   background:radial-gradient(ellipse at center,#33240f 0%,#211708 55%,#140e05 100%)}
-.pot{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);color:#cfc0a0;font-size:14px;text-align:center}
+/* Nebel-Pott (Dennis): keine Text-Ausschreibung mehr – die Nebel-Karte
+   selbst liegt ganz klein in der Tischmitte; bei mehreren Nebel-Stichen
+   als kleiner Stapel mit dezenter Anzahl-Badge. */
+.pot{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:1;pointer-events:none}
+.pot-stack{position:relative;display:block;transform:rotate(-6deg)}
+.pot-stack img{width:32px;display:block;border-radius:5px;border:1.5px solid #8a713f;box-shadow:3px 3px 0 rgba(20,14,5,.85),6px 6px 0 rgba(20,14,5,.55),0 4px 10px rgba(0,0,0,.6)}
+.pot-count{position:absolute;top:-8px;right:-9px;min-width:19px;height:19px;border-radius:999px;background:#e0483e;color:#fff;font-size:11.5px;font-weight:bold;display:flex;align-items:center;justify-content:center;padding:0 4px;box-shadow:0 2px 6px rgba(0,0,0,.5)}
 .forehead-hint{position:absolute;left:50%;top:60%;transform:translate(-50%,-50%);color:#e6c877;font-size:12px;text-align:center;width:42%;z-index:1}
 /* Breiter Sitzplatz, damit Spielernamen vollständig ins Badge passen.
    Seitensitze werden nach innen versetzt, damit das breite Badge am
    Handy nicht über die Tischkante ragt. */
-.seat{position:absolute;transform:translate(-50%,-50%);width:min(148px,44vw);display:flex;flex-direction:column;align-items:center;gap:3px;z-index:2}
+.seat{position:absolute;transform:translate(-50%,-50%);width:min(148px,44vw);display:flex;flex-direction:column;align-items:center;gap:3px;z-index:3}
+/* Kompaktere Boxen bei 5/6 Spielern, damit an den Seiten alles passt */
+.table.players-5 .seat{width:140px}
+.table.players-6 .seat{width:118px}
+.table.players-5 .badge,.table.players-6 .badge{padding:3px 5px}
+.table.players-5 .bname,.table.players-6 .bname{font-size:13.5px}
+.table.players-5 .bbid,.table.players-6 .bbid{font-size:11px}
 .seat.side-left{transform:translate(-36%,-50%)}
 .seat.side-right{transform:translate(-64%,-50%)}
 /* Oben/unten an der Tischkante verankern: Badge + Karte bleiben immer im Tisch */
@@ -123,12 +135,21 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 .bbid{font-size:12px;color:#cfc0a0;white-space:normal;line-height:1.2;min-width:0}
 .bchips{grid-column:1/-1;line-height:1.5;text-align:center}
 .seat-card{position:relative;text-align:center}
-/* Tisch-/Stirn-Karten mindestens so groß wie die Handkarten (86px), damit
-   Eckzahlen auch für die Schwiegereltern lesbar sind; bei 5/6 Spielern
-   einen Tick kleiner, damit sich nichts überlappt. */
-.seat-card img{width:96px;border-radius:8px;border:2px solid #55431f;display:block}
-.table.players-5 .seat-card img{width:94px}
-.table.players-6 .seat-card img{width:86px}
+.seat-card img{width:88px;border-radius:8px;border:2px solid #55431f;display:block}
+/* Gespielte Karten: eigene Ring-Ebene um die Tischmitte (Dennis),
+   getrennt von den Spieler-Boxen an der Kante – keine Überlappung
+   mehr. Größen je Spielerzahl: 3 Spieler 84 px, 4 Spieler 84 px,
+   5 Spieler 80 px, 6 Spieler 74 px breit (Höhe = Breite × 1,39) –
+   Motiv, Name und Eckzahlen bleiben damit sicher erkennbar, auch
+   für die Schwiegereltern. */
+.trick-layer{position:absolute;inset:0;z-index:2;pointer-events:none}
+.table-card{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;background:none;border:none;padding:0}
+.table-card img{width:84px}
+.table.players-4 .table-card img{width:84px}
+.table.players-5 .table-card img{width:80px}
+.table.players-6 .table-card img{width:74px}
+.table-card .choice-tag{position:absolute;top:100%;left:50%;transform:translateX(-50%);white-space:nowrap;margin-top:2px}
+.table-card.own-card .choice-tag{top:auto;bottom:100%;margin-top:0;margin-bottom:2px}
 .seat-card.winner img{border-color:#f2c531;box-shadow:0 0 14px #c9a44e}
 .choice-tag{font-size:11px;color:#e6c877;margin-top:1px;max-width:110px}
 .crown{position:absolute;top:-13px;right:-9px;font-size:16px}
@@ -167,6 +188,19 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 #toast{position:fixed;top:calc(54px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);display:flex;flex-direction:row;align-items:center;gap:10px;background:rgba(16,12,5,.95);border:1px solid #8a6d2f;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.55);z-index:50;text-align:left;padding:9px 14px;max-width:min(94vw,470px);cursor:pointer}
 #toast img{height:52px;width:auto;border-radius:8px;border:1.5px solid #e6c877}
 #toast .ttext{font-size:18px;line-height:1.25;font-weight:bold;color:#f5eeda}
+/* Freischalt-Overlay (Dennis): neue Erfolge/Belohnungen einmal groß
+   zeigen – blockiert das Spiel nicht, blendet von selbst aus. */
+#unlock-overlay{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);
+  z-index:65;width:min(92vw,400px);background:linear-gradient(#2b2008,#1a1206);border:1.5px solid #e6c877;border-radius:16px;
+  box-shadow:0 12px 34px rgba(0,0,0,.65),0 0 18px rgba(201,164,78,.35);padding:13px 15px 11px;text-align:left}
+#unlock-overlay.hidden{display:none}
+#unlock-overlay .unlock-title{font-size:16.5px;font-weight:bold;color:#f2d98c;text-align:center;margin-bottom:8px}
+#unlock-overlay .unlock-row{display:flex;gap:10px;align-items:center;padding:5px 0;border-top:1px solid rgba(138,113,63,.4)}
+#unlock-overlay .unlock-icon{font-size:25px;flex:0 0 auto}
+#unlock-overlay .unlock-main{display:flex;flex-direction:column;min-width:0}
+#unlock-overlay .unlock-main b{color:#f5eeda;font-size:15.5px}
+#unlock-overlay .unlock-main small{color:#cfc0a0;font-size:12.5px;line-height:1.3}
+#unlock-overlay .unlock-close{display:block;margin:10px auto 2px}
 #modal{position:fixed;inset:0;background:rgba(5,3,1,.85);z-index:60;display:flex;align-items:center;justify-content:center;padding:14px}
 .modal-box{background:#171208;border:1px solid #e6c877;border-radius:16px;padding:16px;max-width:480px;width:100%;max-height:88dvh;overflow:auto;text-align:center}
 .modal-box img.big{width:220px;border-radius:12px;border:2px solid #e6c877}
@@ -177,9 +211,11 @@ table.scores td.pos{color:#7dd87d;font-weight:bold}
 table.scores td.neg{color:#ff7a5c;font-weight:bold}
 table.scores td.zero{color:#cfc0a0}
 @media (max-height:760px){
-  .seat-card img{width:86px}
-  .table.players-5 .seat-card img{width:82px}
-  .table.players-6 .seat-card img{width:72px}
+  .seat-card img{width:80px}
+  .table-card img{width:80px}
+  .table.players-4 .table-card img{width:78px}
+  .table.players-5 .table-card img{width:74px}
+  .table.players-6 .table-card img{width:68px}
   .badge{padding:3px 5px}.bbid{font-size:11px}
   .hand{min-height:116px}.hand .hcard,.hand .hcard img{width:78px;flex-basis:78px}
 }
@@ -426,8 +462,7 @@ button.zoomable:focus-visible{outline:2px solid #f2c531;outline-offset:2px;borde
   background:linear-gradient(180deg,#f2d98c,#c9a44e 55%,#9a7527);
   box-shadow:0 8px 26px rgba(0,0,0,.65),0 0 20px rgba(230,200,119,.4)}
 .main-menu .btn.rejoin{margin:0}
-.strip-icon.music-off{opacity:.55;filter:grayscale(.6)}
-/* Musik an/aus nur noch in den Optionen; Hauptmenü hat X zum Schließen. */
+/* Musik an/aus nur in den Optionen; kein Musik-Symbol in der Leiste. */
 .music-option{font-size:19px;font-weight:bold}
 .music-option.music-off{color:#e0a08e}
 .menu-heading{margin:2px 0 6px;font-size:23px;color:#f2d98c;letter-spacing:.6px;text-align:center}
@@ -565,7 +600,14 @@ tr.own-row{background:rgba(242,197,49,.16);outline:1px solid rgba(242,197,49,.6)
 .emote-bubble{grid-column:1/-1;justify-self:center;max-width:100%;margin-top:4px;background:#f5eeda;color:#241b0d;border-radius:999px;padding:2px 8px;
   font-size:13px;font-weight:bold;white-space:normal;overflow-wrap:anywhere;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.45)}
 .history-box{max-height:62vh;overflow:auto;text-align:left;font-size:15px;line-height:1.4}
-.history-box h4{color:#d8b96a;margin:14px 0 5px}.history-trick{border-top:1px solid #55431f;padding:8px 2px}
+.history-box h4{color:#d8b96a;margin:14px 0 5px}
+/* Spielverlauf-Tabelle schmal (Dennis): alles auf Handy-Breite ohne
+   seitliches Wischen sichtbar – feste Spaltenbreiten, enge Abstände,
+   kleinere Schrift, Namen brechen um statt die Tabelle zu sprengen. */
+.history-table{table-layout:fixed;width:100%;font-size:13.5px}
+.history-table th,.history-table td{padding:4px 3px;overflow-wrap:anywhere}
+.history-table th.h-name,.history-table td.h-name{text-align:left}
+.history-table th:not(.h-name),.history-table td:not(.h-name){width:44px}
 .end-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}.end-actions .btn{margin:0}
 @media (max-height:760px){.menu-grid .btn.main-btn{padding:9px 5px;font-size:15px}}
 .friend-search input{flex:1 1 auto;min-width:0;width:auto}
@@ -617,8 +659,28 @@ table.scores.score-table td.score-player{text-align:left}
 .strip-icon{position:relative;flex:0 0 auto;width:36px;height:36px;min-height:36px;padding:0;margin:0;
   display:flex;align-items:center;justify-content:center;font-size:19px;line-height:1;
   border-radius:999px;border:1px solid rgba(216,185,106,.55);background:rgba(36,27,13,.92);
-  color:#f0e6d2;cursor:pointer;font-family:inherit}
+  color:#d8b96a;cursor:pointer;font-family:inherit}
+/* Dunkle Gold-Glyphen statt bunter Emojis (Dennis): Leisten-Symbole
+   als feine SVG-Striche in gedecktem Gold auf dunklem Grund. */
+.strip-icon svg{width:20px;height:20px;display:block}
 .strip-icon:active{transform:scale(.94)}
+/* Kalenderblatt der Tages-Challenge: Wochentag klein oben, darunter
+   die heutige Tageszahl groß – dunkles Blatt, Gold-Rahmen. */
+.cal-glyph{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  width:24px;height:24px;border:1.5px solid #a5853f;border-radius:5px;background:#171106;
+  box-shadow:inset 0 5px 0 #3a2a10;line-height:1}
+.cal-dow{font-size:6.5px;font-weight:bold;letter-spacing:.06em;color:#a5853f;margin-top:4px}
+.cal-day{font-size:12.5px;font-weight:bold;color:#f2d98c;line-height:1.05}
+.daily-badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;border-radius:999px;background:#e0483e;color:#fff;
+  font-size:11.5px;font-weight:bold;display:flex;align-items:center;justify-content:center;padding:0 5px;
+  box-shadow:0 2px 6px rgba(0,0,0,.5);border:1px solid #0b0906}
+.daily-badge.hidden{display:none}
+/* Hauptmenü: dieselben Gold-Glyphen in den Buttons */
+.main-btn svg,.portal-play-label svg,.menu-heading svg,.menu-subheading svg{width:20px;height:20px;vertical-align:-4px;margin-right:7px}
+.menu-heading svg,.menu-subheading svg{color:#d8b96a}
+.ranking-tab svg{width:16px;height:16px;vertical-align:-3px;margin-right:5px}
+.modal-box h3 svg,.lobby-modal h3 svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px;color:#d8b96a}
+.btn svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 .strip-icon.menu-close{color:#ffb4a2;border-color:rgba(220,100,80,.8);background:rgba(58,22,16,.92);font-size:16px}
 .friends-indicator .friends-dot{position:absolute;top:0;right:0;width:11px;height:11px;border-radius:50%;
   background:#777;border:2px solid #0b0906;display:none}
@@ -762,7 +824,10 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 
 /* --- Weitergabe-Auswahl (Klingentänzer/Dieb): markiert statt Zoom --- */
 .hcard.give-selected{outline:3px solid #f2c531;outline-offset:2px;box-shadow:0 0 16px rgba(242,197,49,.85);transform:translateY(-8px)}
-.give-badge{background:#f2c531!important;color:#241b0d!important}
+/* Die Markierung IST der Bestätigungs-Knopf (Dennis): groß genug als
+   Tippziel (mind. ~30 px hoch, volle Kartenbreite obenauf). */
+.give-badge{background:#f2c531!important;color:#241b0d!important;font-size:12.5px!important;
+  padding:7px 10px!important;border-radius:12px;top:-12px;right:-6px;box-shadow:0 3px 10px rgba(0,0,0,.55)}
 
 /* --- Gewählte Farbe an gespielter Karte (Badge in der Wunschfarbe) --- */
 /* Farbkreis in der Tischkarte (gewählte/abgeleitete Farbe): klein,

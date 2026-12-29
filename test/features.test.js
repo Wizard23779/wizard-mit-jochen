@@ -55,6 +55,18 @@ assert.strictEqual(dailyHands('x').rounds, 8);
   assert.ok(ach.achievements.find(a=>a.id==='daily-win').unlocked);
   assert.ok(ach.unlockedCardBacks.includes('phoenix'));
   assert.strictEqual(R.recordGame(store,t), null); // keine Doppelwertung
+  // Freischalt-Overlays: Neue Erfolge sind genau einmal „neu“ – nach
+  // dem Als-gesehen-Markieren (serverseitig im Profil) kommen sie
+  // nicht wieder, auch nicht über achievementsFor.
+  const fresh = R.newUnlocksFor(store,'p1');
+  assert.ok(fresh.length >= 2 && fresh.some(a=>a.id==='exact-10'), 'neue Erfolge werden als neu gemeldet');
+  assert.ok(fresh.find(a=>a.id==='exact-10').cardBack === 'phoenix', 'Belohnung (Kartenrücken) hängt am Eintrag');
+  assert.deepStrictEqual(R.achievementsFor(store,'p1').newUnlocks.map(a=>a.id), fresh.map(a=>a.id), 'achievementsFor liefert dieselben Neuigkeiten');
+  R.markUnlocksSeen(store,'p1', fresh.map(a=>a.id));
+  assert.deepStrictEqual(R.newUnlocksFor(store,'p1'), [], 'nach dem Anzeigen nichts mehr neu');
+  assert.deepStrictEqual(R.achievementsFor(store,'p1').newUnlocks, [], 'auch in achievementsFor nichts mehr neu');
+  R.markUnlocksSeen(store,'p1', ['gibt-es-nicht']);
+  assert.deepStrictEqual(R.newUnlocksFor(store,'p1'), [], 'fremde IDs werden nicht als gesehen übernommen');
   R.upsertProfile(store,{id:'p2',name:'Sophia'});
   // Freundschaft nur mit Annahme: „add“ schickt erst eine Anfrage.
   assert.strictEqual(R.setFriend(store,'p1','p2',true), true);
@@ -349,6 +361,8 @@ console.log('features.test.js OK');
   assert.ok(botAward.xpGain > 0, 'Keine EP gegen Bots');
 
   const board = R.leaderboard(store, 'p1');
+  assert.strictEqual(board.categories.ladder, '⚔️ Online gegen Spieler',
+    'Kategorie-Name muss „Online gegen Spieler“ heißen (kein „Ladder“)');
   assert.strictEqual(board.lists.ladder[0].points >= board.lists.ladder[1].points, true);
   assert.strictEqual(board.profile.progress.level, R.levelFromXp(store.players.p1.xp));
   assert.strictEqual(board.profile.ladder.points, beforeLadder);
