@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v106'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=106') && swJs.includes('/style.css?v=106'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v107'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=107') && swJs.includes('/style.css?v=107'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -298,6 +298,26 @@ assert.ok(!appJs.includes('✓ App ist installiert'),
 assert.ok(swJs.includes('/jsqr.js'), 'jsQR nicht im SW-Cache');
 assert.ok(css.includes('.qr-box') && css.includes('.qr-frame'), 'Scanner-Stil fehlt');
 console.log('OK Client: QR-Scanner, Install-Button nur im Browser');
+
+// Fester APK-Download im Hauptmenü: immer im Browser sichtbar, nie in der
+// APK-Hülle – und anders als der PWA-Install-Button NICHT an PWA-Status
+// oder localStorage-Merker geknüpft (darüber war er bei Dennis weg).
+for (const marker of ['id="download-app"', 'href="/SHADOWTRICK.apk"', '📱 App herunterladen',
+  'menu-download', 'nativeAppInfo().native'])
+  assert.ok(appJs.includes(marker), `APK-Download-Marker fehlt: ${marker}`);
+assert.ok(css.includes('.menu-download'), 'Download-Eintrag-Stil fehlt');
+// APK-Datei liegt in public/ und ist eine echte APK (ZIP-Magic „PK“)
+const apkStat = fs.statSync(path.join(__dirname, '..', 'public', 'SHADOWTRICK.apk'));
+assert.ok(apkStat.size > 100000, `public/SHADOWTRICK.apk zu klein: ${apkStat.size}`);
+const apkHead = Buffer.alloc(2);
+const apkFd = fs.openSync(path.join(__dirname, '..', 'public', 'SHADOWTRICK.apk'), 'r');
+fs.readSync(apkFd, apkHead, 0, 2, 0); fs.closeSync(apkFd);
+assert.strictEqual(apkHead.toString('latin1'), 'PK', 'public/SHADOWTRICK.apk ist keine APK/ZIP-Datei');
+// Service Worker darf die APK nicht cachen (sonst droht veralteter Download)
+assert.ok(swJs.includes("url.pathname === '/SHADOWTRICK.apk'"), 'SW-APK-Bypass fehlt');
+const swCoreMatch = swJs.match(/const CORE = \[[\s\S]*?\];/);
+assert.ok(swCoreMatch && !swCoreMatch[0].includes('SHADOWTRICK.apk'), 'APK darf nicht im SW-Kern-Cache liegen');
+console.log('OK Client: APK-Download fest im Hauptmenü (nur Browser), APK-Datei + SW-Bypass');
 
 // Profil + Rangliste im Hauptmenü (Buttons, Menüs, Avatare, Tabs)
 for (const marker of ['ICONS.person} Profil', 'strip-icon" id="menu-ranking"', 'id="menu-profile"', 'id="menu-ranking"',

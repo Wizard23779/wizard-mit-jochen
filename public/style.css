@@ -309,6 +309,7 @@ body.menu-bg label{font-size:15px;letter-spacing:.4px}
   font-size:17px;letter-spacing:0;text-transform:none}
 .menu-rules{background:rgba(20,14,5,.82)!important}
 .menu-install{margin-top:0}
+.menu-download{margin-top:0;text-align:center;text-decoration:none}
 .install-steps{text-align:left;margin:10px 2px}
 .install-steps p{margin:7px 0;line-height:1.45}
 .mode-btn{transition:border-color .15s,box-shadow .15s,background .15s}

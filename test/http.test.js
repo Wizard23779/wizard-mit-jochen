@@ -15,6 +15,17 @@ const server = require('../server');
   };
   const get = async p => { const r = await fetch(base + p); assert.ok(r.ok); return r.json(); };
 
+  // APK-Download: Der feste Menü-Eintrag „App herunterladen“ braucht die
+  // Datei unter /SHADOWTRICK.apk, bytegleich zur Datei in public/.
+  const apkRes = await fetch(base + '/SHADOWTRICK.apk');
+  assert.ok(apkRes.ok, 'APK unter /SHADOWTRICK.apk nicht abrufbar');
+  assert.ok((apkRes.headers.get('content-type') || '').includes('application/vnd.android.package-archive'),
+    'APK-Content-Type falsch: ' + apkRes.headers.get('content-type'));
+  const apkBuf = Buffer.from(await apkRes.arrayBuffer());
+  const apkFile = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'SHADOWTRICK.apk'));
+  assert.ok(apkBuf.equals(apkFile), 'Ausgelieferte APK weicht von public/SHADOWTRICK.apk ab');
+  console.log('OK HTTP: APK-Download unter /SHADOWTRICK.apk (bytegleich, APK-Content-Type)');
+
   const host = await post('/api/tables', { name:'Dennis', playerCount:4, rounds:8, mode:'custom', specials:['nebel','dieb'] });
   const guest = await post(`/api/tables/${host.tableId}/join`, { name:'Spieler 2' });
   assert.strictEqual(guest.seat, 1);

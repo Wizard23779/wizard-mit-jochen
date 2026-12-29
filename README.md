@@ -114,6 +114,22 @@ verifizieren (Code/Link) → Login findet über die Mail exakt dasselbe
 Profil samt Fortschritt wieder. Es wird nichts migriert oder kopiert,
 die Profil-ID bleibt der Anker – jetzige Tester verlieren nichts.
 
+## APK-Download im Browser (Wartung)
+
+Im Hauptmenü gibt es im Browser einen festen Eintrag „📱 App herunterladen“,
+der direkt auf `/SHADOWTRICK.apk` zeigt – die Datei liegt als
+`public/SHADOWTRICK.apk` im Projekt und wird vom Spiel-Server selbst
+ausgeliefert. Der Eintrag hängt an keiner PWA-/Installations-Bedingung
+(der frühere „App installieren“-Button verschwand u. a. über den
+Installiert-Merker `wiz-installed-app` im localStorage und den
+Domainwechsel) und wird nur in der APK-Hülle selbst ausgeblendet
+(Erkennung über `nativeAppInfo()`: ShadowtrickApp-User-Agent/NativeBridge).
+
+**WICHTIG bei jedem APK-Update:** Sobald eine neue APK gebaut wird, muss
+`public/SHADOWTRICK.apk` durch die neue APK ersetzt und die App neu
+deployt werden – sonst laden Besucher die alte Version herunter. Der
+Service Worker cached die APK bewusst nicht (Bypass in `public/sw.js`).
+
 ## Entwickler-Test-Werkzeug (Dev-Tool)
 
 Reines Prüf-Werkzeug, **kein Teil des Spiels**: Die Seite

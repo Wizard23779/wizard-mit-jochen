@@ -3610,6 +3610,14 @@ function mainMenu() {
         <button class="btn main-btn" id="menu-options">${ICONS.gear} Optionen</button>
       </div>
       ${isStandaloneApp() ? '' : `<button class="btn main-btn menu-install" id="install-app">${ICONS.install} App installieren</button>`}
+      ${/* Fester APK-Download im Browser: hängt NICHT an PWA-Status oder
+           localStorage (der „App installieren“-Button verschwand darüber,
+           z. B. nach Domainwechsel oder gesetztem Installiert-Merker),
+           sondern steht immer da – außer in der APK-Hülle selbst
+           (nativeAppInfo: ShadowtrickApp-UA/NativeBridge).
+           WICHTIG: Bei jedem APK-Update die Datei public/SHADOWTRICK.apk
+           durch die neue APK ersetzen! */
+        nativeAppInfo().native ? '' : `<a class="btn main-btn menu-download" id="download-app" href="/SHADOWTRICK.apk" download>📱 App herunterladen</a>`}
       <div class="err" id="err"></div>
       </div>
     </div>`;

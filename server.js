@@ -17,7 +17,8 @@ try { QRCode = require('qrcode'); } catch { /* QR optional, Link geht immer */ }
 
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css',
   '.json':'application/json', '.webmanifest':'application/manifest+json', '.png':'image/png',
-  '.webp':'image/webp', '.svg':'image/svg+xml', '.ico':'image/x-icon' };
+  '.webp':'image/webp', '.svg':'image/svg+xml', '.ico':'image/x-icon',
+  '.apk':'application/vnd.android.package-archive' };
 
 function send(res, code, body, type) {
   res.writeHead(code, { 'Content-Type': type || 'application/json; charset=utf-8', 'Cache-Control':'no-store' });
