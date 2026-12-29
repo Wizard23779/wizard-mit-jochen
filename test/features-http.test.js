@@ -259,6 +259,29 @@ const server=require('../server');
  hv=await get(`/api/tables/${ht.tableId}?token=${j3.token}`);
  assert.strictEqual(hv.hostSeat,j3.seat,'Führung wandert nicht an die Nr. 3');
  console.log('OK HTTP: Ein-Spiel-Regel (Erstellen + Beitreten), Verlassen löst auf, Host-Nachfolge 1→2→3');
+ // Wiedereinstieg aus der Setup-Ansicht (Dennis-Bug): Er ging aus der
+ // Lobby per „← Zurück“ ins Setup und bekam dort nur die rote
+ // Sackgasse „Du bist schon in einem Spiel“. Jetzt meldet der Server
+ // die wartende Lobby an die Setup-Ansicht zurück (existing) und der
+ // Client steigt mit dem gespeicherten Token wieder ein.
+ const rp={...prof,id:'p-http-10',name:'Rueckkehr'};
+ await post('/api/profile',{profile:rp});
+ const rt1=await post('/api/tables',{name:'Rueckkehr',profile:rp,playerCount:4,rounds:5,mode:'basis'});
+ const rtBack=await post('/api/tables',{name:'Rueckkehr',profile:rp,playerCount:4,rounds:5,mode:'basis',rejoinLobby:true});
+ assert.strictEqual(rtBack.existing,true,'Wartende Lobby wird der Setup-Ansicht nicht als Wiedereinstieg gemeldet');
+ assert.strictEqual(rtBack.tableId,rt1.tableId,'Wiedereinstieg zeigt auf einen anderen Tisch');
+ // Ohne die Setup-Anfrage (Daily/Tutorial) bleibt es beim Fehler –
+ // und die Ein-Spiel-Regel selbst gilt weiter.
+ const rtFail=await fetch(base+'/api/tables',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Rueckkehr',profile:rp,playerCount:4,rounds:5,mode:'basis'})});
+ assert.strictEqual(rtFail.status,400,'Zweites Spiel ohne Wiedereinstieg-Kontext trotz Ein-Spiel-Regel erlaubt');
+ // Nach Spielende darf keine veraltete Sperre hängen bleiben: Tisch
+ // auf gameEnd setzen (so steht er nach dem letzten Stich serverseitig)
+ // -> neues Erstellen geht sofort wieder.
+ server._tables.get(rt1.tableId).phase='gameEnd';
+ const rt2=await post('/api/tables',{name:'Rueckkehr',profile:rp,playerCount:4,rounds:5,mode:'basis'});
+ assert.ok(rt2.tableId && rt2.tableId!==rt1.tableId,'Nach Spielende hängt eine veraltete Ein-Spiel-Sperre');
+ await post(`/api/tables/${rt2.tableId}/action`,{token:rt2.token,type:'leave'});
+ console.log('OK HTTP: Wiedereinstieg in wartende Lobby aus dem Setup, keine Sperre nach Spielende');
  console.log('features-http.test.js OK');
  server.close(); process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});

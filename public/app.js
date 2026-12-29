@@ -2982,6 +2982,11 @@ function setupMenu() {
         </div>
         <div class="hint" id="custom-info"></div>
       </div>
+      <div class="rejoin-row hidden" id="rejoin-row">
+        <button class="btn rejoin" id="rejoin">↩ Zurück ins Spiel</button>
+        <button type="button" class="rejoin-x" id="rejoin-leave" title="Dieses Spiel verlassen" aria-label="Dieses Spiel verlassen">✕</button>
+      </div>
+      <div class="hint hidden" id="rejoin-hint"></div>
       <button class="btn" id="create">▶ Spiel erstellen</button>
       <div class="err" id="err"></div>
     </div>
@@ -3044,7 +3049,19 @@ function setupMenu() {
       const specials = mode === 'custom'
         ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
       const d = await post('/api/tables', { name: ident.name, profile: ident.profile, playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
-        einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, trumpFirstRound: $('#trump-r1').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce, seriesGames:+$('#series-games').value });
+        einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, trumpFirstRound: $('#trump-r1').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce, seriesGames:+$('#series-games').value, rejoinLobby: true });
+      if (d.existing) {
+        // Die eigene Lobby wartet noch: „Spiel erstellen“ führt direkt
+        // wieder hinein (Platz-Token ist lokal gespeichert), statt eine
+        // Fehlermeldung zu zeigen.
+        const cand = savedSeats().find(c => c.tableId === d.tableId);
+        if (!cand) throw new Error('Deine Lobby wartet noch auf dich, aber dein Platz ist auf diesem Gerät nicht gespeichert. Spiele dort weiter, wo du sie erstellt hast – oder verlasse sie dort über das rote ✕.');
+        tableId = cand.tableId; token = cand.token;
+        state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
+        pushBackGuard('/?t=' + tableId);
+        startPolling();
+        return;
+      }
       tableId = d.tableId; token = d.token;
       saveSeat(tableId, token);
       pushBackGuard('/?t=' + tableId);
@@ -3055,6 +3072,10 @@ function setupMenu() {
   $('#setup-tutorial').onclick = startTutorial;
   $('#back-main').onclick = mainMenu;
   enterScreen('setup');
+  // Eigenes Spiel/Lobby auch hier anbieten: Wer aus der Lobby per
+  // „← Zurück“ hier landet, sieht direkt „Zurück ins Spiel“ (+ rotes ✕)
+  // und muss nicht erst übers Hauptmenü zurück.
+  checkSavedTable();
 }
 // Gespeicherten Tisch beim Server prüfen: lebt er noch und ist der Platz
 // noch meiner? Dann Button zeigen. Ist er weg (z. B. Server-Neustart),

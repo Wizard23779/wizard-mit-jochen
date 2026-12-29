@@ -882,8 +882,21 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && parts[1] === 'tables' && parts.length === 2) {
         const b = await readBody(req);
         const creatorProf = E.normalizeProfile(b.profile, (b.name || 'Spieler 1'));
-        if (seatInOtherGame(creatorProf, null))
-          return json(res, 400, { error: 'Du bist schon in einem Spiel. Verlasse es zuerst (im Hauptmenü über das rote ✕ daneben), dann kannst du ein neues starten.' });
+        const existingGame = seatInOtherGame(creatorProf, null);
+        if (existingGame) {
+          // Wartet die eigene Lobby noch, ist das kein Fehler, sondern
+          // ein Wiedereinstieg: Die Setup-Ansicht fragt mit rejoinLobby
+          // an und bekommt den Tisch zurückgemeldet – der Client hat
+          // den Platz-Token gespeichert und steigt direkt wieder in
+          // die bestehende Lobby ein, statt in einer Sackgasse zu
+          // landen (Dennis: aus der Lobby per „← Zurück“ ins Setup
+          // gegangen und kam nicht weiter).
+          if (existingGame.phase === 'lobby' && b.rejoinLobby === true)
+            return json(res, 200, { tableId: existingGame.id, existing: true, phase: 'lobby' });
+          return json(res, 400, { error: existingGame.phase === 'lobby'
+            ? 'Deine Lobby wartet noch auf dich. Über „Zurück ins Spiel“ kommst du wieder hinein – oder verlasse sie dort über das rote ✕, dann kannst du ein neues Spiel starten.'
+            : 'Du bist schon in einem laufenden Spiel. Über „Zurück ins Spiel“ kommst du wieder hinein – oder verlasse es dort über das rote ✕, dann kannst du ein neues starten.' });
+        }
         const hostToken = token();
         const dailyDate = berlinDateKey();
         const t = E.createTable({ hostName: (b.name||'Spieler 1').slice(0,20), hostToken,

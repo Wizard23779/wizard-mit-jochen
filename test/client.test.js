@@ -185,8 +185,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v88'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=88') && swJs.includes('/style.css?v=88'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v89'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=89') && swJs.includes('/style.css?v=89'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -1189,6 +1189,28 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   assert.ok(setupSrc.includes("$('#setup-tutorial').onclick = startTutorial"),
     'Tutorial-Einstieg im Setup ist nicht verdrahtet');
   console.log('OK Client: Tutorial-Einstieg unter „Spiel starten“ (Setup)');
+}
+
+// Wiedereinstieg direkt in der Setup-Ansicht (Dennis-Bug): Wer aus der
+// Lobby per „← Zurück“ ins Setup geht, sieht dort „Zurück ins Spiel“
+// (+ rotes ✕) und landet per „Spiel erstellen“ wieder in seiner
+// wartenden Lobby – keine rote Sackgasse mehr, kein Umweg übers
+// Hauptmenü.
+{
+  const setupAt = appJs.indexOf('function setupMenu()');
+  const setupEnd = appJs.indexOf('async function checkSavedTable()', setupAt);
+  const setupSrc = appJs.slice(setupAt, setupEnd);
+  for (const marker of ['id="rejoin-row"', 'id="rejoin"', 'id="rejoin-leave"', 'id="rejoin-hint"'])
+    assert.ok(setupSrc.includes(marker), `Rejoin-Element fehlt im Setup: ${marker}`);
+  assert.ok(setupSrc.includes('checkSavedTable();'),
+    'Setup-Ansicht prüft das gespeicherte eigene Spiel nicht (checkSavedTable)');
+  assert.ok(setupSrc.includes('rejoinLobby: true'),
+    'Setup-Erstellanfrage meldet keinen Wiedereinstieg-Kontext (rejoinLobby)');
+  assert.ok(setupSrc.includes('if (d.existing)'),
+    'Setup behandelt die wartende Lobby (existing) nicht');
+  assert.ok(setupSrc.includes('savedSeats().find(c => c.tableId === d.tableId)'),
+    'Setup sucht den gespeicherten Platz-Token für die wartende Lobby nicht');
+  console.log('OK Client: Wiedereinstieg „Zurück ins Spiel“ direkt in der Setup-Ansicht');
 }
 
 // Erststart-Abfrage: Nur beim allerersten Start (frischer lokaler Stand)
