@@ -115,11 +115,6 @@ const RANKING_FILE = process.env.SHADOWTRICK_RANKING_FILE
 // NICHT wieder eingespielt, solange Dennis es nicht ausdrücklich sagt.
 const PRERESET_ARCHIVE_KEY = 'ranking-prereset-2026-12-29';
 const PRERESET_ARCHIVE_FILE = RANKING_FILE ? RANKING_FILE + '.prereset-2026-12-29' : null;
-// EINMALIGER Wartungs-Endpunkt für diesen Reset: Liefert die oben
-// archivierte Sicherung aus, damit sie als Notfall-Datei im Deploy-
-// Arbeitsbereich landen kann. Token gilt nur für diesen Bau –
-// Endpunkt nach dem Abruf wieder entfernen.
-const ADMIN_ARCHIVE_TOKEN = 'a9559e6bfff5f1e1f99066c98ecb4c2a7b589a0200ec4e87';
 let ranking = R.emptyStore();
 function loadRanking() {
   if (!RANKING_FILE) return;
@@ -452,6 +447,15 @@ function maybeRecordRanking(t) {
   }
   return award;
 }
+// Komplett-Reset-Sperre: Meldet ein Client eine Store-Generation,
+// die nicht der aktuellen entspricht, stammt seine lokale Profil-
+// Identität von vor dem Reset. Solche Anfragen dürfen das alte
+// Profil NICHT still wieder anlegen (kein Upsert) – der Client
+// verwirft die Identität und der Spieler erstellt bewusst ein
+// neues Profil. Ohne Epochen-Angabe (null) gilt der bisherige
+// Weg (neue/legacy Clients ohne gespeicherte Generation).
+const staleClientEpoch = b => !!b && b.storeEpoch !== null && b.storeEpoch !== undefined
+  && Number.isFinite(Number(b.storeEpoch)) && Number(b.storeEpoch) !== R.STORE_EPOCH;
 function cloneForRematch(old, requesterSeat, nextSeries) {
   const host = old.players[requesterSeat];
   const series = nextSeries && old.series && !old.series.finished
@@ -535,7 +539,20 @@ const FAST = BOT_MS < 2600;
 // danach spielt der Server automatisch einen einfachen Bot-Zug.
 // Revanche-Bestätigung: 30 s Zeit, sich zu melden, sonst startet die
 // Revanche ohne den Spieler (Bot füllt auf).
-const TURN_MS = +process.env.SHADOWTRICK_TURN_MS || 60000;
+// Zug-Uhr: 90 Sekunden pro Spieler und Zug (Dennis' Vorgabe – vorher
+// standen hier fälschlich 60). Läuft sie ab, stimmen die anderen
+// menschlichen Spieler ab, ob der Inaktive rausfliegt (Kick-Abstimmung,
+// 30 s). Solange der Spieler am Zug getrennt ist (kein Polling), friert
+// die Uhr ein – kein Ablauf, kein Auto-Zug, keine Abstimmung gegen
+// jemanden, der gerade offline ist (Fehler Runde 8/8, Dennis).
+const TURN_MS = +process.env.SHADOWTRICK_TURN_MS || 90000;
+const KICK_VOTE_MS = +process.env.SHADOWTRICK_KICK_VOTE_MS || 30000;
+// Offline-Schwelle der Zug-Uhr: Ein verbundener Client pollt alle
+// ~0,9 s – wer deutlich länger nichts von sich hören lässt, ist
+// getrennt. 8 s sind weit über dem Poll-Rhythmus (auch mit Netz-
+// Rucklern) und weit unter der Zug-Zeit, damit ein Abbruch praktisch
+// immer VOR dem Ablauf auffällt und die Uhr einfriert statt abläuft.
+const SEAT_OFFLINE_MS = +process.env.SHADOWTRICK_OFFLINE_MS || 8000;
 const REMATCH_VOTE_MS = +process.env.SHADOWTRICK_REMATCH_MS || 30000;
 const humanSeats = t => t.players.filter(p => p.claimed && !p.isBot).map(p => p.seat);
 // Pausen, damit man jede Karte auf dem Tisch sehen kann (Dennis: kein
@@ -601,9 +618,20 @@ function view(t, seat) {
   v.turnClock = null;
   if (humanSeats(t).length >= 2 && !t.paused) {
     const actor = turnActor(t);
-    if (actor !== null && t._turnSince) v.turnClock = { seat: actor, deadline: t._turnSince + TURN_MS, limit: Math.round(TURN_MS / 1000) };
+    if (actor !== null && t._turnSince) v.turnClock = { seat: actor, deadline: t._turnSince + TURN_MS, limit: Math.round(TURN_MS / 1000), frozen: !!t._clockFrozen };
   }
   v.timeoutNote = t.timeoutNote && Date.now() - t.timeoutNote.at < 20000 ? t.timeoutNote : null;
+  // Kick-Abstimmung (Zug-Uhr abgelaufen): die anderen menschlichen
+  // Spieler stimmen ab; der Betroffene sieht nur, dass abgestimmt wird.
+  v.kickVote = null;
+  if (t.kickVote) {
+    const kv = t.kickVote;
+    v.kickVote = { seat: kv.seat, name: t.players[kv.seat] ? t.players[kv.seat].name : 'Spieler',
+      yes: kv.yes, no: kv.no,
+      waiting: humanSeats(t).filter(s => s !== kv.seat && !kv.yes.includes(s) && !kv.no.includes(s)),
+      deadline: kv.deadline };
+  }
+
   // Revanche-Abstimmung und fertige Revanche (eigener neuer Zugang).
   v.rematchVote = null;
   if (t.rematchVote) {
@@ -643,9 +671,11 @@ function holdForAnnouncements(t, beforeSeq) {
 }
 // --- Zug-Uhr: nur in Spielen mit echten Mitspielern (mind. 2 Menschen).
 // Wer dran ist (Spielen, Ansagen, Trumpf-/Dieb-/Sturmwirbel-Wahl,
-// Klingentänzer-Weitergeben), hat TURN_MS Zeit. Danach spielt der
-// Server automatisch einen einfachen Bot-Zug für ihn (Aufsteiger-
-// Logik), damit das Spiel nicht hängt – im Spiel vermerkt.
+// Klingentänzer-Weitergeben), hat 90 Sekunden (TURN_MS) Zeit. Läuft
+// die Zeit ab, stimmen die anderen menschlichen Spieler ab, ob der
+// Inaktive rausfliegt (Bot übernimmt) oder bleibt (dann EIN Auto-Zug
+// mit einfacher Bot-Logik und frischer Uhr). Ist der Spieler am Zug
+// getrennt, friert die Uhr ein (siehe turnClockTick).
 function turnActor(t) {
   if (!t || t.paused || t.phase === 'lobby' || t.phase === 'gameEnd') return null;
   const isHuman = s => { const p = t.players[s]; return !!p && p.claimed && !p.isBot; };
@@ -669,7 +699,46 @@ function turnKey(t, actor) {
   const passDone = t.pending && t.pending.choices ? Object.keys(t.pending.choices).length : 0;
   return [t.phase, actor, t.round, t.trick.length, bidsDone, passDone].join('|');
 }
+// Notausgang, wenn die Bot-Logik für einen Auto-Zug wirft: irgendein
+// legaler Zug, stur der Reihe nach – damit ein Auto-Zug den Tisch NIE
+// festfährt (ein werfender Auto-Zug ließ früher Uhr + Spiel für immer
+// auf demselben Zug stehen: Uhr bei 0, Spieler konnte nichts machen).
+function fallbackMove(t, seat) {
+  const p = t.players[seat];
+  if (t.phase === 'playing') {
+    for (const cardId of E.legalCards(t, seat)) {
+      for (const choice of [undefined, ...E.SUITS]) {
+        try { E.playCard(t, seat, cardId, choice); return; } catch {}
+      }
+    }
+    throw new Error('Kein legaler Notzug gefunden.');
+  }
+  if (t.phase === 'bidding') {
+    const cards = E.cardsThisRound(t);
+    for (const n of [0, 1, cards]) { try { E.bid(t, seat, n); return; } catch {} }
+    throw new Error('Kein legales Notgebot gefunden.');
+  }
+  if (t.phase === 'trumpChoice') { E.chooseTrump(t, seat, E.SUITS[0]); return; }
+  if (t.phase === 'diebChoice') {
+    const tgt = t.players.filter(x => x.seat !== seat && x.hand.length)[0];
+    if (tgt) E.diebSwap(t, seat, tgt.seat, p.hand[0]);
+    return;
+  }
+  if (t.phase === 'wolkeChoice') {
+    try { E.wolkeAdjust(t, seat, 1); } catch { E.wolkeAdjust(t, seat, -1); }
+    return;
+  }
+  if (t.phase === 'jongleurPass') { E.jongleurPass(t, seat, p.hand[0]); return; }
+}
 function autoMove(t, seat) {
+  try { autoMoveInner(t, seat); return true; }
+  catch (e) {
+    console.error('autoMove', e.message);
+    try { fallbackMove(t, seat); return true; }
+    catch (e2) { console.error('autoMove-Notausgang', e2.message); return false; }
+  }
+}
+function autoMoveInner(t, seat) {
   const lvl = 'schatten'; // einfache Bot-Logik, nur für diesen einen Zug
   const beforeSeq = t.eventSeq;
   const trickBefore = t.trick.length;
@@ -700,14 +769,77 @@ function autoMove(t, seat) {
   t.version++;
   touch(t);
 }
+// Anwesenheit je Platz: Wer in den letzten SEAT_OFFLINE_MS per
+// Tisch-Polling oder Aktion da war, gilt als verbunden.
+function seatOnline(t, seat, now) {
+  const seen = t._seatSeen && t._seatSeen[seat];
+  return !!seen && now - seen <= SEAT_OFFLINE_MS;
+}
+// Kick-Abstimmung auswerten: Mehrheit der ÜBRIGEN menschlichen
+// Spieler entscheidet. Sobald das Ergebnis rechnerisch feststeht
+// (auch vor Fristende), wird aufgelöst.
+function checkKickVote(t) {
+  const kv = t.kickVote; if (!kv) return;
+  const eligible = humanSeats(t).filter(s => s !== kv.seat).length;
+  if (!eligible) { t.kickVote = null; return; }
+  const needed = Math.floor(eligible / 2) + 1;
+  if (kv.yes.length >= needed) return resolveKickVote(t, true);
+  const remaining = eligible - kv.yes.length - kv.no.length;
+  if (kv.yes.length + remaining < needed) return resolveKickVote(t, false);
+  if (remaining <= 0) return resolveKickVote(t, kv.yes.length >= needed);
+}
+function resolveKickVote(t, passed) {
+  const kv = t.kickVote; if (!kv) return;
+  t.kickVote = null;
+  const seat = kv.seat, p = t.players[seat];
+  if (passed && p && p.claimed && !p.isBot) {
+    // Rauswurf: Bot übernimmt den Platz (wie beim Verlassen), der
+    // alte Zugang wird tot gelegt, der Rausgekickte bekommt beim
+    // nächsten Polling ein klares „kicked“ statt eines Hängers.
+    const name = p.name;
+    t.kickedTokens = t.kickedTokens || {};
+    for (const tok of [p.token, ...(p.tokens || [])]) if (tok) t.kickedTokens[tok] = seat;
+    E.leaveTable(t, seat);
+    t.timeoutNote = { seat, name, at: Date.now(), text: `🗳️ ${name} wurde per Abstimmung wegen Inaktivität rausgekickt – ein Bot spielt weiter.` };
+  } else if (p) {
+    // Abgelehnt oder Frist ohne Mehrheit: Spieler bleibt; als
+    // Ausgleich für die abgelaufene Zeit EIN Auto-Zug wie bisher,
+    // danach startet seine Uhr frisch (kein Abstimmungs-Dauerfeuer).
+    // Vermerk NACH dem Auto-Zug setzen (der Auto-Zug setzt seinen
+    // eigenen – der Abstimmungs-Ausgang ist die wichtigere Info).
+    autoMove(t, seat);
+    t.timeoutNote = { seat, name: p.name, at: Date.now(), text: `🗳️ Abstimmung: ${p.name} bleibt im Spiel.` };
+  }
+  t._turnKey = null; t._turnSince = Date.now();
+  t.version++;
+  touch(t); schedule(t);
+}
 function turnClockTick(t, now) {
-  if (humanSeats(t).length < 2) { t._turnKey = null; return; }
+  if (humanSeats(t).length < 2) { t._turnKey = null; t.kickVote = null; t._clockFrozen = false; return; }
   if (t.paused) { t._turnSince = now; return; } // Pause friert die Uhr ein
+  // Laufende Kick-Abstimmung: Uhr steht, Fristende ohne Mehrheit
+  // löst als „bleibt“ auf.
+  if (t.kickVote) {
+    if (now > t.kickVote.deadline) resolveKickVote(t, false);
+    return;
+  }
   const actor = turnActor(t);
-  if (actor === null) { t._turnKey = null; return; }
+  if (actor === null) { t._turnKey = null; t._clockFrozen = false; return; }
   const key = turnKey(t, actor);
-  if (t._turnKey !== key) { t._turnKey = key; t._turnSince = now; return; }
-  if (now - (t._turnSince || now) >= TURN_MS) { autoMove(t, actor); t._turnKey = null; t._turnSince = now; }
+  if (t._turnKey !== key) { t._turnKey = key; t._turnSince = now; t._clockFrozen = false; return; }
+  // Spieler am Zug ist getrennt (Verbindung weg): Uhr einfrieren –
+  // sie darf nicht gegen ihn ablaufen, kein Auto-Zug, keine
+  // Abstimmung, solange er offline ist (Fehler Runde 8/8).
+  if (!seatOnline(t, actor, now)) { t._turnSince = now; t._clockFrozen = true; return; }
+  t._clockFrozen = false;
+  if (now - (t._turnSince || now) >= TURN_MS) {
+    // Zeit um (Dennis' Vorgabe): KEIN stiller Auto-Zug mehr – die
+    // anderen menschlichen Spieler stimmen ab, ob der Inaktive
+    // rausfliegt. Die Uhr steht, bis die Abstimmung entschieden ist.
+    t.kickVote = { seat: actor, yes: [], no: [], deadline: now + KICK_VOTE_MS };
+    t.version++;
+    touch(t);
+  }
 }
 function schedule(t) {
   if (t.paused) return; // Pause: keine Bot-Schritte, kein Auto-Einsammeln
@@ -960,26 +1092,15 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, R.leaderboard(ranking, url.searchParams.get('profileId') || ''));
       if (req.method === 'POST' && parts[1] === 'profile' && parts.length === 2) {
         const b = await readBody(req);
+        // Reset-Sperre: Alte Identität aus der Zeit vor dem Reset
+        // nicht wieder anlegen – Client verwirft sie lokal.
+        if (staleClientEpoch(b))
+          return json(res, 200, { ok: true, reset: true, storeEpoch: R.STORE_EPOCH });
         const prof = E.normalizeProfile(b.profile, b.name);
         if (!prof.profileId) return json(res, 400, { error: 'Profil-ID fehlt.' });
         R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack });
         saveRanking();
         return json(res, 200, { ok: true });
-      }
-      // EINMALIG (Komplett-Reset 29.12.2026): Archivierte Store-
-      // Sicherung ausliefern, damit sie als Notfall-Datei außerhalb
-      // des Live-Systems landen kann. Nur mit dem Bau-Token; der
-      // Endpunkt wird nach dem Abruf wieder entfernt.
-      if (req.method === 'GET' && parts[1] === 'admin' && parts[2] === 'store-archive' && parts.length === 3) {
-        if (url.searchParams.get('token') !== ADMIN_ARCHIVE_TOKEN)
-          return json(res, 403, { error: 'Kein Zugang.' });
-        let doc = null;
-        if (rankingDb) { try { doc = await rankingDb.loadDoc(PRERESET_ARCHIVE_KEY); } catch {} }
-        if (!doc && PRERESET_ARCHIVE_FILE && fs.existsSync(PRERESET_ARCHIVE_FILE)) {
-          try { doc = JSON.parse(fs.readFileSync(PRERESET_ARCHIVE_FILE, 'utf8')); } catch {}
-        }
-        if (!doc) return json(res, 404, { error: 'Keine archivierte Sicherung gefunden.' });
-        return json(res, 200, doc);
       }
       // Fortschritts-Wiederherstellung: Client schickt seinen lokal
       // gesicherten Snapshot (localStorage), Server führt ihn mit dem
@@ -994,17 +1115,25 @@ const server = http.createServer(async (req, res) => {
         const snap = b.snapshot;
         if (!snap || String(snap.id || '') !== prof.profileId)
           return json(res, 400, { error: 'Snapshot passt nicht zum Profil.' });
-        R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack });
         // Snapshot aus einer alten Store-Generation (vor dem Komplett-
-        // Reset): Der alte Fortschritt wird NICHT eingespielt. Der
-        // Client bekommt den frischen Stand seines Profils samt
-        // aktueller Generation zurück und verwirft seine alte
-        // Sicherung (siehe noteStoreEpoch im Client).
-        const merged = snap.epoch === R.STORE_EPOCH
-          ? (R.mergeProgressSnapshot(ranking, snap) || ranking.players[prof.profileId])
-          : ranking.players[prof.profileId];
+        // Reset): Der alte Fortschritt wird NICHT eingespielt und das
+        // alte Profil wird auch NICHT als leere Hülle wieder angelegt.
+        // Der Client bekommt einen frischen Null-Stand samt aktueller
+        // Generation zurück und verwirft seine alte Identität lokal
+        // (siehe noteStoreEpoch/wipeLocalProfileIdentity im Client).
+        if (snap.epoch !== R.STORE_EPOCH) {
+          const fresh = { id: prof.profileId, name: '', avatar: null, avatarImg: '',
+            title: '', color: '', cardBack: 'standard', xp: 0 };
+          const freshSnap = R.progressSnapshotOf(fresh);
+          return json(res, 200, { ok: true, reset: true,
+            storeEpoch: R.STORE_EPOCH, profile: null,
+            progress: R.progressForXp(0), ladder: { ...freshSnap.ladder },
+            snapshot: freshSnap });
+        }
+        R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack });
+        const merged = R.mergeProgressSnapshot(ranking, snap) || ranking.players[prof.profileId];
         saveRanking();
-        return json(res, 200, { ok: true, reset: snap.epoch !== R.STORE_EPOCH,
+        return json(res, 200, { ok: true, reset: false,
           storeEpoch: R.STORE_EPOCH, profile: R.publicProfile(ranking, prof.profileId),
           progress: R.progressForXp(merged.xp), ladder: { ...merged.ladder },
           snapshot: R.progressSnapshotOf(merged) });
@@ -1039,7 +1168,13 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, newUnlocks: rest });
       }
       if (req.method === 'POST' && parts[1] === 'presence' && parts.length === 2) {
-        const b = await readBody(req); const prof = E.normalizeProfile(b.profile, b.name);
+        const b = await readBody(req);
+        // Reset-Sperre: Heartbeat mit veralteter Store-Generation
+        // legt das alte Profil NICHT still wieder an. Der Client
+        // verwirft daraufhin seine lokale Identität (reset: true).
+        if (staleClientEpoch(b) && b.leave !== true)
+          return json(res, 200, { ok:true, reset:true, storeEpoch: R.STORE_EPOCH, invites:[] });
+        const prof = E.normalizeProfile(b.profile, b.name);
         const sessionId = cleanPresenceId(b.sessionId);
         const deviceId = cleanPresenceId(b.deviceId || b.guestId);
         if (b.leave === true) {
@@ -1141,8 +1276,18 @@ const server = http.createServer(async (req, res) => {
       const t = tables.get(parts[2]);
       if (parts[1] === 'tables' && !t) return json(res, 404, { error: 'Spiel nicht gefunden. Link prüfen oder neues Spiel starten.' });
       if (req.method === 'GET' && parts.length === 3) {
-        const seat = seatOf(t, url.searchParams.get('token'));
+        const tok = url.searchParams.get('token');
+        const seat = seatOf(t, tok);
         t.lastSeen = Date.now(); schedule(t); // Polling belebt den Bot-Takt wieder
+        // Per Kick-Abstimmung rausgeflogen: Der alte Zugang ist tot,
+        // der Client bekommt ein klares „du wurdest rausgekickt“
+        // statt eines 403, an dem das Polling hängen bliebe.
+        if (seat === null && tok && t.kickedTokens && t.kickedTokens[tok] !== undefined)
+          return json(res, 200, { kicked: true, mySeat: t.kickedTokens[tok], version: t.version,
+            phase: t.phase, players: [], events: [], lastTrick: null });
+        // Anwesenheit je Platz: Die Zug-Uhr friert ein, solange der
+        // Spieler am Zug nicht pollt (Verbindung weg) – Punkt 4.
+        if (seat !== null) { (t._seatSeen ||= {})[seat] = Date.now(); }
         return json(res, 200, view(t, seat));
       }
       if (req.method === 'POST' && parts[3] === 'join') {
@@ -1183,7 +1328,24 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         const seat = seatOf(t, b.token);
         if (seat === null) return json(res, 403, { error: 'Kein Platz in diesem Spiel.' });
+        (t._seatSeen ||= {})[seat] = Date.now(); // Anwesenheit für die Zug-Uhr
         const beforeSeq = t.eventSeq;
+        if (b.type === 'kickVote') {
+          // Kick-Abstimmung (Zug-Uhr): nur die ÜBRIGEN menschlichen
+          // Spieler stimmen ab; der Betroffene selbst nicht.
+          const kv = t.kickVote;
+          if (!kv) throw new Error('Gerade läuft keine Abstimmung.');
+          if (seat === kv.seat) throw new Error('Über dich wird abgestimmt – du kannst nicht mitstimmen.');
+          if (!kv.yes.includes(seat) && !kv.no.includes(seat))
+            (b.yes ? kv.yes : kv.no).push(seat);
+          checkKickVote(t);
+          touch(t);
+          return json(res, 200, view(t, seat));
+        }
+        // Der Betroffene handelt selbst wieder → Abstimmung hinfällig.
+        if (t.kickVote && t.kickVote.seat === seat) {
+          t.kickVote = null; t._turnKey = null; t._turnSince = Date.now(); t.version++;
+        }
         if (b.type === 'leave') {
           // Bewusstes Verlassen (Lobby-✕, Beenden, Hauptmenü-✕): Platz
           // wird echt freigegeben – Lobby: Platz frei + Führungs-

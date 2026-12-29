@@ -5,15 +5,17 @@
 // - Mit echten Mitspielern läuft eine Abstimmung: Wer bestätigt, ist
 //   dabei; Ablehnung/Timeout → Revanche startet ohne ihn (Bot füllt).
 // - Pause geht nur gegen Bots und nur der Auslöser darf fortsetzen.
-// - Zug-Uhr (hier 600 ms statt 60 s): In Spielen mit Menschen spielt
-//   der Server nach Ablauf automatisch einen legalen Zug; in reinen
-//   Bot-Spielen gibt es keine Uhr.
+// - Zug-Uhr (hier 600 ms statt 90 s): In Spielen mit Menschen öffnet
+//   sich nach Ablauf die Kick-Abstimmung; ohne Mehrheit bleibt der
+//   Spieler und der Server spielt EINEN Auto-Zug. In reinen
+//   Bot-Spielen gibt es keine Uhr. (Details: test/clock.test.js)
 const assert = require('assert');
 process.env.PORT = '0';
 process.env.SHADOWTRICK_BOT_MS = '120';
 process.env.SHADOWTRICK_CARD_PAUSE_MS = '350';
 process.env.SHADOWTRICK_TRICK_PAUSE_MS = '650';
 process.env.SHADOWTRICK_TURN_MS = '600'; // Zug-Uhr für den Test: 0,6 s
+process.env.SHADOWTRICK_KICK_VOTE_MS = '1200'; // Kick-Abstimmung: 1,2 s
 process.env.SHADOWTRICK_REMATCH_MS = '1500'; // Abstimmung: 1,5 s
 const server = require('../server');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -136,7 +138,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     console.log('OK Revanche-Abstimmung: Timeout → Start ohne den Schweigsamen');
   }
 
-  // ---------- Zug-Uhr: nur mit Menschen, Timeout spielt automatisch ----------
+  // ---------- Zug-Uhr: nur mit Menschen; Ablauf → Kick-Abstimmung ----------
   {
     // Reines Bot-Spiel: keine Uhr im View.
     const solo = await post('/api/tables', { name: 'Solo', playerCount: 3, rounds: 5, mode: 'basis' });
@@ -144,23 +146,30 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const sv = await get(`/api/tables/${solo.tableId}?token=${solo.token}`);
     assert.strictEqual(sv.turnClock, null, 'keine Zug-Uhr im reinen Bot-Spiel');
 
-    // Zwei Menschen: Uhr läuft, nach Ablauf kommt der Auto-Zug + Vermerk.
+    // Zwei Menschen: Uhr läuft (90 s sind die Vorgabe, hier per Env
+    // verkürzt). Nach Ablauf öffnet sich die Kick-Abstimmung; läuft
+    // auch sie ohne Mehrheit ab, bleibt der Spieler, es gibt EINEN
+    // Auto-Zug + Vermerk (siehe auch test/clock.test.js).
     const host = await post('/api/tables', { name: 'Host', playerCount: 3, rounds: 5, mode: 'basis' });
     const guest = await post(`/api/tables/${host.tableId}/join`, { name: 'Gast' });
     await post(`/api/tables/${host.tableId}/action`, { token: host.token, type: 'start' });
-    let sawClock = false, note = null;
+    let sawClock = false, sawVote = false, note = null;
     for (let i = 0; i < 40 && !note; i++) {
+      // Beide pollen, damit keiner als offline gilt (Uhr friert sonst ein).
       const v = await get(`/api/tables/${host.tableId}?token=${host.token}`);
+      await get(`/api/tables/${host.tableId}?token=${guest.token}`);
       if (v.turnClock) {
         sawClock = true;
         assert.ok(v.turnClock.limit >= 1 && v.turnClock.deadline > Date.now() - 5000, 'Uhr zeigt Frist');
       }
+      if (v.kickVote) sawVote = true;
       if (v.timeoutNote) note = v.timeoutNote;
       if (!note) await sleep(400);
     }
     assert.ok(sawClock, 'Zug-Uhr wird in Spielen mit Menschen angezeigt');
-    assert.ok(note && (note.seat === 0 || note.seat === 1), 'Timeout-Vermerk für einen Menschen: ' + JSON.stringify(note));
-    console.log('OK Zug-Uhr: nur mit Menschen, Timeout spielt automatisch mit Vermerk');
+    assert.ok(sawVote, 'Nach Ablauf öffnet sich die Kick-Abstimmung');
+    assert.ok(note && /bleibt im Spiel/.test(note.text || ''), 'Abstimmungs-Vermerk fehlt: ' + JSON.stringify(note));
+    console.log('OK Zug-Uhr: nur mit Menschen, Ablauf → Kick-Abstimmung → Auto-Zug mit Vermerk');
   }
 
   server.close(); process.exit(0);

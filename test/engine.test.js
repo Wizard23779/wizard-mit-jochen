@@ -92,6 +92,41 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(t.players[2].tricks, 2, 'Pott + Stich');
   console.log('OK Nebel-Pott, höchster ohne Nebel spielt aus');
 }
+{ // Weltenfresser (Dennis): NUR das Irrlicht kann sich ihm entgegen-
+  // stellen. Gegen alles andere – auch Magier und Trumpf-13 – gewinnt
+  // der Weltenfresser. Großmagier-Modus bleibt die einzige Ausnahme
+  // (dort schlägt der Magier auch den Weltenfresser).
+  const t1 = scenario([['sonder-drache','blau-02'],['rot-zauberer','blau-03'],['rot-13','rot-12']],
+    [[0,'sonder-drache'],[1,'rot-zauberer'],[2,'rot-13']], 'rot');
+  assert.strictEqual(t1.lastTrick.winner, 0, 'Weltenfresser muss den Magier schlagen');
+  const t2 = scenario([['sonder-drache','blau-02'],['sonder-fee','blau-03'],['rot-13','rot-12']],
+    [[0,'sonder-drache'],[1,'sonder-fee'],[2,'rot-13']], 'rot');
+  assert.strictEqual(t2.lastTrick.winner, 1, 'Irrlicht muss den Weltenfresser schlagen');
+  const t3 = scenario([['rot-13','blau-02'],['sonder-fee','blau-03'],['rot-12','gelb-12']],
+    [[0,'rot-13'],[1,'sonder-fee'],[2,'rot-12']], 'rot');
+  assert.strictEqual(t3.lastTrick.winner, 0, 'Irrlicht darf ohne Weltenfresser nichts gewinnen');
+  const t4 = E.createTable({ playerCount: 3, hostToken: 'h', grossmagier: true });
+  t4.phase = 'playing'; t4.round = 2; t4.trump = 'rot'; t4.leader = 0; t4.current = 0;
+  t4.players.forEach((p, i) => { p.claimed = true; p.bid = 0;
+    p.hand = [['sonder-drache','blau-02'],['rot-zauberer','blau-03'],['rot-13','rot-12']][i]; });
+  E.playCard(t4, 0, 'sonder-drache'); E.playCard(t4, 1, 'rot-zauberer'); E.playCard(t4, 2, 'rot-13');
+  if (t4.phase === 'trickPause') E.finishTrick(t4);
+  assert.strictEqual(t4.lastTrick.winner, 1, 'Großmagier: Magier muss den Weltenfresser schlagen');
+  assert.strictEqual(E.CARDS['sonder-drache'].name, 'Weltenfresser', 'Kartenname nicht umbenannt');
+  assert.strictEqual(E.CARDS['sonder-bombe'].name, 'Riss', 'Kartenname nicht umbenannt');
+  console.log('OK Weltenfresser: schlägt alles außer Irrlicht (Großmagier-Ausnahme bleibt), Riss-Name sitzt');
+}
+{ // Riss (früher Berstkugel): Effekt unverändert – niemand bekommt
+  // den Stich, der eigentliche Gewinner spielt als Nächstes aus.
+  const t = scenario([['rot-13','blau-05'],['sonder-bombe','blau-03'],['rot-12','gruen-03']],
+    [[0,'rot-13'],[1,'sonder-bombe'],[2,'rot-12']], 'gruen');
+  assert.strictEqual(t.lastTrick.winner, null, 'Riss: niemand bekommt den Stich');
+  assert.strictEqual(t.lastTrick.reason, 'bombe', 'Riss: Grund bleibt bombe');
+  E.collectTrick(t, rng(3));
+  assert.strictEqual(t.leader, 0, 'Riss: eigentlicher Gewinner (Rot 13) spielt aus');
+  assert.ok(t.players.every(p => p.tricks === 0), 'Riss: kein Stich gutgeschrieben');
+  console.log('OK Riss: Effekt unverändert (kein Gewinner, Gewinner ohne Riss spielt aus)');
+}
 { // Nebel zweimal hintereinander: Pott wächst, jedes Mal höchster ohne Nebel
   const t = scenario(
     [['rot-02','sonder-nebel','blau-05'],['sonder-nebel','rot-12','blau-03'],['rot-13','rot-03','gelb-03']],
@@ -455,7 +490,7 @@ function scenario(hands, plays, trump='rot') {
     E.nextRound(t, rng);
     return t;
   }
-  for (const [idx, name] of [[14,'Magier'],[13,'Gaukler'],[60,'Urwyrm']]) {
+  for (const [idx, name] of [[14,'Magier'],[13,'Gaukler'],[60,'Weltenfresser']]) {
     const t = trumpRound(idx);
     assert.strictEqual(t.phase, 'bidding', name + ' aufgedeckt: keine Wahl');
     assert.strictEqual(t.trump, null, name + ' aufgedeckt: kein Trumpf');
@@ -568,13 +603,13 @@ function scenario(hands, plays, trump='rot') {
     for (let k=0;k<3;k++) E.botStep(t, rng(3));
     return before.find(id => !t.players[0].hand.includes(id));
   }
-  // Ansage offen: Magier/Urwyrm/13er bleiben, eine der wertlosen Karten
+  // Ansage offen: Magier/Weltenfresser/13er bleiben, eine der wertlosen Karten
   // geht raus (welche der beiden fast gleichen, ist egal – der Meister
   // behält mit der kalibrierten Verteilung sogar gezielt die schwächere,
   // weil sie die exakte Ansage weniger gefährdet).
   const wertlos = id => ['blau-02','gelb-03'].includes(id);
   assert.ok(wertlos(passScen(['rot-zauberer','blau-02','gelb-03'], 1, 0, 'bannkreis')), 'Meister verschenkt keinen Magier');
-  assert.ok(wertlos(passScen(['sonder-drache','blau-02','gelb-03'], 1, 0, 'bannkreis')), 'Meister verschenkt keinen Urwyrm');
+  assert.ok(wertlos(passScen(['sonder-drache','blau-02','gelb-03'], 1, 0, 'bannkreis')), 'Meister verschenkt keinen Weltenfresser');
   assert.ok(wertlos(passScen(['rot-13','blau-02','gelb-03'], 1, 0, 'schatten')), 'Aufsteiger verschenkt keine 13');
   // Ansage 0 schon erfüllt: gefährliche Gewinnkarte gezielt loswerden
   assert.strictEqual(passScen(['rot-zauberer','blau-02','gelb-03'], 0, 0, 'bannkreis'), 'rot-zauberer', 'Meister wird Zwangsgewinner bei Ansage 0 los');
@@ -590,7 +625,7 @@ function scenario(hands, plays, trump='rot') {
   let bt = playScen([['blau-02'],['blau-03'],['sonder-bluttrinker','blau-04']],
     [{seat:0,cardId:'rot-13'},{seat:1,cardId:'gruen-13'}], [1,1,1], [0,0,0], 'gruen', { difficulty:'bannkreis' });
   assert.strictEqual(E.botPlay(bt, 2, rng(1), 'bannkreis').cardId, 'sonder-bluttrinker', 'Bluttrinker saugt Stich ab statt wertlos abzuwerfen');
-  // Großmagier: Magier schlägt den Urwyrm – Meister nutzt das, wenn der
+  // Großmagier: Magier schlägt den Weltenfresser – Meister nutzt das, wenn der
   // Stich gebraucht wird (normal wäre der Magier hier verschwendet).
   // Ansage 2 bei 2 Restkarten: Beide Stiche müssen her, Abducken mit
   // der 2 verliert die Runde sicher. (Bei Ansage 1 wäre Abducken
@@ -598,7 +633,7 @@ function scenario(hands, plays, trump='rot') {
   // aus Versehen; das deckt die Monte-Carlo-Prüfung des Meisters auf.)
   let gm = playScen([['blau-02'],['blau-03'],['rot-zauberer','rot-02']],
     [{seat:0,cardId:'sonder-drache'},{seat:1,cardId:'rot-03'}], [1,0,2], [0,0,0], 'gruen', { difficulty:'bannkreis', grossmagier:true });
-  assert.strictEqual(E.botPlay(gm, 2, rng(1), 'bannkreis').cardId, 'rot-zauberer', 'Großmagier: Magier gegen Urwyrm');
+  assert.strictEqual(E.botPlay(gm, 2, rng(1), 'bannkreis').cardId, 'rot-zauberer', 'Großmagier: Magier gegen Weltenfresser');
   console.log('OK Bot-Verbesserungen: Abgabe, Bluttrinker-Absaugen, Großmagier');
 }
 { // Ansage 0 / erfüllte Ansage (Dennis-Befund: Bot sagt 0 an und spielt

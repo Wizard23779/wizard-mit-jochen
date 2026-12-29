@@ -10,7 +10,7 @@ const NAMES = {
 };
 const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'];
 const GROSSES_DECK = SPECIALS.slice(0, 12);
-const SPECIAL_LABEL = { drache:'Urwyrm', fee:'Irrlicht', bombe:'Berstkugel', werwolf:'Mondbestie', jongleur:'Klingentänzer', wolke:'Sturmwirbel', gestaltenwandler:'Doppelgänger', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
+const SPECIAL_LABEL = { drache:'Weltenfresser', fee:'Irrlicht', bombe:'Riss', werwolf:'Mondbestie', jongleur:'Klingentänzer', wolke:'Sturmwirbel', gestaltenwandler:'Doppelgänger', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
 // Bots mit Fantasy-Namen und eigenen Avataren (Kartenmotive).
 // Großer Pool im Dark-Fantasy-Stil (Dennis): Bei jedem Spiel werden
 // die Bot-Profile per Tisch-Zufall neu gezogen – keine doppelten
@@ -22,7 +22,7 @@ const BOT_PROFILES = [
   { name:'Lilith', avatar:'sonder-fluchweberin', title:'Fluchweberin', color:'#8fd0a8' },
   { name:'Kael', avatar:'sonder-dieb', title:'Schattenhand', color:'#e6c877' },
   { name:'Vesper', avatar:'blau-narr', title:'Abendgaukler', color:'#7a9cc6' },
-  { name:'Morvain', avatar:'sonder-drache', title:'Urwyrmreiter', color:'#e0664f' },
+  { name:'Morvain', avatar:'sonder-drache', title:'Weltenfresserreiter', color:'#e0664f' },
   { name:'Ravenna', avatar:'gruen-narr', title:'Rabenmutter', color:'#8fd0a8' },
   { name:'Korvath', avatar:'sonder-bannkreis', title:'Bannwächter', color:'#b48ce0' },
   { name:'Selene', avatar:'blau-zauberer', title:'Mondmagierin', color:'#7a9cc6' },
@@ -36,7 +36,7 @@ const BOT_PROFILES = [
   { name:'Isolde', avatar:'gelb-zauberer', title:'Sonnenhexe', color:'#e6c877' },
   { name:'Sylas', avatar:'sonder-jongleur', title:'Klingentänzer', color:'#e0664f' },
   { name:'Runa', avatar:'rot-13', title:'Phönixreiterin', color:'#e0664f' },
-  { name:'Velkan', avatar:'sonder-bombe', title:'Sprengmeister', color:'#e6c877' },
+  { name:'Velkan', avatar:'sonder-bombe', title:'Rissmeister', color:'#e6c877' },
   { name:'Morrigan', avatar:'gruen-13', title:'Moorkönigin', color:'#8fd0a8' },
   { name:'Ansgar', avatar:'gelb-13', title:'Adlerbanner', color:'#e6c877' },
   { name:'Odric', avatar:'blau-05', title:'Kelpiebändiger', color:'#7a9cc6' },
@@ -70,7 +70,7 @@ const AVATARS = ['rot-zauberer','blau-zauberer','gruen-zauberer','gelb-zauberer'
   'rot-13','blau-13','gruen-13','gelb-13'];
 const PROFILE_TITLES = ['Schattenwanderer','Bannkreis-Novize','Stichjäger','Nebelkind',
   'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke',
-  'Erster Sieger','Präzisionsmagier','Sprengmeister','Urwyrmtöter','Bannbrecher','Tagesheld','Turniermeister',
+  'Erster Sieger','Präzisionsmagier','Rissmeister','Weltenfressertöter','Bannbrecher','Tagesheld','Turniermeister',
   'Feuerlauf','Unaufhaltsamer','Schattensturm','Pechvogel','Grabwanderer','Untoter','Schattenkönig',
   'Herr der Schatten','Menschenjäger','Duellmeister','Meisterbrecher','Großmagier-Schreck',
   'Ansage-Orakel','Schicksalsleser','Stammgast','Burgherr'];
@@ -667,7 +667,7 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
       : choice ? `Bannkreis! ${p.name} wählt ${SUIT_LABEL[choice]}.${choiceText}`
       : `Bannkreis! ${p.name} spielt die ${trumpValueText(t, 3)}.`, cardId, false, 5400, ACTION_DELAY);
   }
-  else if (c.special === 'bombe') emit(t, `Berstkugel! ${p.name} sprengt den Stich.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'bombe') emit(t, `Riss! ${p.name} reißt den Stich ins Nichts.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'umkehr') emit(t, `Umkehr! Erster Gaukler sticht alles.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'gestaltenwandler') emit(t, `Doppelgänger! ${p.name} spielt ihn als ${choice==='zauberer'?'Magier':'Gaukler'}.`, cardId, false, 5400, ACTION_DELAY);
@@ -741,7 +741,7 @@ function finishTrick(t) {
     const w = t.players[res.winner];
     const extra = t.pot ? ' samt Nebel-Pott' : '';
     emit(t, `${w.name} holt den Stich${extra}.`, res.cardId, true, 4200);
-  } else if (res.reason === 'bombe') emit(t, `Berstkugel! Niemand bekommt den Stich.`, 'sonder-bombe', true, 4200);
+  } else if (res.reason === 'bombe') emit(t, `Riss! Niemand bekommt den Stich.`, 'sonder-bombe', true, 4200);
   else if (res.reason === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen.`, 'sonder-nebel', true, 4200);
   t.version++;
 }
@@ -1271,8 +1271,8 @@ function botBid(t, seat, rng, level) {
 }
 // Kann diese (unbekannte) Karte unseren Zug schlagen? Für Zahlenkarten
 // analytisch, für Sonderkarten/Magier/Gaukler exakt über die Stichwertung
-// simuliert (inkl. Großmagier, Irrlicht-gegen-Urwyrm, Bannkreis-Zerstörung,
-// Doppelgänger-Wahl und Fluchweberin-Umkehr). Berstkugel/Nebel gelten als
+// simuliert (inkl. Großmagier, Irrlicht-gegen-Weltenfresser, Bannkreis-Zerstörung,
+// Doppelgänger-Wahl und Fluchweberin-Umkehr). Riss/Nebel gelten als
 // „Schlagen“ im Sinne von: Sie verderben uns den Stich.
 function couldBeat(t, cand, myPlay, trump) {
   const c = cand;
@@ -1280,7 +1280,7 @@ function couldBeat(t, cand, myPlay, trump) {
   const plays = [...(t.trick || []), myPlay];
   const bannInTrick = plays.some(p => CARDS[p.cardId].special === 'bannkreis');
   if (c.special==='bombe' || c.special==='nebel') return !bannInTrick; // im Bannkreis zerstört
-  // Fluchweberin liegt: niedrigste Zahlenkarte gewinnt, außer Magier/Urwyrm.
+  // Fluchweberin liegt: niedrigste Zahlenkarte gewinnt, außer Magier/Weltenfresser.
   if (!bannInTrick && plays.some(p => CARDS[p.cardId].special === 'fluchweberin')) {
     const strong = plays.some(p => { const pc = CARDS[p.cardId];
       return pc.kind==='zauberer' || pc.special==='drache' || (pc.special==='gestaltenwandler' && p.choice==='zauberer'); });
@@ -1300,7 +1300,7 @@ function couldBeat(t, cand, myPlay, trump) {
       const mineNum = mine.kind==='suit' || ['jongleur','wolke','bannkreis','dieb','bluttrinker'].includes(mine.special);
       return mineNum && c.value > (mine.value || 0);
     }
-    // Magier (auch als Doppelgänger) und Urwyrm schlägt keine Zahlenkarte.
+    // Magier (auch als Doppelgänger) und Weltenfresser schlägt keine Zahlenkarte.
     if (mine.kind === 'zauberer' || (mine.special === 'gestaltenwandler' && myPlay.choice === 'zauberer')
         || mine.special === 'drache') return false;
     let mySuit = effectiveSuit(ctx, myPlay);
@@ -1308,7 +1308,7 @@ function couldBeat(t, cand, myPlay, trump) {
     if (!mySuit && ['bannkreis','dieb','bluttrinker'].includes(mine.special)) mySuit = led || 'ohne-farbe';
     const myVal = mine.value || 0;
     if (trump && c.suit === trump) {
-      if (mine.kind === 'zauberer' || mine.special === 'drache') return false; // Magier/Urwyrm schlägt Trumpf (Großmagier: nur Magier – der ist hier schon abgefangen, weil ein gegnerischer Magier kein Zahlenkarten-Pfad ist)
+      if (mine.kind === 'zauberer' || mine.special === 'drache') return false; // Magier/Weltenfresser schlägt Trumpf (Großmagier: nur Magier – der ist hier schon abgefangen, weil ein gegnerischer Magier kein Zahlenkarten-Pfad ist)
       return !(mySuit === trump && myVal > c.value);
     }
     if (led && c.suit === led)
@@ -1337,7 +1337,7 @@ function couldBeat(t, cand, myPlay, trump) {
   return false;
 }
 // Ist die Schlagkarte „billig“ (normale Zahlenkarte / Wert-Sonderkarte)
-// oder ein Premium-Einsatz (Magier, Urwyrm, Doppelgänger)? Wer seine
+// oder ein Premium-Einsatz (Magier, Weltenfresser, Doppelgänger)? Wer seine
 // Ansage schon erfüllt hat, sticht fast nur noch billig zu.
 function isCheapBeater(c) {
   return c.kind === 'suit' || ['jongleur','wolke','dieb','bluttrinker','bannkreis'].includes(c.special);
@@ -1912,7 +1912,7 @@ function botPlay(t, seat, rng, level) {
   const unseen = unseenCards(t, seat);
   const remainingAfter = t.playerCount - t.trick.length - 1;
   // Wer den Stich bis jetzt (ohne unseren Zug) gewinnen würde – wichtig
-  // für Berstkugel/Nebel: Einen Gegner, der den Stich noch braucht, zu
+  // für Riss/Nebel: Einen Gegner, der den Stich noch braucht, zu
   // sprengen ist stark; einem erfüllten Gegner den Stich wegzunehmen,
   // hilft dagegen ihm.
   const preWinner = t.trick.length ? trickResult(t).winner : null;
@@ -2269,7 +2269,7 @@ function botWolkeDelta(t, seat, level) {
 }
 // Karte zum Abgeben (Klingentänzer/Dieb): die Karte, deren Verlust uns am
 // wenigsten wehtut – NICHT die stärkste. (Die alte Logik wählte faktisch
-// die wertvollste Karte und verschenkte Magier/Urwyrm/13er.)
+// die wertvollste Karte und verschenkte Magier/Weltenfresser/13er.)
 // Wer nichts mehr braucht (need<=0), wird dagegen gezielt gefährliche
 // Gewinnkarten los, auch wenn der Empfänger davon profitiert.
 function botGiveCard(t, seat, level) {

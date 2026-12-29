@@ -97,3 +97,30 @@ console.log(`OK Layout: keine Überlappungen Boxen/Karten/Pott bei 3–6 Spieler
 for (const tier of TIERS) for (let n = 3; n <= 6; n++)
   assert.ok(tier.w[n] >= 66, `Karte bei ${n} Spielern zu klein: ${tier.w[n]} px (${tier.name})`);
 console.log('OK Layout: Kartengrößen ' + TIERS.map(t => `${t.name} 3P:${t.w[3]}/4P:${t.w[4]}/5P:${t.w[5]}/6P:${t.w[6]} px`).join(' · '));
+
+// Zuordnungs-Schema (Dennis, 4 Spieler): Jede gespielte Karte liegt
+// für JEDEN Sitz auf der zur Tischmitte zeigenden Seite ihrer Box –
+// nie uneinheitlich mal über, mal unter der Box. Konkret: eigene Box
+// (unten) → Karte darüber; obere Box → Karte darunter; Seiten-Boxen →
+// Karte darunter UND zur Mitte hin versetzt (wie bei 5/6 Spielern).
+for (let n = 3; n <= 6; n++) {
+  for (let rel = 0; rel < n; rel++) {
+    const [bx, by, side] = SEATS[n][rel];
+    const [cx, cy] = RING[n][rel];
+    if (side === 'bottom')
+      assert.ok(cy < by, `${n} Spieler rel${rel}: eigene Karte nicht über der Box`);
+    else if (side === 'top')
+      assert.ok(cy > by, `${n} Spieler rel${rel}: obere Karte nicht unter der Box`);
+    else if (side === 'left') {
+      assert.ok(cy > by, `${n} Spieler rel${rel}: linke Karte nicht unter ihrer Box (Schema wie 5/6 Spieler)`);
+      assert.ok(cx > bx, `${n} Spieler rel${rel}: linke Karte nicht zur Tischmitte hin versetzt`);
+    } else if (side === 'right') {
+      assert.ok(cy > by, `${n} Spieler rel${rel}: rechte Karte nicht unter ihrer Box (Schema wie 5/6 Spieler)`);
+      assert.ok(cx < bx, `${n} Spieler rel${rel}: rechte Karte nicht zur Tischmitte hin versetzt`);
+    }
+    // Karte bleibt in der eigenen Tischhälfte des Sitzes:
+    if (side === 'left') assert.ok(cx < 50, `${n} Spieler rel${rel}: linke Karte über der Tischmitte`);
+    if (side === 'right') assert.ok(cx > 50, `${n} Spieler rel${rel}: rechte Karte über der Tischmitte`);
+  }
+}
+console.log('OK Layout: Karten-Zuordnung einheitlich – jede Karte auf der Mitten-Seite ihrer Box (3–6 Spieler)');

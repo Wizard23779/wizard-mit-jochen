@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/engine.test.js && node test/client.test.js && node test/features.test.js && node test/http.test.js && node test/features-http.test.js && node test/db.test.js && node test/dev.test.js && node test/rematch.test.js && node test/layout.test.js"
+    "test": "node test/engine.test.js && node test/client.test.js && node test/features.test.js && node test/http.test.js && node test/features-http.test.js && node test/db.test.js && node test/dev.test.js && node test/rematch.test.js && node test/layout.test.js && node test/reset-identity.test.js && node test/clock.test.js"
   },
   "engines": {
     "node": ">=18"

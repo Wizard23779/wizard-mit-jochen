@@ -101,9 +101,9 @@ function convertLadderPointsFromVersion(points, version) {
 const ACHIEVEMENTS = [
   { id:'first-win', icon:'🏆', name:'Erster Sieg', desc:'Gewinne dein erstes Spiel.', reward:'Titel „Erster Sieger“', title:'Erster Sieger' },
   { id:'exact-10', icon:'🎯', name:'Präzisionsmagier', desc:'Sage 10 Stiche an und triff genau.', reward:'Titel „Präzisionsmagier“ + Kartenrücken Feuerberge', title:'Präzisionsmagier', cardBack:'phoenix' },
-  { id:'bombe-last', icon:'💣', name:'Sprengmeister', desc:'Sprenge mit der Berstkugel den letzten Stich einer Runde.', reward:'Titel „Sprengmeister“', title:'Sprengmeister' },
-  { id:'bann-drache', icon:'⛔', name:'Bannbrecher', desc:'Zerstöre einen Urwyrm mit dem Bannkreis.', reward:'Titel „Bannbrecher“ + Kartenrücken Bannkreis', title:'Bannbrecher', cardBack:'bannkreis' },
-  { id:'fee-drache', icon:'🧚', name:'Urwyrmtöter', desc:'Schlage den Urwyrm mit dem Irrlicht.', reward:'Titel „Urwyrmtöter“ + Kartenrücken Urwyrm', title:'Urwyrmtöter', cardBack:'drache' },
+  { id:'bombe-last', icon:'💥', name:'Rissmeister', desc:'Reiße mit dem Riss den letzten Stich einer Runde ins Nichts.', reward:'Titel „Rissmeister“', title:'Rissmeister' },
+  { id:'bann-drache', icon:'⛔', name:'Bannbrecher', desc:'Zerstöre einen Weltenfresser mit dem Bannkreis.', reward:'Titel „Bannbrecher“ + Kartenrücken Bannkreis', title:'Bannbrecher', cardBack:'bannkreis' },
+  { id:'fee-drache', icon:'🧚', name:'Weltenfressertöter', desc:'Schlage den Weltenfresser mit dem Irrlicht.', reward:'Titel „Weltenfressertöter“ + Kartenrücken Weltenfresser', title:'Weltenfressertöter', cardBack:'drache' },
   { id:'umkehr-win', icon:'👑', name:'Gauklerkönig', desc:'Gewinne einen Stich als Gaukler durch Umkehr.', reward:'Kartenrücken Irrlicht', cardBack:'fee' },
   { id:'nebel-pot', icon:'🌫️', name:'Nebelräuber', desc:'Gewinne einen Nebel-Pott.', reward:'Kartenrücken Mondbestie', cardBack:'werwolf' },
   { id:'exact-zero', icon:'🕳️', name:'Nullnummer', desc:'Sage 0 Stiche an und triff genau.', reward:'Kartenrücken Tiefsee-Krake', cardBack:'leviathan' },

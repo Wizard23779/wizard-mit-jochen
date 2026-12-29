@@ -43,9 +43,18 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 #qr{display:block;width:190px;height:190px;margin:10px auto;background:#f5eeda;border-radius:10px;padding:6px}
 .qr-toggle{display:block;width:100%;margin-top:8px;padding:11px;font-size:15px;border-radius:10px;border:1px solid #8a713f;background:#241b0d;color:#e6c877}
 .players{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;margin:8px 0}
-.player{background:#171208;border:1px solid #55431f;border-radius:10px;padding:7px;text-align:center}
-.player .pname{font-size:16px;font-weight:bold}
-.player .pbid{font-size:12px;color:#cfc0a0}
+.player{background:#171208;border:1px solid #55431f;border-radius:10px;padding:7px;text-align:center;min-width:0;overflow:hidden}
+.player .pname{font-size:16px;font-weight:bold;min-width:0;line-height:1.15;overflow-wrap:anywhere}
+/* Lange Titel/Namen in der Lobby-Kachel (z. B. „Schattenwanderer“):
+   Schrift stufenweise kleiner + sauberer Umbruch IN der Kachel,
+   damit nichts mehr rechts aus dem Rahmen läuft (Dennis). */
+.player .pname.name-medium{font-size:14.5px}
+.player .pname.name-long{font-size:13px}
+.player .pname.name-xlong{font-size:11.5px}
+.player .pname .player-name{display:inline-block;max-width:100%;min-width:0;
+  overflow-wrap:anywhere;word-break:normal;vertical-align:bottom}
+.player .pname .player-name.long-name{font-size:.92em}
+.player .pbid{font-size:12px;color:#cfc0a0;overflow-wrap:anywhere}
 .chip{display:inline-block;background:#3a2c12;border:1px solid #8a713f;border-radius:20px;padding:0 6px;font-size:10px;margin:1px;color:#e6c877;white-space:nowrap}
 .league-badge{display:inline-block;border:1px solid var(--league-color,#8a713f);border-radius:20px;padding:0 6px;font-size:10px;margin:1px;color:var(--league-color,#e6c877);white-space:nowrap;vertical-align:middle}
 .chip.guest-chip{background:#2c3440;border-color:#7a9cc6;color:#cfe2f5;font-weight:bold}
@@ -829,6 +838,7 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 .friend-name .player-name{display:inline-block;max-width:100%;min-width:0;
   overflow-wrap:anywhere;word-break:normal;vertical-align:bottom}
 .friend-name .player-name.long-name{font-size:13.5px}
+.ranking-player span{overflow-wrap:anywhere}
 
 /* --- Weitergabe-Auswahl (Klingentänzer/Dieb): markiert statt Zoom --- */
 .hcard.give-selected{outline:3px solid #f2c531;outline-offset:2px;box-shadow:0 0 16px rgba(242,197,49,.85);transform:translateY(-8px)}
@@ -859,6 +869,10 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 .vote-box{flex-direction:column;align-items:stretch;gap:6px;text-align:left}
 .vote-title{font-weight:bold;color:#e6c877}
 .vote-line{font-size:14.5px}
+/* Kick-Abstimmung (Zug-Uhr abgelaufen) mitten im Spiel: eigene Box in
+   der Statuszeile, Ja/Nein nur für die übrigen menschlichen Spieler. */
+.kick-box{display:flex;flex-direction:column;gap:6px;text-align:left;margin-top:8px;
+  background:rgba(36,27,13,.94);border:1.5px solid #8a7a52;border-radius:12px;padding:10px 12px}
 
 /* --- Hauptmenü: „Spiel beitreten“ nutzt exakt den Portal-Stil des
    Start-Buttons (.primary.portal-play inkl. Flammen-Übergang) –

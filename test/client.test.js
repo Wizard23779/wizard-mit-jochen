@@ -185,8 +185,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v94'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=94') && swJs.includes('/style.css?v=94'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v96'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=96') && swJs.includes('/style.css?v=96'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -379,7 +379,7 @@ assert.ok(appJs.includes('✓ Selfie-Avatar übernommen – automatisch im Shado
 }
 console.log('OK Client: Upload ohne Filter, Selfie mit Filter getrennt');
 
-// Neue Kartenrücken: echte Dark-Fantasy-Bildmotive (Urwyrm, Irrlicht,
+// Neue Kartenrücken: echte Dark-Fantasy-Bildmotive (Weltenfresser, Irrlicht,
 // Mondbestie, Bannkreis, Feuerberge, Tiefsee-Krake, Waldgeist,
 // Wüsten-Sphinx) mit neuen Dateinamen statt der alten Farbflächen.
 // Die Rücken-IDs bleiben gleich – Freischaltungen und Auswahl der
@@ -1052,11 +1052,77 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   assert.ok(optSrc.includes('id="opt-rules"'), 'Regeln-Eintrag fehlt in den Optionen');
   assert.ok(optSrc.includes("$('#opt-rules').onclick = showRules"),
     'Regeln-Eintrag in den Optionen ist nicht auf die Anleitung verdrahtet');
-  console.log('OK Client: Schlankes Hauptmenü – Rangliste als Leisten-Symbol, Regeln in den Optionen');
+  // Dennis: „Regeln und Anleitung gerne nach oben statt ganz unten“ –
+  // der Button steht in den Optionen ganz oben, vor allen Einstellungen,
+  // und kommt nur einmal vor.
+  assert.equal(optSrc.split('id="opt-rules"').length - 1, 1,
+    'Regeln-Button kommt in den Optionen nicht genau einmal vor');
+  assert.ok(optSrc.indexOf('id="opt-rules"') < optSrc.indexOf('id="opt-difficulty"'),
+    'Regeln-Button steht nicht oben am Anfang der Optionen');
+  assert.ok(optSrc.indexOf('id="opt-rules"') < optSrc.indexOf('identityFieldHtml()'),
+    'Regeln-Button steht nicht vor dem Identitäts-Feld der Optionen');
+  console.log('OK Client: Schlankes Hauptmenü – Rangliste als Leisten-Symbol, Regeln in den Optionen oben');
+}
+
+// Lobby-Kachel (Dennis): Der Titel „Schattenwanderer“ lief rechts aus
+// der Spielerkarte („erer“ draußen). Die Kachel nutzt jetzt dieselbe
+// Stufen-Schrift wie die Tisch-Badges (badgeNameClass) plus die
+// Umbruch-sichere Namenszeile (nameSpanHtml), und das CSS hält Titel +
+// Name bei jeder Länge innerhalb der Kachel.
+{
+  const boxAt = appJs.indexOf('function playerBox(p)');
+  const boxSrc = appJs.slice(boxAt, appJs.indexOf('function ', boxAt + 10));
+  assert.ok(boxSrc.includes('badgeNameClass(displayName(p))'),
+    'Lobby-Kachel ohne Stufen-Schrift für lange Titel/Namen');
+  assert.ok(boxSrc.includes('nameSpanHtml(displayName(p))'),
+    'Lobby-Kachel ohne Umbruch-sichere Namenszeile');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
+  for (const rule of ['.player .pname.name-medium{font-size:14.5px}',
+    '.player .pname.name-long{font-size:13px}',
+    '.player .pname.name-xlong{font-size:11.5px}',
+    '.player .pname .player-name{display:inline-block;max-width:100%;min-width:0;'])
+    assert.ok(css.includes(rule), `Lobby-Kachel-CSS fehlt: ${rule}`);
+  assert.ok(/\.player\{[^}]*overflow:hidden/.test(css),
+    'Lobby-Kachel ohne overflow:hidden als letzte Sicherung');
+  assert.ok(/\.player \.pname\{[^}]*overflow-wrap:anywhere/.test(css),
+    'Lobby-Namenszeile ohne overflow-wrap:anywhere');
+  console.log('OK Client: Lobby-Kachel hält lange Titel/Namen im Rahmen (Stufen-Schrift + Umbruch)');
+}
+
+// Zug-Uhr 90 s + Kick-Abstimmung + Verbindungsabbruch (Dennis):
+// Der Client zeigt die Abstimmungs-Box (Ja/Nein nur für die Übrigen),
+// hält die Uhr-Anzeige bei serverseitigem Einfrieren an (Spieler
+// offline) und behandelt das „kicked“-Signal des Servers mit einer
+// klaren Meldung statt an einem toten Zugang hängen zu bleiben.
+{
+  for (const marker of ['function kickVoteHtml()', 'id="kick-yes"', 'id="kick-no"',
+    "act({type:'kickVote',yes:true})", "act({type:'kickVote',yes:false})",
+    'Über dich wird abgestimmt', 'data-frozen', 'Uhr angehalten – Spieler gerade offline',
+    'function handleKicked()', 'if (s.kicked) { handleKicked(); return; }',
+    'Du wurdest rausgekickt', 'timeoutNote.text'])
+    assert.ok(appJs.includes(marker), `Zug-Uhr/Kick: Marker fehlt: ${marker}`);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
+  assert.ok(css.includes('.kick-box{'), 'Kick-Abstimmungs-Box ohne CSS');
+  console.log('OK Client: Kick-Abstimmung, eingefrorene Uhr und Rauskick-Meldung verdrahtet');
+}
+
+// Komplett-Reset (Dennis): Wechselt die Store-Generation, muss der
+// Client auch die lokale Profil-Identität verwerfen (nicht nur das
+// Fortschritts-Backup) – sonst meldet der nächste Heartbeat das alte
+// Profil still wieder an und der Spieler wird nie nach einem neuen
+// Profil gefragt. Der Client schickt seine Generation bei Presence
+// und Profil-Speichern mit; der Server antwortet mit reset: true.
+{
+  for (const marker of ['function wipeLocalProfileIdentity()', 'function localStoreEpoch()',
+    "'wiz-profile-created'", "'wiz-profile-id'", "'wiz-unlock-seen-pending'",
+    'storeEpoch:localStoreEpoch()', 'if (prev !== null) wipeLocalProfileIdentity();',
+    'if (out.reset) return;', 'if (!isRetry) saveProfile(prof, true);'])
+    assert.ok(appJs.includes(marker), `Reset-Identität: Marker fehlt: ${marker}`);
+  console.log('OK Client: Komplett-Reset verwirft lokale Profil-Identität, Profil-Erstellung erscheint');
 }
 
 // Umbenennungen (eigene Namen statt übernommener Vorbilder): Sonderkarten
-// Urwyrm, Irrlicht, Berstkugel, Mondbestie, Klingentänzer, Sturmwirbel,
+// Weltenfresser, Irrlicht, Riss, Mondbestie, Klingentänzer, Sturmwirbel,
 // Doppelgänger; Kartensets Grunddeck, Schattenpakt, Das Große Ritual,
 // Eigene Mischung. Interne Keys bleiben. Rechts-Sweep: keine fremden
 // Marken (Wizard, Amigo, Board Game Arena, Jubiläum) in sichtbaren Texten.
@@ -1064,14 +1130,14 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   const engineJs = fs.readFileSync(path.join(__dirname, '..', 'engine.js'), 'utf8');
   const rankingJs = fs.readFileSync(path.join(__dirname, '..', 'ranking.js'), 'utf8');
   const cardsJson = fs.readFileSync(path.join(__dirname, '..', 'public', 'cards.json'), 'utf8');
-  const labelPairs = ["drache:'Urwyrm'", "fee:'Irrlicht'", "bombe:'Berstkugel'",
+  const labelPairs = ["drache:'Weltenfresser'", "fee:'Irrlicht'", "bombe:'Riss'",
     "werwolf:'Mondbestie'", "jongleur:'Klingentänzer'", "wolke:'Sturmwirbel'",
     "gestaltenwandler:'Doppelgänger'"];
   for (const pair of labelPairs) {
     assert.ok(engineJs.includes(pair), `Engine: neues Sonderkarten-Label fehlt: ${pair}`);
     assert.ok(appJs.includes(pair), `Client: neues Sonderkarten-Label fehlt: ${pair}`);
   }
-  for (const name of ['Urwyrm', 'Irrlicht', 'Berstkugel', 'Mondbestie', 'Klingentänzer', 'Sturmwirbel', 'Doppelgänger'])
+  for (const name of ['Weltenfresser', 'Irrlicht', 'Riss', 'Mondbestie', 'Klingentänzer', 'Sturmwirbel', 'Doppelgänger'])
     assert.ok(cardsJson.includes(`"name": "${name}"`), `cards.json: neuer Kartenname fehlt: ${name}`);
   for (const old of ['Drache', 'Fee', 'Bombe', 'Werwolf', 'Jongleur', 'Wolke', 'Gestaltenwandler'])
     assert.ok(!cardsJson.includes(`"name": "${old}"`), `cards.json: alter Kartenname noch da: ${old}`);
@@ -1087,7 +1153,7 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   // Kartenbilder der umbenannten Sonderkarten zeigen die neuen Namen und
   // werden über neue Dateinamen ausgeliefert (Cache-Busting).
   assert.ok(appJs.includes('CARD_IMG_RENAMED'), 'Client: Bild-Mapping für umbenannte Karten fehlt');
-  for (const f of ['sonder-drache-v2', 'sonder-fee-v2', 'sonder-bombe-v2', 'sonder-werwolf-v2',
+  for (const f of ['sonder-drache-v3', 'sonder-fee-v2', 'sonder-bombe-v3', 'sonder-werwolf-v2',
     'sonder-jongleur-v2', 'sonder-wolke-v2', 'sonder-gestaltenwandler-v3',
     'sonder-bluttrinker-v2', 'sonder-fluchweberin-v2']) {
     assert.ok(appJs.includes(`'${f}'`), `Client: neues Kartenbild nicht verdrahtet: ${f}`);
@@ -1403,7 +1469,7 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   assert.strictEqual(ctx.modeText({ mode:'jubilaeum', modeLabel:'Schattenpakt', deckSize:67, specials:['drache'] }),
     'Schattenpakt · 67 Karten', 'Schattenpakt zählt Sonderkarten auf');
   const custom = ctx.modeText({ mode:'custom', modeLabel:'Eigene Mischung', deckSize:62, specials:['drache','nebel'] });
-  assert.ok(custom.includes('Urwyrm') && custom.includes('Nebel'), 'Eigene Mischung ohne Karten-Aufzählung: ' + custom);
+  assert.ok(custom.includes('Weltenfresser') && custom.includes('Nebel'), 'Eigene Mischung ohne Karten-Aufzählung: ' + custom);
   console.log('OK Client: Lobby zeigt nur Paketname, Aufzählung nur bei Eigener Mischung');
 }
 

@@ -177,7 +177,7 @@ const server=require('../server');
  assert.strictEqual(altResp.progress.xp,0,'Alter Snapshot hat Fortschritt eingespielt');
  assert.strictEqual(altResp.storeEpoch,1,'Aktuelle Store-Generation fehlt in der Antwort');
  const altBoard=await get('/api/ranking?profileId=p-http-alt');
- assert.strictEqual(altBoard.profile.progress.xp,0,'Alter Snapshot taucht in der Rangliste auf');
+ assert.strictEqual(altBoard.profile,undefined,'Alter Snapshot legt das Profil als Hülle wieder an');
  // Freischalt-Overlays exakt EINMAL (Dennis): Der per Snapshot
  // wiederhergestellte Erfolg „first-win“ ist zunächst neu, nach dem
  // Gesehen-Melden (wie im Moment des Anzeigens) nie wieder – und ein

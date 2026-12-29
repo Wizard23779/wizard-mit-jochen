@@ -4,7 +4,7 @@ const app = $('#app');
 let CARDS = {};
 const SUIT_LABEL = { rot:'Rot', blau:'Blau', gruen:'Grün', gelb:'Gelb' };
 const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'];
-const SPECIAL_LABEL = { drache:'Urwyrm', fee:'Irrlicht', bombe:'Berstkugel', werwolf:'Mondbestie', jongleur:'Klingentänzer', wolke:'Sturmwirbel', gestaltenwandler:'Doppelgänger', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
+const SPECIAL_LABEL = { drache:'Weltenfresser', fee:'Irrlicht', bombe:'Riss', werwolf:'Mondbestie', jongleur:'Klingentänzer', wolke:'Sturmwirbel', gestaltenwandler:'Doppelgänger', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
 const MODES = {
   basis: { label:'Grunddeck', desc:'60 Karten · nur Magier & Gaukler', specials:[] },
   jubilaeum: { label:'Schattenpakt', desc:'67 Karten · 7 Sonderkarten', specials:SPECIALS.slice(0,7) },
@@ -69,11 +69,11 @@ function shouldApplyPoll(seq, latestSeq, version, appliedVersion) {
 }
 let modalOpen = false; // für Handy-Zurück: erst Dialog schließen, nicht Spiel verlassen
 const CARD_INFO = {
-  zauberer:'Magier: gewinnt fast jeden Stich. Nur ein früher gespielter Magier oder der Urwyrm schlägt ihn.',
+  zauberer:'Magier: gewinnt fast jeden Stich. Nur ein früher gespielter Magier oder der Weltenfresser schlägt ihn.',
   narr:'Gaukler: verliert fast jeden Stich – nur wenn alle Gaukler spielen, gewinnt der erste. Ausnahme Umkehr: Dann sticht der erste Gaukler alles.',
-  drache:'Urwyrm: höchste Karte, schlägt sogar Magier. Nur das Irrlicht schlägt ihn.',
-  fee:'Irrlicht: niedrigste Karte, verliert alles – außer gegen den Urwyrm, den es schlägt.',
-  bombe:'Berstkugel: sprengt den Stich, niemand bekommt ihn.',
+  drache:'Weltenfresser: höchste Karte, schlägt sogar Magier. Nur das Irrlicht schlägt ihn.',
+  fee:'Irrlicht: niedrigste Karte, verliert alles – außer gegen den Weltenfresser, den es schlägt.',
+  bombe:'Riss: reißt den Stich ins Nichts, niemand bekommt ihn.',
   werwolf:'Mondbestie: tauscht zu Rundenbeginn mit der Trumpfkarte, Besitzer bestimmt den Trumpf.',
   jongleur:'Klingentänzer: Wert 7½, Farbe beim Spielen wählen. Danach gibt jeder eine Karte nach links.',
   wolke:'Sturmwirbel: Wert 9½, Farbe beim Spielen wählen. Wer den Stich mit dem Sturmwirbel gewinnt, muss seine Ansage um 1 ändern.',
@@ -83,7 +83,7 @@ const CARD_INFO = {
   farbwechsel:'Farbwechsel: neue Trumpffarbe bestimmen (nicht die aktuelle Trumpffarbe), gilt sofort und rückwirkend.',
   nebel:'Nebel: der Stich bleibt liegen, wer den nächsten gewinnt, bekommt beide.',
   dieb:'Dieb: zählt als 7 in Trumpf, ohne Trumpf als 7 in der aufgespielten Farbe, dazu eine Handkarte mit einem Mitspieler tauschen.',
-  fluchweberin:'Fluchweberin: verflucht den Stich – die niedrigste Zahlenkarte gewinnt (Magier/Urwyrm bleiben unberührt).',
+  fluchweberin:'Fluchweberin: verflucht den Stich – die niedrigste Zahlenkarte gewinnt (Magier/Weltenfresser bleiben unberührt).',
   bluttrinker:'Bluttrinker: zählt als 8 in Trumpf, ohne Trumpf als 8 in der aufgespielten Farbe. Gewinnt ein anderer den Stich, saugt er ihm einen Stich ab.',
 };
 function cardInfo(id) {
@@ -95,8 +95,8 @@ function cardInfo(id) {
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Umbenannte Sonderkarten haben neue Bilddateien (neue Namen im Motiv),
 // damit der Cache die alten Bilder nicht weiter ausliefert.
-const CARD_IMG_RENAMED = { 'sonder-drache':'sonder-drache-v2', 'sonder-fee':'sonder-fee-v2',
-  'sonder-bombe':'sonder-bombe-v2', 'sonder-werwolf':'sonder-werwolf-v2',
+const CARD_IMG_RENAMED = { 'sonder-drache':'sonder-drache-v3', 'sonder-fee':'sonder-fee-v2',
+  'sonder-bombe':'sonder-bombe-v3', 'sonder-werwolf':'sonder-werwolf-v2',
   'sonder-jongleur':'sonder-jongleur-v2', 'sonder-wolke':'sonder-wolke-v2',
   'sonder-gestaltenwandler':'sonder-gestaltenwandler-v3',
   'sonder-bluttrinker':'sonder-bluttrinker-v2', 'sonder-fluchweberin':'sonder-fluchweberin-v2' };
@@ -473,25 +473,25 @@ function setMusic(on) {
 const AVATARS = [
   ['rot-zauberer','Feuermagier'],['blau-zauberer','Meermagier'],['gruen-zauberer','Waldmagier'],['gelb-zauberer','Sonnenmagier'],
   ['rot-narr','Feuergaukler'],['blau-narr','Meergaukler'],['gruen-narr','Waldgaukler'],['gelb-narr','Wüstengaukler'],
-  ['sonder-drache','Urwyrm'],['sonder-fee','Irrlicht'],['sonder-werwolf','Mondbestie'],['sonder-dieb','Dieb'],
+  ['sonder-drache','Weltenfresser'],['sonder-fee','Irrlicht'],['sonder-werwolf','Mondbestie'],['sonder-dieb','Dieb'],
   ['sonder-jongleur','Klingentänzer'],['sonder-gestaltenwandler','Doppelgänger'],['sonder-bannkreis','Bannkreis'],
   ['sonder-umkehr','Umkehr'],['sonder-fluchweberin','Fluchweberin'],['sonder-bluttrinker','Bluttrinker'],
   ['rot-13','Phönix'],['blau-13','Leviathan'],['gruen-13','Baumriese'],['gelb-13','Riesenadler'],
 ];
 const PROFILE_TITLES = ['Schattenwanderer','Bannkreis-Novize','Stichjäger','Nebelkind',
   'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke'];
-const UNLOCK_TITLES = ['Erster Sieger','Präzisionsmagier','Sprengmeister','Urwyrmtöter','Bannbrecher','Tagesheld','Turniermeister',
+const UNLOCK_TITLES = ['Erster Sieger','Präzisionsmagier','Rissmeister','Weltenfressertöter','Bannbrecher','Tagesheld','Turniermeister',
   'Feuerlauf','Unaufhaltsamer','Schattensturm','Pechvogel','Grabwanderer','Untoter','Schattenkönig','Herr der Schatten',
   'Menschenjäger','Duellmeister','Meisterbrecher','Großmagier-Schreck','Ansage-Orakel','Schicksalsleser','Stammgast','Burgherr'];
 const CARD_BACKS = [
-  ['standard','Standard','/cards/rueckseite-shadowtrick.webp'],['drache','Urwyrm','/cards/rueck-urwyrm-v2.webp'],
+  ['standard','Standard','/cards/rueckseite-shadowtrick.webp'],['drache','Weltenfresser','/cards/rueck-urwyrm-v2.webp'],
   ['fee','Irrlicht','/cards/rueck-irrlicht-v2.webp'],['werwolf','Mondbestie','/cards/rueck-mondbestie-v2.webp'],
   ['bannkreis','Bannkreis','/cards/rueck-bannkreis-v2.webp'],['phoenix','Feuerberge','/cards/rueck-feuerberge-v2.webp'],
   ['leviathan','Tiefsee-Krake','/cards/rueck-tiefsee-v2.webp'],['baumriese','Waldgeist','/cards/rueck-waldgeist-v2.webp'],
   ['riesenadler','Wüsten-Sphinx','/cards/rueck-sphinx-v2.webp']];
 const cardBackImg = id => (CARD_BACKS.find(x=>x[0]===id)||CARD_BACKS[0])[2];
 const EMOTES = [['gl','🍀','Viel Glück!'],['stark','💪','Stark!'],['aua','😖','Aua!'],['haha','😂','Haha!'],
-  ['denk','🤔','Hmm …'],['wow','😲','Wow!'],['drache','🐉','Urwyrm!'],['nebel','🌫️','Nebel!'],
+  ['denk','🤔','Hmm …'],['wow','😲','Wow!'],['drache','🐉','Weltenfresser!'],['nebel','🌫️','Nebel!'],
   ['prost','🍺','Prost!'],['gg','🤝','Gutes Spiel!'],['knapp','😅','Knapp!'],['rache','😈','Rache!']];
 const PROFILE_COLORS = ['#e6c877','#e0664f','#7a9cc6','#8fd0a8','#b48ce0','#e8e3d5'];
 function getProfile() {
@@ -720,6 +720,30 @@ async function restoreProgressBackup(force) {
   } catch {}
   progressRestoreBusy = false;
 }
+// Lokale Profil-Identität komplett verwerfen (Komplett-Reset):
+// Profil-ID, Erstellt-Flag, Name, Avatar, Titel, Farbe, Kartenrücken,
+// Level-/EP-Cache und die Freischalt-Warteschlange stammen aus der
+// Zeit vor dem Reset. Bleiben sie liegen, meldet der Client die alte
+// Identität beim nächsten Server-Kontakt still wieder an (Heartbeat
+// legt das Profil serverseitig neu an) und der Spieler wird nie nach
+// einem neuen Profil gefragt. Nach dem Verwerfen gilt: kein Profil –
+// wer auf „Profil“ tippt, landet in der Profil-Erstellung (Dennis).
+const PROFILE_IDENTITY_KEYS = ['wiz-profile-id', 'wiz-profile-created',
+  'wiz-name', 'wiz-avatar', 'wiz-avatar-img', 'wiz-title', 'wiz-color',
+  'wiz-cardback', 'wiz-level', 'wiz-xp', 'wiz-unlock-seen-pending'];
+function wipeLocalProfileIdentity() {
+  try {
+    for (const k of PROFILE_IDENTITY_KEYS) localStorage.removeItem(k);
+    localStorage.removeItem(PROGRESS_BACKUP_KEY);
+  } catch {}
+  progressRestoreDone = true;
+}
+function localStoreEpoch() {
+  try {
+    const v = parseInt(localStorage.getItem('wiz-store-epoch'), 10);
+    return Number.isFinite(v) ? v : null;
+  } catch { return null; }
+}
 // Store-Generation des Servers: Wechselt sie (Komplett-Reset aller
 // persönlichen Daten), gehört die lokale Fortschritts-Sicherung zur
 // alten Generation und wird verworfen – sonst würde sie den frischen
@@ -729,14 +753,19 @@ async function restoreProgressBackup(force) {
 function noteStoreEpoch(v) {
   if (!Number.isFinite(v)) return;
   try {
-    if (localStorage.getItem('wiz-store-epoch') !== String(v)) {
+    const prev = localStorage.getItem('wiz-store-epoch');
+    if (prev !== String(v)) {
       localStorage.removeItem(PROGRESS_BACKUP_KEY);
+      // Gab es eine gespeicherte alte Generation, stammt auch die
+      // lokale Profil-Identität von vor dem Reset: komplett weg
+      // damit, der Spieler erstellt bewusst ein neues Profil.
+      if (prev !== null) wipeLocalProfileIdentity();
       localStorage.setItem('wiz-store-epoch', String(v));
       progressRestoreDone = true;
     }
   } catch {}
 }
-function saveProfile(prof) {
+function saveProfile(prof, isRetry) {
   try {
     localStorage.setItem('wiz-name', (prof.name || '').trim());
     localStorage.setItem('wiz-avatar', prof.avatar);
@@ -748,7 +777,18 @@ function saveProfile(prof) {
     localStorage.setItem('wiz-cardback', prof.cardBack || 'standard');
   } catch {}
   // Profil serverseitig bekannt machen (für die Rangliste), Fehler egal.
-  post('/api/profile', { profile: getProfile() }).catch(() => {});
+  // Meldet der Server einen Reset (veraltete Store-Generation), wird
+  // die alte Identität verworfen und das gerade eingegebene Profil
+  // EINMAL frisch unter der neuen Generation erneut gemeldet – so
+  // landet eine bewusste Neu-Erstellung nicht in der Reset-Sperre.
+  post('/api/profile', { profile: getProfile(), storeEpoch: localStoreEpoch() })
+    .then(out => {
+      if (out && out.reset) {
+        noteStoreEpoch(out.storeEpoch);
+        if (!isRetry) saveProfile(prof, true);
+      }
+    })
+    .catch(() => {});
 }
 function avatarHtml(avatar, color, cls, avatarImg) {
   const src = validAvatarImg(avatarImg) ? avatarImg
@@ -1423,7 +1463,8 @@ function presenceIsActive() {
 function presencePayload(extra = {}) {
   const deviceId = guestPresenceId();
   const payload = { sessionId:presenceSessionId(), deviceId, guestId:deviceId,
-    presenceVersion:2, active:presenceIsActive(), screen:presenceScreen(), ...extra };
+    presenceVersion:2, active:presenceIsActive(), screen:presenceScreen(),
+    storeEpoch:localStoreEpoch(), ...extra };
   if (hasProfile()) payload.profile = getProfile();
   return payload;
 }
@@ -1446,12 +1487,17 @@ async function heartbeat() {
   try {
     if (!hasProfile()) {
       // Gäste zählen als online mit, bekommen aber kein Profil.
-      await post('/api/presence', presencePayload());
+      const gout = await post('/api/presence', presencePayload());
+      if (gout) noteStoreEpoch(gout.storeEpoch);
       if (currentScreen === 'main') updateLobbyBox();
       return;
     }
     const out = await post('/api/presence', presencePayload());
     noteStoreEpoch(out.storeEpoch);
+    // Server meldet einen Komplett-Reset: Die lokale Identität wurde
+    // gerade verworfen – dieser Heartbeat ist damit erledigt, das
+    // alte Profil wird nicht weiter bedient oder wieder angemeldet.
+    if (out.reset) return;
     cacheOwnProgress(out.progress);
     if (out.snapshot) saveProgressBackup(out.snapshot);
     // Serverstand niedriger als die lokale Sicherung (z. B. nach
@@ -2902,6 +2948,7 @@ function optionsMenu() {
     ${bannerHtml(true)}
     <div class="panel menu-panel">
       <h2 class="menu-heading">⚙ Optionen</h2>
+      <button class="btn" id="opt-rules">${ICONS.book} Regeln & Anleitung</button>
       ${identityFieldHtml()}
       <label>Standard-Schwierigkeit der Bots</label>
       <select id="opt-difficulty">
@@ -2933,7 +2980,6 @@ function optionsMenu() {
       <input type="range" id="opt-sfx-volume" min="0" max="100" step="5" value="${o.sfxVolume}">
       <label class="chk plusminus-row"><input type="checkbox" id="opt-motion" ${o.reduceMotion?'checked':''}>
         Animationen reduzieren (ruhiger Hintergrund, keine Funken)</label>
-      <button class="btn" id="opt-rules">${ICONS.book} Regeln & Anleitung</button>
       <div class="hint" id="opt-saved">Wird automatisch gespeichert und im Spiel-Setup als Standard übernommen.</div>
     </div>
     <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
@@ -3025,7 +3071,7 @@ function setupMenu() {
       <label class="chk plusminus-row"><input type="checkbox" id="einfarbig" ${localStorage.getItem('wiz-einfarbig')==='1'?'checked':''}>
         Einfarben-Fluch (nur der Zahlenwert einer Karte zählt)</label>
       <label class="chk plusminus-row"><input type="checkbox" id="grossmagier" ${localStorage.getItem('wiz-grossmagier')==='1'?'checked':''}>
-        Großmagier-Modus (Magier schlägt sogar den Urwyrm)</label>
+        Großmagier-Modus (Magier schlägt sogar den Weltenfresser)</label>
       <label class="chk plusminus-row"><input type="checkbox" id="trump-r1" ${localStorage.getItem('wiz-trump-r1')==='1'?'checked':''}>
         Runde 1 mit Trumpf (Trumpfkarte wird aufgedeckt, eigene Karte sichtbar)</label>
       <label>Kartenset / Spielmodus</label>
@@ -3254,6 +3300,14 @@ async function checkSavedTable() {
       }
       s = { mySeat: 0, phase: '?' }; // Verbindung weg: Platz nicht wegwerfen
     }
+    if (s && s.kicked) {
+      clearSeat(cand.tableId);
+      if (hint && document.body.contains(btn)) {
+        hint.textContent = 'Du wurdest aus diesem Spiel per Abstimmung rausgekickt.';
+        hint.classList.remove('hidden');
+      }
+      continue;
+    }
     if (!s || s.mySeat === null || s.mySeat === undefined) { clearSeat(cand.tableId); continue; }
     if (!document.body.contains(btn)) return; // Menü inzwischen verlassen
     saveSeat(cand.tableId, cand.token);
@@ -3272,6 +3326,19 @@ async function checkSavedTable() {
     if (leaveBtn) leaveBtn.onclick = () => confirmLeaveSavedGame(cand);
     return;
   }
+}
+// Per Kick-Abstimmung rausgeflogen: Polling stoppen, gespeicherten
+// Platz wegwerfen, klar Bescheid sagen – kein Hängen an einem toten
+// Zugang (der Server meldet „kicked“ statt 403).
+function handleKicked() {
+  clearInterval(pollTimer); pollTimer = null;
+  clearSeat(tableId);
+  tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
+  history.replaceState({ shadowtrickGuard:true }, '', '/');
+  home();
+  modal(`<h3>🗳️ Du wurdest rausgekickt</h3>
+    <p>Die anderen Spieler haben abgestimmt, weil deine Zug-Zeit abgelaufen war. Ein Bot hat deinen Platz übernommen – das Spiel läuft ohne dich weiter.</p>
+    <button class="btn" onclick="closeModal()">Alles klar</button>`);
 }
 // Spiel direkt vom Hauptmenü verlassen (rotes ✕ neben „Zurück ins
 // Spiel“): erst Rückfrage, dann Platz beim Server wirklich freigeben
@@ -3331,14 +3398,41 @@ function followRematch(s) {
   pushBackGuard('/?t=' + tableId); startPolling();
   return true;
 }
+// Kick-Abstimmung (Zug-Uhr abgelaufen): Die ANDEREN menschlichen
+// Spieler sehen Ja/Nein; der Betroffene sieht nur, dass über ihn
+// abgestimmt wird. Mehrheit der Übrigen → Bot übernimmt seinen Platz.
+function kickVoteHtml() {
+  const kv = state.kickVote;
+  if (!kv) return '';
+  const nameOf = s => { const p = state.players[s]; return p ? esc(displayName(p)) : 'Spieler'; };
+  const mine = state.mySeat === kv.seat;
+  const myVote = kv.yes.includes(state.mySeat) ? 'yes' : kv.no.includes(state.mySeat) ? 'no' : null;
+  return `<div class="vote-box kick-box">
+    <div class="vote-title">⏱ Zeit von ${esc(kv.name)} ist um – inaktiven Spieler rauskicken?</div>
+    ${kv.yes.length ? `<div class="vote-line">✔ Raus: ${kv.yes.map(nameOf).join(', ')}</div>` : ''}
+    ${kv.no.length ? `<div class="vote-line">✖ Bleibt: ${kv.no.map(nameOf).join(', ')}</div>` : ''}
+    ${kv.waiting.length ? `<div class="vote-line">⏳ Warte auf: ${kv.waiting.map(nameOf).join(', ')} · <span id="vote-clock" data-deadline="${kv.deadline}"></span></div>` : ''}
+    ${mine ? '<div class="vote-line">Über dich wird abgestimmt …</div>'
+      : myVote === null
+        ? '<div class="choice-row"><button class="btn slim danger" id="kick-yes">✔ Ja, rauskicken</button><button class="btn slim secondary" id="kick-no">✖ Nein, bleibt</button></div>'
+        : `<div class="vote-line">Deine Antwort: ${myVote === 'yes' ? '✔ Raus' : '✖ Bleibt'}</div>`}
+  </div>`;
+}
 // Countdown-Anzeigen (Zug-Uhr + Revanche-Frist) lokal herunterzählen,
 // ohne auf das nächste Polling zu warten.
 setInterval(() => {
   const tc = document.getElementById('turn-clock');
   if (tc) {
-    const left = Math.max(0, Math.ceil((+tc.dataset.deadline - Date.now()) / 1000));
-    tc.textContent = tc.dataset.mine === '1' ? `⏱ Noch ${left} s für deinen Zug` : `⏱ ${tc.dataset.name} · noch ${left} s`;
-    tc.classList.toggle('urgent', left <= 10);
+    if (tc.dataset.frozen === '1') {
+      // Uhr serverseitig angehalten (Spieler am Zug offline): kein
+      // Countdown gegen einen Getrennten anzeigen.
+      tc.textContent = '⏸ Uhr angehalten – Spieler gerade offline';
+      tc.classList.remove('urgent');
+    } else {
+      const left = Math.max(0, Math.ceil((+tc.dataset.deadline - Date.now()) / 1000));
+      tc.textContent = tc.dataset.mine === '1' ? `⏱ Noch ${left} s für deinen Zug` : `⏱ ${tc.dataset.name} · noch ${left} s`;
+      tc.classList.toggle('urgent', left <= 10);
+    }
   }
   const vc = document.getElementById('vote-clock');
   if (vc) vc.textContent = `noch ${Math.max(0, Math.ceil((+vc.dataset.deadline - Date.now()) / 1000))} s`;
@@ -3352,6 +3446,7 @@ function startPolling() {
       const s = await api(`/api/tables/${tickTable}?token=${encodeURIComponent(token || '')}`);
       if (tickTable !== tableId) return; // Tisch inzwischen gewechselt/verlassen
       if (!shouldApplyPoll(seq, pollSeq, s.version, lastVersion)) return; // veraltet
+      if (s.kicked) { handleKicked(); return; } // per Abstimmung rausgeflogen
       if (followRematch(s)) return; // Revanche startet – an den neuen Tisch wechseln
       pollGoneSince = null;
       if (s.mySeat !== null && s.mySeat !== undefined) saveSeat(tableId, token);
@@ -3550,7 +3645,7 @@ function badge(p) {
 }
 function playerBox(p) { // Lobby-Kacheln
   return `<div class="player">${p.claimed ? playerAvatarHtml(p,'lobby') : ''}
-    <div class="pname">${esc(displayName(p))}${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}${state && state.phase==='lobby' && p.claimed && !p.isBot && p.seat===(state.hostSeat ?? 0)?' <span class="chip">⭐ Gastgeber</span>':''}</div>
+    <div class="pname ${badgeNameClass(displayName(p))}">${nameSpanHtml(displayName(p))}${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}${state && state.phase==='lobby' && p.claimed && !p.isBot && p.seat===(state.hostSeat ?? 0)?' <span class="chip">⭐ Gastgeber</span>':''}</div>
     <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast · ohne EP/Punkte' : p.isBot ? 'Bot' : (p.ladderPoints ?? 20) + ' Punkte' + (p.league ? ' · ' + p.league.icon + ' ' + p.league.label : '')) : 'frei – Bot füllt auf'}</div></div>`;
 }
 // ---------- Tutorial-Einblendungen ----------
@@ -3745,7 +3840,7 @@ function statusText() {
 // Boxen nie mehr überdecken (Dennis: „alles ragt ineinander rein“).
 const SEATS = {
   3: { 0:[50,100,'bottom'], 1:[16,14,'left'], 2:[84,14,'right'] },
-  4: { 0:[50,100,'bottom'], 1:[15,56,'left'], 2:[50,0,'top'], 3:[85,56,'right'] },
+  4: { 0:[50,100,'bottom'], 1:[15,50,'left'], 2:[50,0,'top'], 3:[85,50,'right'] },
   5: { 0:[50,100,'bottom'], 1:[14,52,'left'], 2:[26,0,'top'], 3:[74,0,'top'], 4:[86,52,'right'] },
   6: { 0:[50,100,'bottom'], 1:[13,53,'left'], 2:[17,0,'top'], 3:[50,0,'top'], 4:[83,0,'top'], 5:[87,53,'right'] },
 };
@@ -3756,7 +3851,15 @@ const SEATS = {
 // Layout-Test (test/layout.test.js) für schmale + normale Tische.
 const RING = {
   3: { 0:[50,69], 1:[30,38], 2:[70,38] },
-  4: { 0:[50,69], 1:[22,32], 2:[50,31], 3:[78,32] },
+  // 4 Spieler (Dennis): Seiten-Karten lagen früher OBEN bei y=32 –
+  // in einer Reihe mit der Karte des Gegenübers und ÜBER den Seiten-
+  // Boxen, während die Karte oben UNTER ihrer Box lag. Das wirkte
+  // kreuz und quer. Jetzt gilt für ALLE Sitze dasselbe Schema wie
+  // bei 5/6 Spielern: Die Karte liegt immer auf der zur Tischmitte
+  // zeigenden Seite ihrer Box (Seiten-Karten unterhalb der Box bei
+  // y=73, obere Karte unter der oberen Box, eigene Karte über der
+  // eigenen Box) – eindeutig zuordenbar.
+  4: { 0:[50,69], 1:[17,73], 2:[50,31], 3:[83,73] },
   5: { 0:[50,70], 1:[19,73], 2:[31,30], 3:[69,30], 4:[81,73] },
   6: { 0:[50,71], 1:[18,73], 2:[19,29], 3:[50,29], 4:[81,29], 5:[82,73] },
 };
@@ -3880,7 +3983,7 @@ function renderGame() {
   if (state.phase==='roundEnd' || state.phase==='gameEnd')
     html += `<div class="score-overlay" role="region" aria-label="Punkte-Tabelle">${scoreTable()}</div>`;
   html += `</div>
-  <div class="status ${state.phase==='trumpChoice'?'trump-choice':''}">${esc(statusText())}<span class="err" id="err"></span>${state.turnClock ? `<span class="turn-clock" id="turn-clock" data-deadline="${state.turnClock.deadline}" data-mine="${state.turnClock.seat===state.mySeat?1:0}" data-name="${esc(displayName(state.players[state.turnClock.seat]))}"></span>` : ''}${state.timeoutNote ? `<div class="timeout-note">⏱ Zeit um – Zug von ${esc(state.timeoutNote.name)} wurde automatisch gespielt.</div>` : ''}</div>
+  <div class="status ${state.phase==='trumpChoice'?'trump-choice':''}">${esc(statusText())}<span class="err" id="err"></span>${state.turnClock ? `<span class="turn-clock" id="turn-clock" data-deadline="${state.turnClock.deadline}" data-mine="${state.turnClock.seat===state.mySeat?1:0}" data-frozen="${state.turnClock.frozen?1:0}" data-name="${esc(displayName(state.players[state.turnClock.seat]))}">${state.turnClock.frozen ? '⏸ Uhr angehalten – Spieler gerade offline' : ''}</span>` : ''}${state.timeoutNote ? `<div class="timeout-note">${state.timeoutNote.text ? esc(state.timeoutNote.text) : `⏱ Zeit um – Zug von ${esc(state.timeoutNote.name)} wurde automatisch gespielt.`}</div>` : ''}${state.kickVote ? kickVoteHtml() : ''}</div>
   <div class="actions">`;
   // Aktionen – fester Bereich, immer sichtbar
   if (state.phase==='trumpChoice' && state.pending.seat===state.mySeat) {
@@ -4054,6 +4157,8 @@ function bindGame() {
   const jr=$('#join-rematch'); if(jr) jr.onclick=()=>joinTableById(state.rematchId);
   const vy=$('#vote-yes'); if(vy) vy.onclick=()=>act({type:'rematchVote',accept:true});
   const vn=$('#vote-no'); if(vn) vn.onclick=()=>act({type:'rematchVote',accept:false});
+  const ky=$('#kick-yes'); if(ky) ky.onclick=()=>act({type:'kickVote',yes:true});
+  const kn=$('#kick-no'); if(kn) kn.onclick=()=>act({type:'kickVote',yes:false});
   document.querySelectorAll('[data-card]').forEach(b=>b.onclick=()=>handTap(b.dataset.card));
   bindZoomCards();
   const pb=$('#pause'); if (pb) pb.onclick=()=>act({type:'pause',paused:!state.paused});
