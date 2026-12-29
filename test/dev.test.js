@@ -135,6 +135,139 @@ console.log('OK Dev: Seite existiert, kein Einstieg/Link in der normalen App');
   assert.strictEqual(v.phase, 'gameEnd', `Dev-Spiel endete nicht (Phase: ${v.phase})`);
   console.log('OK Dev: komplettes Testspiel läuft über die echte Engine bis zum Ende');
 
+  // --- Effekt-Test-Spiel (Dennis): Button in der App, alle
+  // Sonderkarten + Magier auf der Hand, jeder Stich an den
+  // Testspieler, keine Ansage-Runde, keine Wertung. ---
+  {
+    // Engine: fxTest-Stichgewinn + kein Mondbestie-Tausch + kein Ansagen
+    const tt = E.createTable({ fxTest: true, playerCount: 3, totalRounds: 18, mode: 'custom', specials: E.SPECIALS, hostName: 'T', hostToken: 'x' });
+    tt.trump = 'blau';
+    tt.trick = [{ seat: 0, cardId: 'rot-01', choice: null }, { seat: 1, cardId: 'rot-13', choice: null }, { seat: 2, cardId: 'rot-12', choice: null }];
+    assert.strictEqual(E.trickResult(tt).winner, 0, 'fxTest: Testspieler muss jeden Stich bekommen');
+    const tn = E.createTable({ playerCount: 3, totalRounds: 18, mode: 'custom', specials: E.SPECIALS, hostName: 'T', hostToken: 'x' });
+    tn.trump = 'blau'; tn.trick = tt.trick;
+    assert.strictEqual(E.trickResult(tn).winner, 1, 'Kontrolle: ohne fxTest gewinnt die höchste Karte');
+    let fxFound = false;
+    for (let tries = 0; tries < 80 && !fxFound; tries++) {
+      const t2 = E.createTable({ fxTest: true, playerCount: 3, totalRounds: 18, mode: 'custom', specials: E.SPECIALS, hostName: 'T', hostToken: 'x' });
+      t2.round = 17; t2.dealer = 1;
+      E.nextRound(t2);
+      const holder = t2.players.find(p => p.hand.includes('sonder-werwolf'));
+      if (holder && t2.trumpCard && E.CARDS[t2.trumpCard].kind === 'suit') {
+        assert.strictEqual(t2.phase, 'playing', 'fxTest hängt in Ansage-/Trumpfwahl-Phase');
+        assert.strictEqual(t2.current, 0, 'fxTest: Testspieler muss ausspielen');
+        assert.ok(holder.hand.includes('sonder-werwolf'), 'fxTest: Mondbestie darf nicht vorab getauscht werden');
+        assert.strictEqual(t2.players[0].bid, 9, 'fxTest: Platzhalter-Ansage (halbe Karten) fehlt');
+        fxFound = true;
+      }
+    }
+    assert.ok(fxFound, 'fxTest: kein Austeil-Fall mit Mondbestie + Farb-Trumpfkarte gefunden');
+    console.log('OK FxTest (Engine): Stichgewinn erzwungen, Mondbestie bleibt spielbar, kein Ansagen');
+
+    // Ein-Spiel-Regel: Wer in einer echten Lobby sitzt, startet keinen Test.
+    const blockProf = { id: 'fx-block-profil', name: 'Blocker' };
+    await post('/api/tables', { name: 'Blocker', profile: blockProf, playerCount: 3, rounds: 5, mode: 'basis' });
+    const blocked = await postRaw('/api/fxtest/start', { name: 'Blocker', profile: blockProf });
+    assert.strictEqual(blocked.ok, false, 'FxTest trotz laufender Lobby gestartet');
+    console.log('OK FxTest: Start wird bei laufendem echten Spiel verweigert');
+
+    // Profil regulär anlegen (für die Wertungs-Prüfung unten).
+    await post('/api/profile', { profile: { id: 'fx-test-profil', name: 'FxTester' }, create: true });
+    const rankBefore = JSON.stringify({ p: server._ranking().players['fx-test-profil'], n: server._ranking().countedGames });
+
+    const g = await post('/api/fxtest/start', { name: 'FxTester', profile: { id: 'fx-test-profil', name: 'FxTester' } });
+    assert.strictEqual(g.seat, 0);
+    let v = await stateOf(g);
+    assert.strictEqual(v.fxTest, true, 'fxTest-Kennzeichen fehlt in der Ansicht');
+    assert.strictEqual(v.dev, true, 'Test-Tisch muss als Dev laufen (keine Wertung)');
+    assert.strictEqual(v.phase, 'playing', 'FxTest muss ohne Lobby/Ansagen direkt spielen');
+    assert.strictEqual(v.current, 0, 'FxTest: Testspieler spielt aus');
+    assert.strictEqual(v.trump, 'rot'); assert.strictEqual(v.trumpCard, 'rot-10');
+    const hand0 = v.players[0].hand;
+    assert.strictEqual(hand0.length, 18, 'Testspieler braucht 18 Karten');
+    for (const id of ['sonder-drache', 'sonder-fee', 'sonder-bombe', 'sonder-werwolf', 'sonder-jongleur',
+      'sonder-wolke', 'sonder-gestaltenwandler', 'sonder-bannkreis', 'sonder-umkehr', 'sonder-farbwechsel',
+      'sonder-nebel', 'sonder-dieb', 'sonder-fluchweberin', 'sonder-bluttrinker',
+      'rot-zauberer', 'blau-zauberer', 'gruen-zauberer', 'gelb-zauberer'])
+      assert.ok(hand0.includes(id), `Testkarte fehlt auf der Hand: ${id}`);
+    for (const seat of [1, 2])
+      assert.strictEqual(v.players[seat].handCount, 18, 'Platzhalter-Bot braucht 18 Karten');
+    // Fremde Hände zeigt die API nicht – Bot-Karten direkt am Tisch prüfen.
+    const tFx = server._tables.get(g.tableId);
+    for (const seat of [1, 2]) {
+      assert.strictEqual(tFx.players[seat].hand.length, 18, 'Platzhalter-Bot braucht 18 Karten');
+      for (const id of tFx.players[seat].hand) {
+        const m = id.match(/^(rot|blau|gruen|gelb)-(\d+)$/);
+        assert.ok(m && +m[2] <= 9, `Bot hält keine harmlose Zahlenkarte: ${id}`);
+      }
+    }
+    console.log('OK FxTest: Hand = alle 14 Sonderkarten + 4 Magier, Bots nur niedrige Zahlen, Trumpf Rot');
+
+    // Komplett durchspielen: Karte legen → Stich kassieren → nächste.
+    // Sonderfälle (Dieb-Tausch, Sturmwirbel-Anpassung, Klingentänzer-
+    // Weitergeben) werden wie im echten Spiel beantwortet.
+    const actFx = (type, extra) => postRaw(`/api/tables/${g.tableId}/action`, { token: g.token, type, ...(extra || {}) });
+    let guard = 0, sawNebelPot = false, sawDieb = false, sawWolke = false, sawJongleur = false;
+    while (v.phase !== 'gameEnd' && guard++ < 500) {
+      if (v.phase === 'playing' && v.current === 0) {
+        const hand = v.players[0].hand;
+        const plainOf = h => h.find(id => !['sonder-jongleur', 'sonder-wolke', 'sonder-farbwechsel', 'sonder-gestaltenwandler', 'sonder-dieb'].includes(id));
+        // Wahl-Karten zuerst (Dieb, Sturmwirbel, Klingentänzer), damit
+        // sie nicht vorher per Tausch/Weitergeben verloren gehen.
+        const cardId = ['sonder-dieb', 'sonder-wolke', 'sonder-jongleur', 'sonder-farbwechsel', 'sonder-gestaltenwandler']
+          .find(id => hand.includes(id)) || plainOf(hand) || hand[0];
+        const sp = (E.CARDS[cardId] || {}).special;
+        const extra = {};
+        if (sp === 'jongleur' || sp === 'wolke') extra.choice = 'rot';
+        else if (sp === 'farbwechsel') extra.choice = v.trump === 'rot' ? 'blau' : 'rot';
+        else if (sp === 'gestaltenwandler') extra.choice = 'zauberer';
+        await actFx('play', { cardId, ...extra });
+      } else if (v.phase === 'diebChoice' && v.pending.seat === 0) {
+        sawDieb = true;
+        const hand = v.players[0].hand;
+        const give = hand.find(id => !['sonder-wolke', 'sonder-jongleur'].includes(id)) || hand[0];
+        await actFx('dieb', { target: 1, giveCardId: give });
+      } else if (v.phase === 'wolkeChoice' && v.pending.seat === 0) {
+        sawWolke = true;
+        await actFx('wolke', { delta: v.players[0].bid >= v.cardsThisRound ? -1 : 1 });
+      } else if (v.phase === 'jongleurPass') {
+        sawJongleur = true;
+        if (!(v.pending.choices || []).includes(0)) {
+          const hand = v.players[0].hand;
+          const give = hand.find(id => !['sonder-farbwechsel', 'sonder-gestaltenwandler'].includes(id)) || hand[0];
+          await actFx('jongleur', { cardId: give });
+        }
+        else await sleep(100);
+      } else if (v.phase === 'trickEnd') {
+        if (v.lastTrick && v.lastTrick.reason === 'nebel') sawNebelPot = true;
+        if (v.lastTrick && v.lastTrick.winner !== null)
+          assert.strictEqual(v.lastTrick.winner, 0, 'FxTest: Stich ging nicht an den Testspieler');
+        await actFx('collect'); await sleep(100);
+      } else await sleep(100);
+      v = await stateOf(g);
+    }
+    assert.strictEqual(v.phase, 'gameEnd', `FxTest-Spiel endete nicht (Phase: ${v.phase})`);
+    assert.ok(sawDieb && sawWolke && sawJongleur, 'FxTest: Dieb/Sturmwirbel/Klingentänzer-Ablauf nicht durchlaufen');
+    console.log('OK FxTest: komplettes Testspiel läuft bis zum sauberen Ende, jeder Stich an den Testspieler');
+
+    // Keine Revanche am Test-Tisch.
+    const rem = await postRaw(`/api/tables/${g.tableId}/action`, { token: g.token, type: 'rematch' });
+    assert.strictEqual(rem.ok, false, 'FxTest: Revanche muss verweigert werden');
+
+    // Keine Wertung: Profil + Zähler unverändert.
+    const rankAfter = JSON.stringify({ p: server._ranking().players['fx-test-profil'], n: server._ranking().countedGames });
+    assert.strictEqual(rankAfter, rankBefore, 'FxTest hat Rangliste/EP verändert');
+    assert.strictEqual(server._ranking().players['fx-test-profil'].xp, 0, 'FxTest hat EP geschrieben');
+    console.log('OK FxTest: keine Rangliste/Liga/EP/Erfolge aus dem Test-Spiel');
+
+    // Neuer Test ersetzt den alten Tisch desselben Spielers.
+    const g2 = await post('/api/fxtest/start', { name: 'FxTester', profile: { id: 'fx-test-profil', name: 'FxTester' } });
+    assert.notStrictEqual(g2.tableId, g.tableId);
+    const oldGone = await fetch(base + '/api/tables/' + g.tableId + '?token=' + g.token);
+    assert.strictEqual(oldGone.status, 404, 'alter FxTest-Tisch wurde nicht ersetzt');
+    console.log('OK FxTest: Neustart ersetzt den alten Test-Tisch');
+  }
+
   // Wertungs-Sperre: Selbst wenn an einem Dev-Tisch ein Profil säße,
   // darf nichts in Rangliste/Liga/EP/Erfolge geschrieben werden.
   // Das Profil wird vorher regulär angelegt (Erstellen-Ablauf) – die

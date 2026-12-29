@@ -185,8 +185,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v99'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=99') && swJs.includes('/style.css?v=99'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v100'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=100') && swJs.includes('/style.css?v=100'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -1139,9 +1139,14 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
 {
   for (const marker of ['function playCardFx(', 'function observeFxState(', 'function suckTrickCards(',
     'function ensureFxCanvas(', 'function fxFlames(', 'function fxSuction(', 'function fxWispAt(',
-    'function fxSpotlight(', 'function fxBigCardSize(', 'fx-bigcard', 'fx-spot-dim', 'fxSpread = 2.3',
-    'fx-shadow-dragon', 'fx-rift', 'fx-godrays', 'fx-trump-pulse', 'SUIT_FX_COLORS', "case 'farbwechsel'",
-    "case 'werwolf'", "c.kind === 'zauberer'", 'if (motionReduced() || !cardId) return;'])
+    'function fxSpotlight(', 'function fxBigCardSize(', 'function fxHeroClass(', 'fx-bigcard', 'fx-spot-dim', 'fxSpread = 2.3',
+    'fx-shadow-dragon', 'fx-rift', 'fx-glare', 'fx-trump-pulse', 'SUIT_FX_COLORS', "case 'farbwechsel'",
+    "case 'werwolf'", "c.kind === 'zauberer'", 'if (motionReduced() || !cardId) return;',
+    // Angleichung an die freigegebene Effekt-Show (v100): Dieb mit
+    // vorbeigleitender Karte + Gold-Glint, Klingentänzer mit genau
+    // zwei Stahlblitzen, Runenkreis, Bodenrisse, Halo, Netz/Spinne.
+    'fx-glint', 'fx-mini-card', 'fx-runecircle', 'fx-cracks', 'fx-halo', 'fx-web', 'fx-spider',
+    'fx-hero-dim', 'fx-hero-gleam', 'fx-hero-cold', 'fx-hero-winner', "'-21deg'", "'17deg'"])
     assert.ok(appJs.includes(marker), `Effekt-Animationen: Marker fehlt: ${marker}`);
   // Keine verspielte Comic-Ästhetik mehr: Feuerball- und Maul-Elemente
   // der alten Fassung dürfen nicht zurückkommen.
@@ -1149,13 +1154,37 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
     assert.ok(!appJs.includes(banned), `Effekt-Animationen: alte Comic-Klasse noch da: ${banned}`);
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
   for (const marker of ['#fx-layer{', '#fx-canvas{', '.fx-shadow-dragon{', '@keyframes fxDragonPass',
-    '.fx-rift{', '@keyframes fxRift', '.fx-godrays{', '.fx-storm{', '.fx-sucked', '@keyframes fxSuck',
+    '.fx-rift{', '@keyframes fxRift', '.fx-glare{', '@keyframes fxGlare', '.fx-storm{', '.fx-sucked', '@keyframes fxSuck',
     '.fx-bigcard{', '@keyframes fxBigCard', '.fx-spot-dim{', '@keyframes fxSpotDim',
-    'width:min(64vw,40vh,300px)'])
+    'width:min(64vw,40vh,300px)',
+    '.fx-glint{', '@keyframes fxGlint', '.fx-mini-card', '@keyframes fxSwapBack',
+    '.fx-runecircle{', '@keyframes fxRune', '.fx-cracks{', '.fx-halo{', '@keyframes fxHalo',
+    '.fx-web{', '.fx-spider{', '.fx-crown{', '.fx-washout{', '.fx-washin{', '.fx-prism',
+    '.fx-seam{', '.fx-bloodvig{', '.fx-firelight{', '.fx-shaft{', '.fx-wave', '.fx-vine',
+    '.fx-cloudband', '.fx-eyes', '.fx-treeline', '.fx-hero-dim', '.fx-hero-gleam', '.fx-hero-cold',
+    '.fx-hero-winner', '.fx-hero-ghost', '.fx-hero-shift', '.fx-hero-tilt', '@keyframes fxBigCardTilt'])
     assert.ok(css.includes(marker), `Effekt-Animationen: CSS fehlt: ${marker}`);
   for (const banned of ['.fx-fireball{', '.fx-maw{', '.fx-vortex{'])
     assert.ok(!css.includes(banned), `Effekt-Animationen: alte Comic-Klasse noch im CSS: ${banned}`);
   console.log('OK Client: Kinoreife Effekt-Animationen für Sonderkarten und Magier verdrahtet (inkl. Großdarstellung und Reduzieren-Option)');
+}
+
+// Effekt-Test-Spiel (Dennis): kleiner Button „Test-Spiel“ unter
+// „Spiel erstellen“; der Test-Tisch läuft ohne Wertung (dev/fxTest),
+// am Spielende gibt es keine Revanche, sondern „Test nochmal“.
+{
+  for (const marker of ['id="setup-fxtest"', '🧪 Test-Spiel', 'function startFxTest(',
+    "'/api/fxtest/start'", 'id="fxtest-again"', 'state.fxTest'])
+    assert.ok(appJs.includes(marker), `Test-Spiel: Marker fehlt: ${marker}`);
+  const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  for (const marker of ['function createFxTestGame(', "parts[1] === 'fxtest'", 'fxTest: true',
+    'Im Test-Spiel gibt es keine Revanche'])
+    assert.ok(serverJs.includes(marker), `Test-Spiel: Server-Marker fehlt: ${marker}`);
+  const engineJs = fs.readFileSync(path.join(__dirname, '..', 'engine.js'), 'utf8');
+  for (const marker of ['fxTest: opts.fxTest === true', 'function beginFxTestPlay(', "reason: 'fxtest'",
+    'fxTest:!!t.fxTest', 't.fxTest ? null : t.players.find'])
+    assert.ok(engineJs.includes(marker), `Test-Spiel: Engine-Marker fehlt: ${marker}`);
+  console.log('OK Client: Test-Spiel-Button und Test-Tisch-Verdrahtung vorhanden (ohne Wertung/Revanche)');
 }
 
 // Umbenennungen (eigene Namen statt übernommener Vorbilder): Sonderkarten

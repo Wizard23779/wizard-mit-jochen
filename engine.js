@@ -212,7 +212,7 @@ function createTable(opts = {}) {
   const trumpFirstRound = opts.trumpFirstRound === true && !tutorial && !daily;
   const t = {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
-    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, trumpFirstRound, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, dev: opts.dev === true, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
+    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, trumpFirstRound, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, dev: opts.dev === true, fxTest: opts.fxTest === true, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], trickHistory:[], emotes:[], emoteSeq:0,
     daily, dailyDate: daily ? String(opts.dailyDate || '') : null, seed: opts.seed ? String(opts.seed) : null, rngState: opts.seed ? seedFromString(opts.seed) : null,
@@ -392,7 +392,10 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
   // Hausregel Trumpf (Dennis): Geber-Wahl NUR bei aufgedeckter Wolke/
   // Jongleur. Werwolf auf der Hand tauscht und wählt selbst (auch kein
   // Trumpf). Alle anderen Karten ohne eigene Farbe = kein Trumpf.
-  const holder = t.players.find(p => p.hand.includes('sonder-werwolf'));
+  // Effekt-Test (fxTest): Die Mondbestie bleibt als spielbare Karte auf
+  // der Hand des Testspielers – kein Vorschau-Tausch, sonst könnte er
+  // ihren Effekt nie als gespielte Karte sehen.
+  const holder = t.fxTest ? null : t.players.find(p => p.hand.includes('sonder-werwolf'));
   if (holder) {
     t.werwolfDone = true;
     const taken = t.trumpCard || t.deck.pop();
@@ -429,7 +432,15 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
       emit(t, `Kein Trumpf in dieser Runde.`, t.trumpCard, false, 4500, 0, true);
     }
   }
-  beginBidding(t, rng);
+  if (t.fxTest) beginFxTestPlay(t); else beginBidding(t, rng);
+}
+// Effekt-Test (Dennis): keine Ansage-Runde – der Testspieler will nur
+// Karte für Karte die Effekte sehen. Ansagen werden als Platzhalter
+// gesetzt (halbe Kartenzahl für den Testspieler), damit der
+// Sturmwirbel seine ±1-Anpassung ganz normal anwenden kann.
+function beginFxTestPlay(t) {
+  for (const p of t.players) p.bid = p.seat === 0 ? Math.floor(cardsThisRound(t) / 2) : 0;
+  t.phase = 'playing'; t.current = t.leader; t.pending = null; t.version++;
 }
 function beginBidding(t, rng) {
   t.phase = 'bidding'; t.current = t.leader; t.pending = null; t.version++;
@@ -621,6 +632,14 @@ function trickResult(t) {
     return { winner:null, reason:'nebel', leader: wn.play.seat, cardId: wn.play.cardId };
   }
   const w = winningPlay(t, t.trick);
+  if (t.fxTest) {
+    // Effekt-Test: Der Testspieler (Sitz 0) gewinnt jeden Stich und
+    // spielt immer als Nächster aus – Karte legen, Stich kassieren,
+    // nächste Karte. Riss/Nebel sind oben schon geregelt (niemand
+    // gewinnt bzw. Pott), die behalten ihre echte Wirkung.
+    const mine = t.trick.find(p => p.seat === 0);
+    return { winner: 0, reason: 'fxtest', cardId: mine ? mine.cardId : w.play.cardId };
+  }
   return { winner: w.play.seat, reason: w.reason, cardId: w.play.cardId };
 }
 function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
@@ -2399,7 +2418,7 @@ function viewFor(t, seat) {
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,
       choices: t.pending.choices ? Object.keys(t.pending.choices).map(Number) : undefined } : null,
     trick: t.trick, lastTrick:t.lastTrick, emotes:t.emotes || [],
-    daily:!!t.daily, dailyDate:t.dailyDate || null, dev:!!t.dev, rematchId:t.rematchId || null, series:t.series || null,
+    daily:!!t.daily, dailyDate:t.dailyDate || null, dev:!!t.dev, fxTest:!!t.fxTest, rematchId:t.rematchId || null, series:t.series || null,
     rankingAward: t.rankingAward || null, achievementAward:t.achievementAward || null, dailyAward:t.dailyAward || null, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
     legal: seat!==null ? legalCards(t,seat) : [],
     players: t.players.map(p=>({

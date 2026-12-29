@@ -1041,6 +1041,61 @@ function createDevGame(b = {}) {
   tables.set(t.id, t); touch(t);
   return { tableId: t.id, token: hostToken, seat: 0 };
 }
+// --- Effekt-Test-Spiel (Dennis, Einstieg in der App: „Test-Spiel“) ---
+// Dennis will die kinoreifen Effekte IM SPIEL prüfen: Er sitzt allein
+// an einem Test-Tisch (zwei Platzhalter-Bots stören nicht), hat ALLE
+// 14 Sonderkarten plus die vier Magier auf der Hand und legt eine
+// Karte nach der anderen – jeden Stich gewinnt er automatisch
+// (Engine: t.fxTest in trickResult), keine Ansage-Runde, keine
+// Wertung: Der Tisch ist zusätzlich als dev markiert (nie Rangliste/
+// EP/Erfolge, keine Lobby-Listen, keine Tisch-Sicherung) und läuft im
+// schnellen Dev-Takt. Die Bots bekommen nur niedrige Zahlenkarten.
+function createFxTestGame(b = {}) {
+  const prof = E.normalizeProfile(b.profile, (b.name || 'Spieler 1'));
+  const existingGame = seatInOtherGame(prof, null);
+  if (existingGame) {
+    throw new Error(existingGame.phase === 'lobby'
+      ? 'Deine Lobby wartet noch auf dich. Verlasse sie erst über das rote ✕, dann kannst du das Test-Spiel starten.'
+      : 'Du bist schon in einem laufenden Spiel. Verlasse es erst über das rote ✕, dann kannst du das Test-Spiel starten.');
+  }
+  // Alten eigenen Test-Tisch wegräumen, damit kein Geister-Test bleibt.
+  for (const [id, t] of [...tables])
+    if (t.fxTest && t.players[0] && samePerson(t.players[0], prof)) { clearTimeout(t._timer); tables.delete(id); }
+  const full = E.buildDeck(E.SPECIALS);
+  // Sitz 0 bekommt alle Sonderkarten + alle Magier (18 Karten).
+  const heroCards = full.filter(c => c.kind === 'special' || c.kind === 'zauberer').map(c => c.id);
+  // Die Bots bekommen die 36 niedrigsten Zahlenkarten (1–9 je Farbe).
+  const junk = full.filter(c => c.kind === 'suit')
+    .sort((a, b2) => a.value - b2.value || (a.id < b2.id ? -1 : 1)).slice(0, 36).map(c => c.id);
+  const trumpCardId = 'rot-10'; // fester Trumpf Rot, keine Trumpfwahl
+  // Austeilen planen wie beim Dev-Spiel: popOrder ist die Reihenfolge,
+  // in der die Karten vom Stapel gehen (reihum Sitz 0,1,2, dann Trumpf).
+  const popOrder = [];
+  for (let s = 0; s < 54; s++) {
+    const seat = s % 3, idx = Math.floor(s / 3);
+    popOrder.push(seat === 0 ? heroCards[idx] : junk[(seat - 1) * 18 + idx]);
+  }
+  popOrder.push(trumpCardId);
+  const used = new Set(popOrder);
+  const leftover = full.map(c => c.id).filter(id => !used.has(id));
+  const deckOrder = [...leftover, ...popOrder.slice().reverse()];
+  const rng = rngForDeckOrder(full.map(c => c.id), deckOrder);
+  const hostToken = token();
+  const t = E.createTable({ hostName: prof.name, hostToken, profile: b.profile,
+    playerCount: 3, totalRounds: heroCards.length, mode: 'custom', specials: E.SPECIALS,
+    difficulty: 'lehrling', trumpFirstRound: true, dev: true, fxTest: true });
+  const picks = E.pickBotProfiles(t.players.filter(p => !p.claimed).length, Math.random);
+  let bi = 0;
+  for (const p of t.players) if (!p.claimed) {
+    const bp = picks[bi++] || { name: `Bot ${p.seat}`, avatar: 'sonder-nebel', title: 'Schattenbot', color: '#b8a888' };
+    p.isBot = true; p.isGuest = false; p.claimed = true; p.name = bp.name;
+    p.avatar = bp.avatar; p.title = bp.title; p.color = bp.color; p.profileId = null;
+  }
+  t.round = heroCards.length - 1; t.dealer = 1; t.lastTrick = null; // Geber 2 → Dennis (Sitz 0) spielt aus
+  E.nextRound(t, rng);
+  tables.set(t.id, t); touch(t);
+  return { tableId: t.id, token: hostToken, seat: 0 };
+}
 
 function touch(t) {
   t.lastSeen = Date.now();
@@ -1101,6 +1156,13 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && parts[1] === 'dev' && parts[2] === 'start' && parts.length === 3) {
         const b = await readBody(req);
         return json(res, 200, createDevGame(b));
+      }
+      // Effekt-Test-Spiel aus der App (Button „Test-Spiel“ unter
+      // „Spiel erstellen“): alle Sonderkarten + Magier auf der Hand,
+      // jeder Stich geht an den Testspieler, keine Wertung.
+      if (req.method === 'POST' && parts[1] === 'fxtest' && parts[2] === 'start' && parts.length === 3) {
+        const b = await readBody(req);
+        return json(res, 200, createFxTestGame(b));
       }
       if (req.method === 'GET' && parts[1] === 'ranking' && parts.length === 2)
         return json(res, 200, R.leaderboard(ranking, url.searchParams.get('profileId') || ''));
@@ -1442,6 +1504,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (b.type === 'emote') { E.sendEmote(t, seat, b.emoteId); touch(t); return json(res, 200, view(t, seat)); }
         if (b.type === 'rematch' || b.type === 'nextSeries') {
+          if (t.fxTest) throw new Error('Im Test-Spiel gibt es keine Revanche – starte einfach ein neues Test-Spiel.');
           if (t.phase !== 'gameEnd') throw new Error('Spiel läuft noch.');
           if (b.type === 'nextSeries' && (!t.series || t.series.finished)) throw new Error('Kein nächstes Turnierspiel.');
           if (t.rematchId && tables.has(t.rematchId) && b.type === 'rematch')
