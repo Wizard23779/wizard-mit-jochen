@@ -323,7 +323,7 @@ console.log('features.test.js OK');
       {seat:0,claimed:true,isBot:false,profileId:'p1',name:'Dennis',title:'Magierjäger',score:100,stats:{exactRounds:3}},
       {seat:1,claimed:true,isBot:false,profileId:'p2',name:'Sophia',title:'Nebelkind',score:80,stats:{exactRounds:1}},
       {seat:2,claimed:true,isBot:false,isGuest:true,name:'Kalle',title:'Gast',score:60,stats:{exactRounds:8}},
-      {seat:3,claimed:true,isBot:true,name:'Tharok',title:'Mondjäger',score:0,stats:{exactRounds:8}},
+      {seat:3,claimed:true,isBot:true,name:'Tharok',title:'',score:0,stats:{exactRounds:8}},
     ] };
   const award = R.recordGame(store, online);
   const a1 = award.awards.find(a=>a.profileId==='p1');

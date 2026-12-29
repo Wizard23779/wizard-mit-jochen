@@ -3,14 +3,14 @@
 // „let fxSpread = 1“ dem Spotlight-Rauswurf zum Opfer. Weil app.js im
 // Strict Mode läuft, warf danach JEDE Effekt-Auslösung einen
 // ReferenceError – keine Karten-Effekte und keine Effekt-Sounds, bei
-// keinem Spieler, weder im normalen Spiel noch im Test-Spiel. Die
-// alten Tests prüften nur Marker im Code und haben das nicht gesehen.
-// Dieser Test lädt die echte Effekt-/Sound-Kette aus app.js in eine
-// VM (Strict Mode, DOM-/Audio-Stubs) und spielt echte Züge durch:
-// Bot spielt Weltenfresser, Dennis spielt Bluttrinker, Bot spielt
-// Roten Magier, dazu der Solo-Test-Tisch. Nachgewiesen wird, dass
-// Partikel erzeugt werden, die FX-Ebene angelegt wird und Audio
-// startet – ohne einen einzigen unbehandelten Fehler.
+// keinem Spieler. Die alten Tests prüften nur Marker im Code und
+// haben das nicht gesehen. Dieser Test lädt die echte
+// Effekt-/Sound-Kette aus app.js in eine VM (Strict Mode,
+// DOM-/Audio-Stubs) und spielt echte Züge durch: Bot spielt
+// Weltenfresser, Dennis spielt Bluttrinker, Bot spielt Roten
+// Magier. Nachgewiesen wird, dass Partikel erzeugt werden, die
+// FX-Ebene angelegt wird und Audio startet – ohne einen einzigen
+// unbehandelten Fehler.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -67,9 +67,11 @@ const documentStub = {
 // ---------- Audio-Stubs ----------
 // Die Stubs protokollieren jeden gestarteten Oszillator/Rausch-
 // Puffer samt Frequenzen und Ziel-Kanal (Bus). Die ersten drei
-// erzeugten Gains sind in Erstellungsreihenfolge sfxMaster (Spiel-
-// Geräusche), fxBus (Karten-Effekte) und clickBus (Tasten-Töne) –
-// so legt sie das Prelude unten an, wie unlockAudio im echten Code.
+// erzeugten Gains sind in Erstellungsreihenfolge sfxMaster
+// (interner Spiel-Geräusche-Kanal ohne eigenen Regler, Pegel folgt
+// der Karten-Effekte-Lautstärke), fxBus (Karten-Effekte) und
+// clickBus (Tasten-Töne) – so legt sie das Prelude unten an, wie
+// unlockAudio im echten Code.
 const audio = { oscStarts: 0, srcStarts: 0, gains: [], oscLog: [], noiseLog: [] };
 function param() {
   return { value: 0, _set: [],
@@ -125,7 +127,7 @@ let fxBus = audioCtx.createGain(); fxBus.connect(audioCtx.destination);
 let clickBus = audioCtx.createGain(); clickBus.connect(audioCtx.destination);
 let noiseBuffer = null;
 let state = null;
-function getOptions() { return { sfx: true, sfxVolume: 45, fxVolume: 70, clickVolume: 50, music: true, musicVolume: 25, reduceMotion: false, name: 'T' }; }
+function getOptions() { return { sfx: true, fxVolume: 70, clickVolume: 50, music: true, musicVolume: 25, reduceMotion: false, name: 'T' }; }
 function motionReduced() { return getOptions().reduceMotion; }
 function cardImg(id) { return '/cards/' + id + '.webp'; }
 function esc(s) { return String(s); }
@@ -179,20 +181,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   assert.ok(api.fxParts() > 0, 'Roter Magier: keine Effekt-Partikel');
   console.log('OK FX: Roter Magier löst Effekt + Farb-Sound aus');
 
-  // --- Test-Spiel (Solo, Runde 18): eigene Karte ---
-  const solo = { id: 'tbl-fxtest', mySeat: 0, round: 18, trump: 'rot', phase: 'playing', trick: [], lastTrick: null, fxTest: true };
-  api.setState(solo); api.observeAudioState(solo); api.observeFxState(solo);
-  const partsSolo = api.fxParts();
-  const s4 = { ...solo, version: 3, phase: 'trickPause', trick: [{ seat: 0, cardId: 'sonder-drache' }] };
-  api.setState(s4); api.observeAudioState(s4); api.observeFxState(s4);
-  await sleep(200); pumpFrames(5);
-  assert.ok(api.fxParts() > partsSolo, 'Test-Spiel: eigene Karte ohne Effekt-Partikel');
-  console.log('OK FX: Test-Spiel (Solo) – eigene Karte löst Effekt aus');
-
   // --- Neue Effekt-Sounds (9 Karten, Dennis) + getrennte Kanäle ---
   // Jede der 9 überarbeiteten Karten muss ihren Effekt-Sound auf
   // dem Karten-Effekte-Kanal (fxBus) starten – der Karten-Schlag
-  // selbst bleibt auf dem Spiel-Geräusche-Kanal. Dazu je Karte eine
+  // selbst läuft auf dem internen Spiel-Geräusche-Kanal (sfxMaster,
+  // Pegel folgt der Karten-Effekte-Lautstärke). Dazu je Karte eine
   // Klang-Signatur, die den neuen Sound vom alten unterscheidet.
   const cardCases = [
     ['sonder-jongleur', 'Klingentänzer'],

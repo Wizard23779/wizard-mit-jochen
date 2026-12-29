@@ -15,39 +15,41 @@ const SPECIAL_LABEL = { drache:'Weltenfresser', fee:'Irrlicht', bombe:'Riss', we
 // Großer Pool im Dark-Fantasy-Stil (Dennis): Bei jedem Spiel werden
 // die Bot-Profile per Tisch-Zufall neu gezogen – keine doppelten
 // Namen an einem Tisch, innerhalb eines Spiels bleibt der Name fix.
+// Bots tragen KEINE Zusatztitel (Dennis): angezeigt wird überall
+// nur der reine Name – Titel gibt es nur für echte Spieler-Profile.
 const BOT_PROFILES = [
-  { name:'Tharok', avatar:'sonder-werwolf', title:'Mondjäger', color:'#7a9cc6' },
-  { name:'Morgana', avatar:'sonder-fee', title:'Nebellicht', color:'#b48ce0' },
-  { name:'Fenris', avatar:'rot-05', title:'Höllenhund', color:'#e0664f' },
-  { name:'Lilith', avatar:'sonder-fluchweberin', title:'Fluchweberin', color:'#8fd0a8' },
-  { name:'Kael', avatar:'sonder-dieb', title:'Schattenhand', color:'#e6c877' },
-  { name:'Vesper', avatar:'blau-narr', title:'Abendgaukler', color:'#7a9cc6' },
-  { name:'Morvain', avatar:'sonder-drache', title:'Weltenfresserreiter', color:'#e0664f' },
-  { name:'Ravenna', avatar:'gruen-narr', title:'Rabenmutter', color:'#8fd0a8' },
-  { name:'Korvath', avatar:'sonder-bannkreis', title:'Bannwächter', color:'#b48ce0' },
-  { name:'Selene', avatar:'blau-zauberer', title:'Mondmagierin', color:'#7a9cc6' },
-  { name:'Vargrim', avatar:'gelb-05', title:'Wüstengräber', color:'#e6c877' },
-  { name:'Mirela', avatar:'sonder-nebel', title:'Nebelhexe', color:'#b48ce0' },
-  { name:'Orin', avatar:'rot-zauberer', title:'Glutmagier', color:'#e0664f' },
-  { name:'Thessa', avatar:'gruen-zauberer', title:'Waldflüsterin', color:'#8fd0a8' },
-  { name:'Alaric', avatar:'sonder-gestaltenwandler', title:'Doppelgesicht', color:'#e6c877' },
-  { name:'Nyx', avatar:'blau-13', title:'Tiefenfürstin', color:'#7a9cc6' },
-  { name:'Dorian', avatar:'sonder-umkehr', title:'Schicksalswender', color:'#b48ce0' },
-  { name:'Isolde', avatar:'gelb-zauberer', title:'Sonnenhexe', color:'#e6c877' },
-  { name:'Sylas', avatar:'sonder-jongleur', title:'Klingentänzer', color:'#e0664f' },
-  { name:'Runa', avatar:'rot-13', title:'Phönixreiterin', color:'#e0664f' },
-  { name:'Velkan', avatar:'sonder-bombe', title:'Rissmeister', color:'#e6c877' },
-  { name:'Morrigan', avatar:'gruen-13', title:'Moorkönigin', color:'#8fd0a8' },
-  { name:'Ansgar', avatar:'gelb-13', title:'Adlerbanner', color:'#e6c877' },
-  { name:'Odric', avatar:'blau-05', title:'Kelpiebändiger', color:'#7a9cc6' },
-  { name:'Ysolde', avatar:'rot-narr', title:'Feuergauklerin', color:'#e0664f' },
-  { name:'Garrick', avatar:'sonder-farbwechsel', title:'Farbwechsler', color:'#b48ce0' },
-  { name:'Vanya', avatar:'sonder-wolke', title:'Sturmreiterin', color:'#7a9cc6' },
-  { name:'Bram', avatar:'gruen-05', title:'Keilerfreund', color:'#8fd0a8' },
-  { name:'Elowen', avatar:'gelb-narr', title:'Wüstengauklerin', color:'#e6c877' },
-  { name:'Kaspar', avatar:'sonder-bluttrinker', title:'Blutgraf', color:'#e0664f' },
-  { name:'Wulfric', avatar:'gruen-07', title:'Wurzelläufer', color:'#8fd0a8' },
-  { name:'Tamina', avatar:'blau-07', title:'Wellenzähmerin', color:'#7a9cc6' },
+  { name:'Tharok', avatar:'sonder-werwolf', color:'#7a9cc6' },
+  { name:'Morgana', avatar:'sonder-fee', color:'#b48ce0' },
+  { name:'Fenris', avatar:'rot-05', color:'#e0664f' },
+  { name:'Lilith', avatar:'sonder-fluchweberin', color:'#8fd0a8' },
+  { name:'Kael', avatar:'sonder-dieb', color:'#e6c877' },
+  { name:'Vesper', avatar:'blau-narr', color:'#7a9cc6' },
+  { name:'Morvain', avatar:'sonder-drache', color:'#e0664f' },
+  { name:'Ravenna', avatar:'gruen-narr', color:'#8fd0a8' },
+  { name:'Korvath', avatar:'sonder-bannkreis', color:'#b48ce0' },
+  { name:'Selene', avatar:'blau-zauberer', color:'#7a9cc6' },
+  { name:'Vargrim', avatar:'gelb-05', color:'#e6c877' },
+  { name:'Mirela', avatar:'sonder-nebel', color:'#b48ce0' },
+  { name:'Orin', avatar:'rot-zauberer', color:'#e0664f' },
+  { name:'Thessa', avatar:'gruen-zauberer', color:'#8fd0a8' },
+  { name:'Alaric', avatar:'sonder-gestaltenwandler', color:'#e6c877' },
+  { name:'Nyx', avatar:'blau-13', color:'#7a9cc6' },
+  { name:'Dorian', avatar:'sonder-umkehr', color:'#b48ce0' },
+  { name:'Isolde', avatar:'gelb-zauberer', color:'#e6c877' },
+  { name:'Sylas', avatar:'sonder-jongleur', color:'#e0664f' },
+  { name:'Runa', avatar:'rot-13', color:'#e0664f' },
+  { name:'Velkan', avatar:'sonder-bombe', color:'#e6c877' },
+  { name:'Morrigan', avatar:'gruen-13', color:'#8fd0a8' },
+  { name:'Ansgar', avatar:'gelb-13', color:'#e6c877' },
+  { name:'Odric', avatar:'blau-05', color:'#7a9cc6' },
+  { name:'Ysolde', avatar:'rot-narr', color:'#e0664f' },
+  { name:'Garrick', avatar:'sonder-farbwechsel', color:'#b48ce0' },
+  { name:'Vanya', avatar:'sonder-wolke', color:'#7a9cc6' },
+  { name:'Bram', avatar:'gruen-05', color:'#8fd0a8' },
+  { name:'Elowen', avatar:'gelb-narr', color:'#e6c877' },
+  { name:'Kaspar', avatar:'sonder-bluttrinker', color:'#e0664f' },
+  { name:'Wulfric', avatar:'gruen-07', color:'#8fd0a8' },
+  { name:'Tamina', avatar:'blau-07', color:'#7a9cc6' },
 ];
 const BOT_NAMES = BOT_PROFILES.map(b => b.name);
 // Zieht `count` verschiedene Bot-Profile aus dem Pool (Fisher-Yates
@@ -188,10 +190,7 @@ function blankPlayer(seat) {
 function createTable(opts = {}) {
   const tutorial = opts.tutorial === true;
   const daily = opts.daily === true;
-  // Effekt-Test (fxTest): Dennis sitzt WIRKLICH allein am Tisch –
-  // genau ein Sitz, keine Bots, keine Platzhalter-Spieler.
-  const playerCount = opts.fxTest === true ? 1
-    : (tutorial || daily) ? 4 : Math.min(6, Math.max(3, opts.playerCount || 4));
+  const playerCount = (tutorial || daily) ? 4 : Math.min(6, Math.max(3, opts.playerCount || 4));
   const { mode, modeLabel, specials, deckSize } = normalizeMode(opts);
   const { bidMode, bidModeLabel, plusMinus } = normalizeBidMode(opts);
   const { difficulty, difficultyLabel } = normalizeDifficulty(tutorial ? { difficulty:'lehrling' } : daily ? { difficulty:'schatten' } : opts);
@@ -215,7 +214,7 @@ function createTable(opts = {}) {
   const trumpFirstRound = opts.trumpFirstRound === true && !tutorial && !daily;
   const t = {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
-    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, trumpFirstRound, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, dev: opts.dev === true, fxTest: opts.fxTest === true, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
+    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, trumpFirstRound, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, dev: opts.dev === true, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], trickHistory:[], emotes:[], emoteSeq:0,
     daily, dailyDate: daily ? String(opts.dailyDate || '') : null, seed: opts.seed ? String(opts.seed) : null, rngState: opts.seed ? seedFromString(opts.seed) : null,
@@ -369,8 +368,8 @@ function startGame(t, rng) { rng = resolveRng(t, rng);
   // keine Dopplung am Tisch, Name bleibt fürs ganze Spiel fix).
   const picks = pickBotProfiles(t.players.filter(p => !p.claimed).length, rng);
   let bi = 0;
-  for (const p of t.players) if (!p.claimed) { const bp = picks[bi++] || { name:`Bot ${p.seat}`, avatar:'sonder-nebel', title:'Schattenbot', color:'#b8a888' };
-    p.isBot = true; p.isGuest = false; p.claimed = true; p.name = bp.name; p.avatar = bp.avatar; p.title = bp.title; p.color = bp.color; p.profileId = null; }
+  for (const p of t.players) if (!p.claimed) { const bp = picks[bi++] || { name:`Bot ${p.seat}`, avatar:'sonder-nebel', color:'#b8a888' };
+    p.isBot = true; p.isGuest = false; p.claimed = true; p.name = bp.name; p.avatar = bp.avatar; p.title = bp.title || ''; p.color = bp.color; p.profileId = null; }
   t.round = 0; t.dealer = -1; t.lastTrick = null; // nur ganz am Spielanfang gibt es noch keinen Stich
   nextRound(t, rng);
 }
@@ -395,10 +394,7 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
   // Hausregel Trumpf (Dennis): Geber-Wahl NUR bei aufgedeckter Wolke/
   // Jongleur. Werwolf auf der Hand tauscht und wählt selbst (auch kein
   // Trumpf). Alle anderen Karten ohne eigene Farbe = kein Trumpf.
-  // Effekt-Test (fxTest): Die Mondbestie bleibt als spielbare Karte auf
-  // der Hand des Testspielers – kein Vorschau-Tausch, sonst könnte er
-  // ihren Effekt nie als gespielte Karte sehen.
-  const holder = t.fxTest ? null : t.players.find(p => p.hand.includes('sonder-werwolf'));
+  const holder = t.players.find(p => p.hand.includes('sonder-werwolf'));
   if (holder) {
     t.werwolfDone = true;
     const taken = t.trumpCard || t.deck.pop();
@@ -435,15 +431,7 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
       emit(t, `Kein Trumpf in dieser Runde.`, t.trumpCard, false, 4500, 0, true);
     }
   }
-  if (t.fxTest) beginFxTestPlay(t); else beginBidding(t, rng);
-}
-// Effekt-Test (Dennis): keine Ansage-Runde – der Testspieler will nur
-// Karte für Karte die Effekte sehen. Ansagen werden als Platzhalter
-// gesetzt (halbe Kartenzahl für den Testspieler), damit der
-// Sturmwirbel seine ±1-Anpassung ganz normal anwenden kann.
-function beginFxTestPlay(t) {
-  for (const p of t.players) p.bid = p.seat === 0 ? Math.floor(cardsThisRound(t) / 2) : 0;
-  t.phase = 'playing'; t.current = t.leader; t.pending = null; t.version++;
+  beginBidding(t, rng);
 }
 function beginBidding(t, rng) {
   t.phase = 'bidding'; t.current = t.leader; t.pending = null; t.version++;
@@ -635,14 +623,6 @@ function trickResult(t) {
     return { winner:null, reason:'nebel', leader: wn.play.seat, cardId: wn.play.cardId };
   }
   const w = winningPlay(t, t.trick);
-  if (t.fxTest) {
-    // Effekt-Test: Der Testspieler (Sitz 0) gewinnt jeden Stich und
-    // spielt immer als Nächster aus – Karte legen, Stich kassieren,
-    // nächste Karte. Riss/Nebel sind oben schon geregelt (niemand
-    // gewinnt bzw. Pott), die behalten ihre echte Wirkung.
-    const mine = t.trick.find(p => p.seat === 0);
-    return { winner: 0, reason: 'fxtest', cardId: mine ? mine.cardId : w.play.cardId };
-  }
   return { winner: w.play.seat, reason: w.reason, cardId: w.play.cardId };
 }
 function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
@@ -699,9 +679,7 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
   else if (c.special === 'bluttrinker') emit(t, `Bluttrinker! ${p.name} spielt die ${trumpValueText(t, 8)}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'dieb') {
     const canSwap = p.hand.length > 0 && t.players.some(x => x.seat !== seat && x.hand.length > 0);
-    if (!canSwap) emit(t, t.fxTest
-      ? `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – Tausch entfällt im Solo-Test.`
-      : `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – niemand zum Tauschen da.`, cardId, false, 5400, ACTION_DELAY);
+    if (!canSwap) emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – niemand zum Tauschen da.`, cardId, false, 5400, ACTION_DELAY);
     else {
       emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} und tauscht.`, cardId, false, 5400, ACTION_DELAY);
       t.phase = 'diebChoice'; t.pending = { type:'dieb', seat }; t.version++; return;
@@ -822,10 +800,7 @@ function wolkeAdjust(t, seat, delta, rng) {
   afterTrickEffects(t, jongleur, cardsLeft, rng);
 }
 function afterTrickEffects(t, jongleur, cardsLeft, rng) {
-  // Solo-Test (fxTest): Kein Klingentänzer-Weitergeben – Dennis ist
-  // allein, es gibt niemanden zum Weitergeben. Der Effekt der Karte
-  // wurde beim Legen gezeigt; die Phase wird übersprungen.
-  if (jongleur && cardsLeft && !t.fxTest) {
+  if (jongleur && cardsLeft) {
     t.phase = 'jongleurPass'; t.pending = { type:'jongleur', choices:{} };
     emit(t, 'Klingentänzer! Alle geben eine Karte nach links.', 'sonder-jongleur', false, 5400, ACTION_DELAY);
     t.version++; return;
@@ -2426,7 +2401,7 @@ function viewFor(t, seat) {
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,
       choices: t.pending.choices ? Object.keys(t.pending.choices).map(Number) : undefined } : null,
     trick: t.trick, lastTrick:t.lastTrick, emotes:t.emotes || [],
-    daily:!!t.daily, dailyDate:t.dailyDate || null, dev:!!t.dev, fxTest:!!t.fxTest, rematchId:t.rematchId || null, series:t.series || null,
+    daily:!!t.daily, dailyDate:t.dailyDate || null, dev:!!t.dev, rematchId:t.rematchId || null, series:t.series || null,
     rankingAward: t.rankingAward || null, achievementAward:t.achievementAward || null, dailyAward:t.dailyAward || null, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
     legal: seat!==null ? legalCards(t,seat) : [],
     players: t.players.map(p=>({

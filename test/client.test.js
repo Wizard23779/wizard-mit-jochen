@@ -151,12 +151,24 @@ for (const marker of ['musik-dunkel.ogg', 'musik-dunkel.mp3', 'function unlockAu
   'function applyAudioOptions', 'function observeAudioState', 'function sfxCard',
   'function sfxFlip', 'function sfxShuffle', 'function sfxCollect', 'function sfxClick',
   'SPECIAL_SFX', 'Karten- und Effekt-Geräusche',
-  'Musik-Lautstärke', 'Geräusche-Lautstärke', 'opt-music', 'opt-music-volume',
-  'opt-sfx', 'opt-sfx-volume', 'wiz-music', 'wiz-music-volume', 'wiz-sfx',
-  'wiz-sfx-volume', "musicVolume: vol('wiz-music-volume', 30)",
-  "sfxVolume: vol('wiz-sfx-volume', 60)", 'musicEl.loop = true',
+  'Musik-Lautstärke', 'opt-music', 'opt-music-volume',
+  'opt-sfx', 'wiz-music', 'wiz-music-volume', 'wiz-sfx',
+  "musicVolume: vol('wiz-music-volume', 30)",
+  'musicEl.loop = true',
   "window.addEventListener('pointerdown', unlockAudio)", 'visibilitychange'])
   assert.ok(appJs.includes(marker), `Audio-Marker fehlt: ${marker}`);
+// Kombinierter „Geräusche-Lautstärke“-Regler ist entfernt (Dennis):
+// Übrig bleiben die getrennten Regler für Karten-Effekte und
+// Tasten-Töne plus Musik; der Geräusche-An/Aus-Schalter (opt-sfx)
+// bleibt als Gesamt-Schalter bestehen. Die Spiel-Geräusche
+// (Karten-Schlag/Mischen/Einsammeln/Aufdecken) hängen pegelmäßig
+// am Karten-Effekte-Kanal (sfxMaster folgt fxVolume).
+for (const banned of ['Geräusche-Lautstärke', 'opt-sfx-volume', 'opt-sfx-vol-label',
+  'wiz-sfx-volume', 'sfxVolume'])
+  assert.ok(!appJs.includes(banned), `Geräusche-Regler noch vorhanden: ${banned}`);
+assert.ok(appJs.includes('if (sfxMaster) sfxMaster.gain.value = o.sfx ? (o.fxVolume / 100) * 0.9 : 0'),
+  'Spiel-Geräusche-Kanal folgt nicht der Karten-Effekte-Lautstärke');
+console.log('OK Client: Geräusche-Lautstärke-Regler entfernt, Spiel-Geräusche am Karten-Effekte-Kanal');
 // Effekt-Geräusch für jede Sonderkarte plus Magier (zauberer) und Gaukler (narr)
 for (const key of ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler',
   'bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker','zauberer','narr'])
@@ -180,8 +192,9 @@ console.log('OK Client: Musik-Zusatztext entfernt, Schalter + Regler bleiben');
 
 // Getrennte Lautstärke-Kanäle (Dennis): eigener Regler
 // „Karten-Effekte“ nur für die Effekt-Töne der gespielten Karten
-// und ein eigener Regler für die Tasten-Töne; Musik und die
-// übrigen Spiel-Geräusche behalten ihre bisherigen Regler.
+// und ein eigener Regler für die Tasten-Töne; die übrigen
+// Spiel-Geräusche (Schlag/Mischen/Einsammeln/Aufdecken) hängen
+// ohne eigenen Regler am Karten-Effekte-Kanal mit dran.
 for (const marker of ['wiz-fx-volume', 'wiz-click-volume', 'opt-fx-volume', 'opt-click-volume',
   'opt-fx-vol-label', 'opt-click-vol-label', 'Karten-Effekte-Lautstärke', 'Tasten-Töne-Lautstärke',
   "fxVolume: vol('wiz-fx-volume', 60)", "clickVolume: vol('wiz-click-volume', 60)",
@@ -217,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v104'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=104') && swJs.includes('/style.css?v=104'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v105'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=105') && swJs.includes('/style.css?v=105'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -1304,28 +1317,24 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   console.log('OK Client: Kinoreife Effekt-Animationen für Sonderkarten und Magier verdrahtet (inkl. Tisch-Darstellung, Asteroiden und Reduzieren-Option)');
 }
 
-// Effekt-Test-Spiel (Dennis): kleiner Button „Test-Spiel“ unter
-// „Spiel erstellen“; der Test-Tisch läuft ohne Wertung (dev/fxTest),
-// am Spielende gibt es keine Revanche, sondern „Test nochmal“.
+// Eingebautes Test-Spiel ist KOMPLETT entfernt (Dennis): Das Spiel
+// geht an Verwandte, da darf kein Test-Modus drin sein. Kein Button
+// unter „Spiel erstellen“, keine Start-Route, kein fxTest-Modus in
+// Engine/Server/Client. (Die separate, nicht verlinkte Dev-Seite
+// /dev-test.html bleibt davon unberührt.)
 {
-  for (const marker of ['id="setup-fxtest"', '🧪 Test-Spiel', 'function startFxTest(',
-    "'/api/fxtest/start'", 'id="fxtest-again"', 'state.fxTest',
-    // Solo-Layout: eigener Sitz-/Ring-Eintrag für genau einen Spieler.
+  for (const banned of ['id="setup-fxtest"', '🧪 Test-Spiel', 'function startFxTest(',
+    "'/api/fxtest/start'", 'id="fxtest-again"', 'fxTest', 'Test-Spiel',
+    // Auch das Solo-Layout für genau einen Spieler ist raus.
     "1: { 0:[50,100,'bottom'] }", '1: { 0:[50,52] }'])
-    assert.ok(appJs.includes(marker), `Test-Spiel: Marker fehlt: ${marker}`);
+    assert.ok(!appJs.includes(banned), `Test-Spiel noch im Client vorhanden: ${banned}`);
   const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  for (const marker of ['function createFxTestGame(', "parts[1] === 'fxtest'", 'fxTest: true',
-    'Im Test-Spiel gibt es keine Revanche',
-    // Solo-Tisch (1 Sitz) + ruhiger 5-Sekunden-Takt (600 + 4400 ms).
-    'playerCount: 1', 'FXTEST_TRICK_MS', 'FXTEST_COLLECT_MS', 'if (t.fxTest) return { card: 300'])
-    assert.ok(serverJs.includes(marker), `Test-Spiel: Server-Marker fehlt: ${marker}`);
+  for (const banned of ['createFxTestGame', 'fxtest', 'fxTest', 'FXTEST'])
+    assert.ok(!serverJs.includes(banned), `Test-Spiel noch im Server vorhanden: ${banned}`);
   const engineJs = fs.readFileSync(path.join(__dirname, '..', 'engine.js'), 'utf8');
-  for (const marker of ['fxTest: opts.fxTest === true', 'function beginFxTestPlay(', "reason: 'fxtest'",
-    'fxTest:!!t.fxTest', 't.fxTest ? null : t.players.find',
-    // Solo: Engine erzwingt genau einen Sitz; Klingentänzer-Weitergeben entfällt.
-    'opts.fxTest === true ? 1', 'jongleur && cardsLeft && !t.fxTest'])
-    assert.ok(engineJs.includes(marker), `Test-Spiel: Engine-Marker fehlt: ${marker}`);
-  console.log('OK Client: Test-Spiel-Button und Test-Tisch-Verdrahtung vorhanden (ohne Wertung/Revanche)');
+  for (const banned of ['fxTest', 'beginFxTestPlay', 'fxtest'])
+    assert.ok(!engineJs.includes(banned), `Test-Spiel noch in der Engine vorhanden: ${banned}`);
+  console.log('OK Client: Eingebautes Test-Spiel vollständig entfernt (kein Button, keine Route, kein fxTest-Modus)');
 }
 
 // Umbenennungen (eigene Namen statt übernommener Vorbilder): Sonderkarten

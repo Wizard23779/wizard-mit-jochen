@@ -1,9 +1,11 @@
 // Tisch-Layout (Dennis): Bei 3–6 Spielern dürfen sich gespielte
-// Karten und Spieler-Boxen NICHT überlappen. Geprüft wird die echte
-// Geometrie aus app.js (SEATS/RING) + style.css (Kartengrößen) als
-// Rechteck-Modell für einen schmalen, kurzen Tisch (360×430) und
-// einen normalen Tisch (390×560), jeweils in beiden Größen-Stufen
-// (Standard + max-height:760px-Stufe).
+// Karten und Spieler-Boxen NICHT überlappen, die Boxen stehen in
+// einem geraden Raster (Spalten bündig, Reihen auf einer Ebene)
+// und alle Boxen einer Spielerzahl sind gleich groß. Geprüft wird
+// die echte Geometrie aus app.js (SEATS/RING) + style.css
+// (Kartengrößen) als Rechteck-Modell für einen schmalen, kurzen
+// Tisch (360×430) und einen normalen Tisch (390×560), jeweils in
+// beiden Größen-Stufen (Standard + max-height:760px-Stufe).
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
@@ -34,14 +36,13 @@ const TIERS = [
   { name: 'Kurz', w: { 3: cardWidth('.table-card img', mediaCss), 4: cardWidth('.table.players-4 .table-card img', mediaCss), 5: cardWidth('.table.players-5 .table-card img', mediaCss), 6: cardWidth('.table.players-6 .table-card img', mediaCss) } },
 ];
 const CARD_RATIO = 1424 / 1024; // Kartenbild H/B
-const SEAT_W = { 3: 148, 4: 148, 5: 140, 6: 108 };   // .seat-Breiten je Spielerzahl
-const SEAT_W_SIDE = { 5: { bottom: 116 } };          // 5er-Unten-Boxen schmaler (CSS .side-bottom)
+const SEAT_W = { 3: 148, 4: 148, 5: 140, 6: 108 };   // .seat-Breiten je Spielerzahl – für ALLE Sitze gleich
 const BADGE_H = { top: 66, side: 60, bottom: 66 };    // Worst Case inkl. Chips + 2-zeiligem Namen
 
 function badgeRect(n, seatDef, W, H) {
   const [xp, yp, side] = seatDef;
-  const sw = (SEAT_W_SIDE[n] && SEAT_W_SIDE[n][side]) || SEAT_W[n];
-  const bw = (n === 4 && (side === 'left' || side === 'right')) ? 124 : sw; // 4er-Seitenboxen schmaler
+  const sw = SEAT_W[n];
+  const bw = sw; // einheitliche Boxgröße: kein Sitz bekommt eine schmalere Box
   const cx = xp / 100 * W, cy = yp / 100 * H;
   let x;
   if (side === 'left') x = cx - 0.36 * sw + (bw < sw ? 0 : 0);            // translate(-36%), linksbündig
@@ -99,47 +100,115 @@ for (const tier of TIERS) for (let n = 3; n <= 6; n++)
   assert.ok(tier.w[n] >= 66, `Karte bei ${n} Spielern zu klein: ${tier.w[n]} px (${tier.name})`);
 console.log('OK Layout: Kartengrößen ' + TIERS.map(t => `${t.name} 3P:${t.w[3]}/4P:${t.w[4]}/5P:${t.w[5]}/6P:${t.w[6]} px`).join(' · '));
 
-// Gleichmäßige Karten-Höhen (Dennis): obere Reihe einheitlich auf
-// y=31, untere Reihe einheitlich im Band 69–73 – keine gelegte
-// Karte sitzt deutlich höher oder tiefer als die anderen.
+// Karten-Reihen (Dennis): Pro Spielerzahl gibt es genau ZWEI
+// Karten-Reihen – eine obere (für die Boxen der oberen Tischreihe)
+// und eine untere (für alle übrigen Boxen). Innerhalb einer Reihe
+// haben alle Karten dieselbe Höhe, und die x-Positionen sind
+// links/rechts gespiegelt.
 for (let n = 3; n <= 6; n++) {
-  const ys = Object.values(RING[n]).map(p => p[1]);
-  assert.ok(ys.some(y => y === 31), `${n} Spieler: keine Karte in der oberen Reihe (y=31)`);
-  for (const y of ys)
-    assert.ok(y === 31 || (y >= 69 && y <= 73), `${n} Spieler: Karten-Höhe ${y} außerhalb der Reihen (31 / 69–73)`);
+  const ys = [...new Set(Object.values(RING[n]).map(p => p[1]))].sort((a, b) => a - b);
+  assert.strictEqual(ys.length, 2, `${n} Spieler: Karten nicht in genau zwei Reihen: ${ys}`);
+  assert.ok(ys[0] < 40 && ys[1] > 60, `${n} Spieler: Karten-Reihen nicht oben/unten getrennt: ${ys}`);
+  const pairs = { 3: [[0, 2]], 4: [[0, 3], [1, 2]], 5: [[1, 4], [2, 3]], 6: [[0, 5], [1, 4], [2, 3]] }[n];
+  for (const [a, b] of pairs) {
+    assert.strictEqual(RING[n][a][0] + RING[n][b][0], 100, `${n} Spieler: Karten rel${a}/rel${b} nicht gespiegelt`);
+    assert.strictEqual(RING[n][a][1], RING[n][b][1], `${n} Spieler: Karten rel${a}/rel${b} nicht auf einer Reihe`);
+  }
 }
-// 4 Spieler: perfektes Rechteck – obere Karten gleich hoch, untere
-// gleich hoch, links/rechts gespiegelt.
-{
-  const r = RING[4];
-  assert.ok(r[1][1] === r[2][1] && r[0][1] === r[3][1], '4 Spieler: Karten-Reihen nicht gleich hoch');
-  assert.ok(r[1][0] + r[2][0] === 100 && r[0][0] + r[3][0] === 100, '4 Spieler: Karten nicht gespiegelt');
-}
-console.log('OK Layout: Karten-Höhen gleichmäßig (obere Reihe y=31, untere Reihe y=69–73, 4er-Rechteck gespiegelt)');
+console.log('OK Layout: Karten in genau zwei geraden Reihen, links/rechts gespiegelt (3–6 Spieler)');
 
-// Zuordnungs-Schema (Dennis, 4 Spieler): Jede gespielte Karte liegt
-// für JEDEN Sitz auf der zur Tischmitte zeigenden Seite ihrer Box –
-// nie uneinheitlich mal über, mal unter der Box. Konkret: eigene Box
-// (unten) → Karte darüber; obere Box → Karte darunter; Seiten-Boxen →
-// Karte darunter UND zur Mitte hin versetzt (wie bei 5/6 Spielern).
+// Zuordnungs-Schema (Dennis): Jede gespielte Karte liegt im immer
+// gleichen Verhältnis an ihrer Box – auf der zur Tischmitte
+// zeigenden Seite: obere Box → Karte darunter; Mittel-Box (links/
+// rechts) → Karte darunter; untere Box → Karte darüber. Seiten-
+// Karten bleiben in ihrer Tischhälfte.
 for (let n = 3; n <= 6; n++) {
   for (let rel = 0; rel < n; rel++) {
     const [bx, by, side] = SEATS[n][rel];
     const [cx, cy] = RING[n][rel];
     if (side === 'bottom')
-      assert.ok(cy < by, `${n} Spieler rel${rel}: eigene Karte nicht über der Box`);
+      assert.ok(cy < by, `${n} Spieler rel${rel}: Karte der unteren Box nicht über der Box`);
     else if (side === 'top')
-      assert.ok(cy > by, `${n} Spieler rel${rel}: obere Karte nicht unter der Box`);
+      assert.ok(cy > by, `${n} Spieler rel${rel}: Karte der oberen Box nicht unter der Box`);
     else if (side === 'left') {
-      assert.ok(cy > by, `${n} Spieler rel${rel}: linke Karte nicht unter ihrer Box (Schema wie 5/6 Spieler)`);
-      assert.ok(cx > bx, `${n} Spieler rel${rel}: linke Karte nicht zur Tischmitte hin versetzt`);
+      assert.ok(cy > by, `${n} Spieler rel${rel}: Karte der linken Mittel-Box nicht unter der Box`);
+      assert.ok(cx < 50, `${n} Spieler rel${rel}: linke Karte über der Tischmitte`);
     } else if (side === 'right') {
-      assert.ok(cy > by, `${n} Spieler rel${rel}: rechte Karte nicht unter ihrer Box (Schema wie 5/6 Spieler)`);
-      assert.ok(cx < bx, `${n} Spieler rel${rel}: rechte Karte nicht zur Tischmitte hin versetzt`);
+      assert.ok(cy > by, `${n} Spieler rel${rel}: Karte der rechten Mittel-Box nicht unter der Box`);
+      assert.ok(cx > 50, `${n} Spieler rel${rel}: rechte Karte über der Tischmitte`);
     }
-    // Karte bleibt in der eigenen Tischhälfte des Sitzes:
-    if (side === 'left') assert.ok(cx < 50, `${n} Spieler rel${rel}: linke Karte über der Tischmitte`);
-    if (side === 'right') assert.ok(cx > 50, `${n} Spieler rel${rel}: rechte Karte über der Tischmitte`);
   }
 }
-console.log('OK Layout: Karten-Zuordnung einheitlich – jede Karte auf der Mitten-Seite ihrer Box (3–6 Spieler)');
+console.log('OK Layout: Karten-Zuordnung einheitlich – jede Karte im gleichen Verhältnis an ihrer Box (3–6 Spieler)');
+
+// Gerades Raster (Dennis): Spalten vertikal bündig, Reihen
+// horizontal auf einer Ebene – kein Versatz. Geprüft an den
+// Ankern UND an den echten Box-Rechtecken (Kanten-Abweichung
+// höchstens 2 px durch die %-Anker).
+{
+  // 5 Spieler: Spieler 3 (rechts, rel4) und Spieler 5 (links, rel1)
+  // liegen auf derselben horizontalen Ebene.
+  assert.strictEqual(SEATS[5][1][1], SEATS[5][4][1], '5 Spieler: Spieler 3 und 5 nicht auf einer Ebene (Anker-y)');
+  // 6 Spieler: eigene Box (rel0) in derselben Spalte wie Spieler 1
+  // (oben links, rel2) und in derselben Reihe wie Spieler 4
+  // (unten rechts, rel5).
+  assert.strictEqual(SEATS[6][0][0], SEATS[6][2][0], '6 Spieler: eigene Box nicht in der Spalte von Spieler 1 (Anker-x)');
+  assert.strictEqual(SEATS[6][0][1], SEATS[6][5][1], '6 Spieler: eigene Box nicht in der Reihe von Spieler 4 (Anker-y)');
+  // Reihen-Anker: obere Reihe y=0, untere Reihe y=100, Mittelreihe
+  // (5/6 Spieler) y=50 – für alle Sitze einer Reihe identisch.
+  for (let n = 3; n <= 6; n++)
+    for (let rel = 0; rel < n; rel++) {
+      const y = SEATS[n][rel][1];
+      assert.ok([0, 50, 100].includes(y), `${n} Spieler rel${rel}: Box nicht auf einer Raster-Reihe (y=${y})`);
+    }
+  // Rechteck-Ebene: Sitze einer Reihe haben dieselbe obere Kante,
+  // Sitze einer Spalte dieselbe äußere Kante (links/rechts).
+  for (const { W, H } of TABLES) for (let n = 3; n <= 6; n++) {
+    const rects = [];
+    for (let rel = 0; rel < n; rel++) rects.push({ rel, def: SEATS[n][rel], r: badgeRect(n, SEATS[n][rel], W, H) });
+    for (const a of rects) for (const b of rects) {
+      if (a.def[1] === b.def[1])
+        assert.ok(Math.abs(a.r.y - b.r.y) <= 2, `${W}×${H} ${n} Spieler: Boxen rel${a.rel}/rel${b.rel} nicht auf einer Reihe`);
+      if (a.def[0] < 50 && b.def[0] < 50)
+        assert.ok(Math.abs(a.r.x - b.r.x) <= 2, `${W}×${H} ${n} Spieler: linke Spalte rel${a.rel}/rel${b.rel} nicht bündig`);
+      if (a.def[0] > 50 && b.def[0] > 50)
+        assert.ok(Math.abs((a.r.x + a.r.w) - (b.r.x + b.r.w)) <= 2, `${W}×${H} ${n} Spieler: rechte Spalte rel${a.rel}/rel${b.rel} nicht bündig`);
+    }
+  }
+}
+console.log('OK Layout: gerades Raster – Spalten bündig, Reihen auf einer Ebene (5er: Spieler 3 = Spieler 5; 6er: eigene Box unter Spieler 1, neben Spieler 4)');
+
+// Alle Spielerboxen gleich groß (Dennis): Das CSS kennt pro
+// Spielerzahl nur EINE Box-Breite – keine schmaleren Einzel-Boxen.
+assert.ok(css.includes('.table.players-5 .seat{width:140px}'), '5er-Boxbreite fehlt im CSS');
+assert.ok(css.includes('.table.players-6 .seat{width:108px}'), '6er-Boxbreite fehlt im CSS');
+assert.ok(css.includes('width:min(148px,44vw)'), 'Basis-Boxbreite fehlt im CSS');
+for (const banned of ['.seat.side-bottom{width', '.seat.side-top{width', '.seat.side-left{width', '.seat.side-right{width',
+  'players-4 .seat.side-left .badge{width', 'players-4 .seat.side-right .badge{width',
+  'players-5 .seat.side-bottom', 'players-6 .seat.side-bottom'])
+  assert.ok(!css.includes(banned), `Boxgrößen-Ausnahme noch im CSS: ${banned}`);
+// Namens-Schrift: stufig (badgeNameClass) und bei 6 Spielern auf die
+// schmalere Einheits-Box abgestimmt – keine pauschale Überschreibung
+// aller Stufen mehr.
+assert.ok(!css.includes('.table.players-5 .bname,.table.players-6 .bname{font-size'),
+  'Pauschale Namens-Schrift für 5/6 Spieler überschreibt noch die Stufen');
+for (const marker of ['.table.players-6 .bname.name-short{font-size:13px}',
+  '.table.players-6 .bname.name-medium{font-size:12px}',
+  '.table.players-6 .bname.name-long{font-size:11px}',
+  '.table.players-6 .bname.name-xlong{font-size:10px}'])
+  assert.ok(css.includes(marker), `6er-Schriftstufe fehlt: ${marker}`);
+console.log('OK Layout: alle Boxen einer Spielerzahl gleich groß, Namens-Schrift stufig auf die Box abgestimmt');
+
+// Keine Bot-Titel in den Boxen (Dennis): Der Bot-Pool trägt keine
+// Zusatztitel mehr, also zeigt die Box (Titel + Name über
+// displayName) bei Bots nur den reinen Namen.
+{
+  const E = require('../engine');
+  assert.ok(E.BOT_PROFILES.length >= 25, 'Bot-Pool zu klein');
+  for (const bp of E.BOT_PROFILES) {
+    assert.ok(!bp.title, `Bot hat noch einen Titel: ${bp.name}`);
+    const shown = (bp.title ? bp.title + ' ' : '') + bp.name; // = displayName-Logik im Client
+    assert.strictEqual(shown, bp.name, `Box zeigt nicht den reinen Bot-Namen: ${shown}`);
+  }
+}
+console.log('OK Layout: keine Bot-Titel in den Boxen – Bots zeigen nur ihren Namen');

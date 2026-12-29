@@ -453,7 +453,6 @@ function getOptions() {
     music: localStorage.getItem('wiz-music') !== '0',
     musicVolume: vol('wiz-music-volume', 30),
     sfx: localStorage.getItem('wiz-sfx') !== '0',
-    sfxVolume: vol('wiz-sfx-volume', 60),
     fxVolume: vol('wiz-fx-volume', 60),
     clickVolume: vol('wiz-click-volume', 60),
   };
@@ -993,7 +992,10 @@ function crossfadeToMenuMusic(duration = 2400, force = false) {
 }
 function applyAudioOptions() {
   const o = getOptions();
-  if (sfxMaster) sfxMaster.gain.value = o.sfx ? (o.sfxVolume / 100) * 0.9 : 0;
+  // Der interne Spiel-Geräusche-Kanal (sfxMaster: Karten-Schlag,
+  // Mischen, Einsammeln, Aufdecken) hat keinen eigenen Regler mehr –
+  // sein Pegel folgt der Karten-Effekte-Lautstärke (fxVolume).
+  if (sfxMaster) sfxMaster.gain.value = o.sfx ? (o.fxVolume / 100) * 0.9 : 0;
   if (fxBus) fxBus.gain.value = o.sfx ? (o.fxVolume / 100) * 0.9 : 0;
   if (clickBus) clickBus.gain.value = o.sfx ? (o.clickVolume / 100) * 0.9 : 0;
   if (!musicUnlocked) return; // erst nach Autoplay-Freigabe oder erstem Tap starten
@@ -1053,7 +1055,7 @@ function unlockAudio(event) {
         fxBus = audioCtx.createGain();
         clickBus = audioCtx.createGain();
         const o = getOptions();
-        sfxMaster.gain.value = o.sfx ? (o.sfxVolume / 100) * 0.9 : 0;
+        sfxMaster.gain.value = o.sfx ? (o.fxVolume / 100) * 0.9 : 0;
         fxBus.gain.value = o.sfx ? (o.fxVolume / 100) * 0.9 : 0;
         clickBus.gain.value = o.sfx ? (o.clickVolume / 100) * 0.9 : 0;
         sfxMaster.connect(audioCtx.destination);
@@ -1081,17 +1083,20 @@ document.addEventListener('visibilitychange', () => {
 });
 // --- Synthese-Bausteine ---
 function sfxReady(bus) {
-  // Drei getrennte Lautstärke-Kanäle (Dennis): Spiel-Geräusche über
-  // sfxMaster (wiz-sfx-volume), Karten-Effekt-Töne über den fxBus
-  // (wiz-fx-volume, eigener Regler „Karten-Effekte“ in den Optionen)
-  // und Tasten-Töne über den clickBus (wiz-click-volume). Der
-  // Geräusche-Schalter (wiz-sfx) schaltet alle drei gemeinsam
+  // Zwei Lautstärke-Regler (Dennis): Karten-Effekt-Töne über den
+  // fxBus (wiz-fx-volume, Regler „Karten-Effekte-Lautstärke“) und
+  // Tasten-Töne über den clickBus (wiz-click-volume, Regler
+  // „Tasten-Töne-Lautstärke“). Die übrigen Spiel-Geräusche
+  // (Karten-Schlag, Mischen, Einsammeln, Aufdecken) laufen über den
+  // internen sfxMaster-Kanal OHNE eigenen Regler – sein Pegel folgt
+  // der Karten-Effekte-Lautstärke. Der Geräusche-Schalter (wiz-sfx)
+  // bleibt der Gesamt-Schalter und schaltet alle Kanäle gemeinsam
   // an/aus; die Musik läuft davon getrennt wie bisher.
   const o = getOptions();
   if (!o.sfx || !audioCtx || document.visibilityState !== 'visible') return false;
   if (bus === 'fx') return !!fxBus && o.fxVolume > 0;
   if (bus === 'click') return !!clickBus && o.clickVolume > 0;
-  return !!sfxMaster && o.sfxVolume > 0;
+  return !!sfxMaster && o.fxVolume > 0;
 }
 let sfxBusOverride = null;
 function sfxBusNode(bus) {
@@ -2475,20 +2480,6 @@ async function startTutorial() {
     tutorialSeen.clear(); tutorialTableId = tableId;
     pushBackGuard('/?t=' + tableId);
     await post(`/api/tables/${tableId}/action`, { token, type:'start' });
-    startPolling();
-  } catch (e) { showErr(e); }
-}
-// Effekt-Test-Spiel (Dennis): eigener Test-Tisch, alle Sonderkarten +
-// vier Magier auf der Hand, jeder Stich geht an den Testspieler,
-// keine Wertung. Der Server startet das Spiel sofort (keine Lobby).
-async function startFxTest() {
-  try {
-    const ident = gameIdentity();
-    const d = await post('/api/fxtest/start', { name: ident.name, profile: ident.profile });
-    tableId = d.tableId; token = d.token;
-    saveSeat(tableId, token);
-    state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
-    pushBackGuard('/?t=' + tableId);
     startPolling();
   } catch (e) { showErr(e); }
 }
@@ -4134,8 +4125,6 @@ function optionsMenu() {
       <input type="range" id="opt-music-volume" min="0" max="100" step="5" value="${o.musicVolume}">
       <label class="chk plusminus-row"><input type="checkbox" id="opt-sfx" ${o.sfx?'checked':''}>
         🃏 Karten- und Effekt-Geräusche</label>
-      <label>Geräusche-Lautstärke <span id="opt-sfx-vol-label">${o.sfxVolume}%</span></label>
-      <input type="range" id="opt-sfx-volume" min="0" max="100" step="5" value="${o.sfxVolume}">
       <label>Karten-Effekte-Lautstärke <span id="opt-fx-vol-label">${o.fxVolume}%</span></label>
       <input type="range" id="opt-fx-volume" min="0" max="100" step="5" value="${o.fxVolume}">
       <label>Tasten-Töne-Lautstärke <span id="opt-click-vol-label">${o.clickVolume}%</span></label>
@@ -4168,12 +4157,6 @@ function optionsMenu() {
     localStorage.setItem('wiz-sfx', e.target.checked ? '1' : '0');
     unlockAudio(); if (e.target.checked) sfxCard(); saved();
   };
-  $('#opt-sfx-volume').oninput = e => {
-    localStorage.setItem('wiz-sfx-volume', e.target.value);
-    $('#opt-sfx-vol-label').textContent = e.target.value + '%';
-    unlockAudio(); saved();
-  };
-  $('#opt-sfx-volume').onchange = () => sfxCard(); // Probehören beim Loslassen
   $('#opt-fx-volume').oninput = e => {
     localStorage.setItem('wiz-fx-volume', e.target.value);
     $('#opt-fx-vol-label').textContent = e.target.value + '%';
@@ -4269,8 +4252,6 @@ function setupMenu() {
       <div class="hint hidden" id="own-table-note"></div>
       <button class="btn" id="create">▶ Spiel erstellen</button>
       <div class="err" id="err"></div>
-      <button class="btn secondary" id="setup-fxtest">🧪 Test-Spiel</button>
-      <div class="hint">Effekt-Test: Nur du am Tisch, alle Sonderkarten und die vier Magier auf der Hand – Karte für Karte die Effekte im Spiel ansehen. Jede Karte liegt 5 Sekunden, ganz in Ruhe. Du gewinnst jeden Stich, keine Wertung.</div>
     </div>
     <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
   const deckSize = () => mode === 'custom'
@@ -4410,7 +4391,6 @@ function setupMenu() {
   };
   bindIdentityField();
   $('#setup-tutorial').onclick = startTutorial;
-  $('#setup-fxtest').onclick = startFxTest;
   $('#back-main').onclick = mainMenu;
   enterScreen('setup');
   // Eigenes Spiel/Lobby auch hier anbieten: Wer aus der Lobby per
@@ -5018,19 +4998,23 @@ function statusText() {
 // eigenen Ring um die Tischmitte (RING unten), damit sich Karten und
 // Boxen nie mehr überdecken (Dennis: „alles ragt ineinander rein“).
 const SEATS = {
-  // Solo-Test (fxTest): nur die eigene Box unten – sonst niemand.
-  1: { 0:[50,100,'bottom'] },
-  // Ecken-Anordnung (Dennis): Sitze gleichmäßig und symmetrisch
-  // verteilt, betont in den Ecken – 3 Spieler: oben + unten zwei
-  // Ecken; 4 Spieler: vier Ecken; 5 Spieler: unten zwei (eigene Box
-  // Mitte + Ecke rechts), links, oben zwei Ecken; 6 Spieler: oben
-  // zwei, rechts, unten zwei, links. Wo es oben eng wird, sind die
-  // Boxen etwas schmaler (CSS: 5er-Unten-Boxen 116 px, 6er-Boxen
-  // 108 px). Geometrie per Layout-Test geprüft (test/layout.test.js).
+  // Gerades Raster (Dennis): Die Boxen stehen in festen Spalten und
+  // Reihen – Spalten vertikal bündig, Reihen horizontal auf einer
+  // Ebene, kein Versatz: 3 Spieler: oben Mitte + unten zwei Ecken;
+  // 4 Spieler: 2×2 (oben zwei, unten zwei); 5 Spieler: oben zwei,
+  // Mitte zwei (links/rechts exakt gleich hoch), unten eigene Box
+  // in der Mitte; 6 Spieler: gerades 2-Spalten-Raster mit 3 Reihen
+  // (oben/Mitte/unten je zwei) – die eigene Box steht in der linken
+  // Spalte unter dem Spieler oben links und in der unteren Reihe
+  // neben der Box unten rechts. Alle Boxen einer Spielerzahl sind
+  // gleich groß (CSS). Die Seiten-Sitze der Mittelreihe sind im
+  // Anker so versetzt, dass ihre Box-Kanten trotz der seitlichen
+  // Verankerung (translate) exakt in der Spalte der Eck-Boxen
+  // liegen. Geometrie per Layout-Test geprüft (test/layout.test.js).
   3: { 0:[22,100,'bottom'], 1:[50,0,'top'], 2:[78,100,'bottom'] },
-  4: { 0:[20,100,'bottom'], 1:[15,9,'left'], 2:[85,9,'right'], 3:[80,100,'bottom'] },
-  5: { 0:[50,100,'bottom'], 1:[14,52,'left'], 2:[24,9,'left'], 3:[76,9,'right'], 4:[83,100,'bottom'] },
-  6: { 0:[50,100,'bottom'], 1:[13,52,'left'], 2:[25,9,'left'], 3:[75,9,'right'], 4:[87,52,'right'], 5:[81,100,'bottom'] },
+  4: { 0:[20,100,'bottom'], 1:[20,0,'top'], 2:[80,0,'top'], 3:[80,100,'bottom'] },
+  5: { 0:[50,100,'bottom'], 1:[16.6,50,'left'], 2:[22,0,'top'], 3:[78,0,'top'], 4:[83.4,50,'right'] },
+  6: { 0:[19,100,'bottom'], 1:[14.8,50,'left'], 2:[19,0,'top'], 3:[81,0,'top'], 4:[85.2,50,'right'], 5:[81,100,'bottom'] },
 };
 // Ring-Positionen der Karten auf dem Tisch (Mittelpunkte, % der
 // Tischfläche) – gespielte Karten und in Runde 1 die verdeckten
@@ -5038,23 +5022,19 @@ const SEATS = {
 // untereinander noch mit den Boxen überlappen – geprüft per
 // Layout-Test (test/layout.test.js) für schmale + normale Tische.
 const RING = {
-  // Solo-Test: die eigene Karte liegt ruhig in der Tischmitte.
-  1: { 0:[50,52] },
-  // Ecken-Anordnung (Dennis): Jede gelegte Karte liegt direkt an
-  // ihrer Box zur Tischmitte hin, und alle Karten sitzen auf
-  // vergleichbarer Höhe: obere Reihe einheitlich y=31, untere Reihe
-  // einheitlich y=69–73 – keine Karte hängt mehr deutlich höher
-  // oder tiefer als die anderen (früher lagen bei 4 Spielern die
-  // Seiten-Karten bei y=73, die obere Karte aber bei y=31 und die
-  // Seiten-Boxen in der Tischmitte). Bei 5/6 Spielern bleibt die
-  // linke/rechte Mittel-Karte aus Platzgründen in der unteren Reihe
-  // (y=73/71) – der Korridor zwischen Seiten- und Eck-Box ist auf
-  // schmalen Tischen kleiner als eine Kartenhöhe. Geometrie per
-  // Layout-Test geprüft (test/layout.test.js).
+  // Karten-Raster passend zu den Boxen (Dennis): zwei gerade
+  // Karten-Reihen – die obere Reihe (y=30/31) für die Boxen der
+  // oberen Tischreihe, die untere Reihe (y=69/70) für alle übrigen
+  // Boxen. Jede Karte liegt auf der zur Tischmitte zeigenden Seite
+  // ihrer Box im immer gleichen Verhältnis: obere Box → Karte
+  // darunter, Mittel-Box → Karte darunter, untere Box → Karte
+  // darüber; innerhalb einer Reihe sind die Karten links/rechts
+  // gespiegelt. Geometrie per Layout-Test geprüft
+  // (test/layout.test.js).
   3: { 0:[30,69], 1:[50,31], 2:[70,69] },
-  4: { 0:[31,69], 1:[30,31], 2:[70,31], 3:[69,69] },
-  5: { 0:[51,69], 1:[19,73], 2:[33,31], 3:[67,31], 4:[74,69] },
-  6: { 0:[43,70], 1:[18,73], 2:[33,31], 3:[67,31], 4:[84,71], 5:[63,71] },
+  4: { 0:[30,69], 1:[30,31], 2:[70,31], 3:[70,69] },
+  5: { 0:[50,70], 1:[16,70], 2:[33,30], 3:[67,30], 4:[84,70] },
+  6: { 0:[38,70], 1:[18,70], 2:[30,30], 3:[70,30], 4:[82,70], 5:[62,70] },
 };
 function renderGame() {
   app.className = 'game'; document.body.className = '';
@@ -5224,12 +5204,6 @@ function renderGame() {
     } else if (state.rematchGone) {
       html += `<div class="end-actions"><div class="hint">Die Revanche startet ohne dich – ein Bot füllt deinen Platz.</div>
         <button class="btn slim secondary" id="again">Neues Spiel</button></div>`;
-    } else if (state.fxTest) {
-      // Effekt-Test: keine Revanche, keine Wertung – einfach neu
-      // starten oder raus ins Menü.
-      html += `<div class="end-actions"><div class="hint">🧪 Test-Spiel beendet – alle Effekte durch. Keine Wertung, keine Punkte.</div>
-        <button class="btn slim primary" id="fxtest-again">🔁 Test nochmal</button>
-        <button class="btn slim secondary" id="again">Neues Spiel</button></div>`;
     } else {
       html += `<div class="end-actions">
         ${seriesNext ? '<button class="btn slim primary" id="next-series">🏟️ Nächstes Turnierspiel</button>' : ''}
@@ -5352,13 +5326,6 @@ function bindGame() {
   const histBtn=$('#history'); if(histBtn) histBtn.onclick=showHistory;
   const emBtn=$('#emotes'); if(emBtn) emBtn.onclick=showEmotes;
   const rem=$('#rematch'); if(rem) rem.onclick=()=>requestRematch('rematch');
-  const fa=$('#fxtest-again'); if(fa) fa.onclick=async()=>{
-    // Alten Test-Tisch sauber verlassen, dann frischen Test starten.
-    const oldId=tableId, oldTok=token;
-    try { await post(`/api/tables/${oldId}/action`, { token:oldTok, type:'leave' }); } catch {}
-    clearSeat(oldId);
-    startFxTest();
-  };
   const ns=$('#next-series'); if(ns) ns.onclick=()=>requestRematch('nextSeries');
   const jr=$('#join-rematch'); if(jr) jr.onclick=()=>joinTableById(state.rematchId);
   const vy=$('#vote-yes'); if(vy) vy.onclick=()=>act({type:'rematchVote',accept:true});

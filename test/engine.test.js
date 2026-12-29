@@ -1183,13 +1183,18 @@ function scenario(hands, plays, trump='rot') {
   // am Tisch, Name bleibt innerhalb eines Spiels stabil.
   assert.ok(E.BOT_PROFILES.length >= 25, `Pool zu klein: ${E.BOT_PROFILES.length}`);
   assert.strictEqual(new Set(E.BOT_NAMES).size, E.BOT_NAMES.length, 'Pool enthält doppelte Namen');
-  for (const bp of E.BOT_PROFILES)
-    assert.ok(bp.name && bp.avatar && bp.title && bp.color, 'Bot-Profil unvollständig: ' + JSON.stringify(bp));
+  for (const bp of E.BOT_PROFILES) {
+    assert.ok(bp.name && bp.avatar && bp.color, 'Bot-Profil unvollständig: ' + JSON.stringify(bp));
+    // Keine Bot-Titel mehr (Dennis): Bots zeigen überall nur ihren
+    // reinen Namen – Titel gibt es nur für echte Spieler-Profile.
+    assert.ok(!bp.title, 'Bot-Profil hat noch einen Titel: ' + bp.name);
+  }
   const seenSets = new Set();
   for (let g = 0; g < 12; g++) {
     const t = E.createTable({ playerCount: 6, hostToken: 'h' });
     E.startGame(t, rng(7000 + g));
     const names = t.players.filter(p => p.isBot).map(p => p.name);
+    assert.ok(t.players.filter(p => p.isBot).every(p => !p.title), 'Bot am Tisch trägt einen Titel');
     assert.strictEqual(names.length, 5, '5 Bots an einem 6er-Tisch');
     assert.strictEqual(new Set(names).size, 5, 'doppelte Bot-Namen am Tisch: ' + names.join(','));
     assert.ok(names.every(n => E.BOT_NAMES.includes(n)), 'Bot-Name nicht im Pool');
@@ -1211,7 +1216,9 @@ function scenario(hands, plays, trump='rot') {
   const botNames = t.players.slice(1).map(p=>p.name);
   assert.ok(botNames.every(n => E.BOT_NAMES.includes(n)), 'Bot-Namen kommen aus dem Pool');
   assert.strictEqual(new Set(botNames).size, botNames.length, 'keine doppelten Bot-Namen am Tisch');
-  assert.ok(t.players.every(p=>p.avatar && p.title), 'alle Spieler mit Avatar/Titel');
+  assert.ok(t.players.every(p=>p.avatar), 'alle Spieler mit Avatar');
+  assert.strictEqual(t.players[0].title, 'Stichjäger', 'Profil-Titel des Gastgebers fehlt');
+  assert.ok(t.players.slice(1).every(p=>!p.title), 'Bots tragen noch Titel (nur reine Namen erlaubt)');
   assert.strictEqual(t.players[0].profileId, 'p-dennis');
   const v = E.viewFor(t, 0);
   assert.strictEqual(v.players[0].avatar, 'sonder-drache');
