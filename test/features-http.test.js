@@ -168,6 +168,28 @@ const server=require('../server');
  assert.strictEqual(board.profile.categories['bots-schatten'].games,2,'Restore: Statistik fehlt');
  const wrongId=await fetch(base+'/api/profile/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:prof,snapshot:{...snap,id:'p-anderer'}})});
  assert.strictEqual(wrongId.status,400,'Restore mit fremder ID nicht abgelehnt');
+ // Freischalt-Overlays exakt EINMAL (Dennis): Der per Snapshot
+ // wiederhergestellte Erfolg „first-win“ ist zunächst neu, nach dem
+ // Gesehen-Melden (wie im Moment des Anzeigens) nie wieder – und ein
+ // Snapshot, der den Gesehen-Status schon enthält, präsentiert den
+ // Erfolg gar nicht erst als neu.
+ const achNeu=await get('/api/achievements?profileId=p-http-1');
+ assert.ok(achNeu.newUnlocks.some(a=>a.id==='first-win'),'Wiederhergestellter Erfolg nicht als neu gemeldet');
+ const seenResp=await post('/api/profile/unlock-seen',{profile:prof,ids:['first-win']});
+ assert.ok(!seenResp.newUnlocks.some(a=>a.id==='first-win'),'Gesehen-Meldung übernimmt den Status nicht');
+ const achDanach=await get('/api/achievements?profileId=p-http-1');
+ assert.ok(!achDanach.newUnlocks.some(a=>a.id==='first-win'),'Erfolg nach dem Anzeigen erneut als neu gemeldet');
+ const prof9={...prof,id:'p-http-9',name:'Neun'};
+ const snap9={...snap,id:'p-http-9',name:'Neun',unlockSeen:['first-win']};
+ const restored9=await post('/api/profile/restore',{profile:prof9,snapshot:snap9});
+ assert.ok(restored9.snapshot.unlockSeen.includes('first-win'),'Snapshot übernimmt unlockSeen nicht');
+ const ach9=await get('/api/achievements?profileId=p-http-9');
+ assert.ok(ach9.achievements.find(a=>a.id==='first-win').unlocked,'Kontrolle: Erfolg bei p-http-9 nicht freigeschaltet');
+ assert.deepStrictEqual(ach9.newUnlocks,[],'Schon gezeigter Erfolg wird nach Wiederherstellung als neu präsentiert');
+ const prof10={...prof,id:'p-http-10',name:'Zehn'};
+ await post('/api/profile/restore',{profile:prof10,snapshot:{...snap,id:'p-http-10',name:'Zehn'}});
+ const ach10=await get('/api/achievements?profileId=p-http-10');
+ assert.ok(ach10.newUnlocks.some(a=>a.id==='first-win'),'Kontrolle: ungesehener Erfolg nicht als neu gemeldet');
  const mailLink=await post('/api/profile/link-email',{profile:prof,email:'Dennis.Fricke@mail.de'});
  assert.strictEqual(mailLink.email,'dennis.fricke@mail.de','Mail-Kopplung nicht gespeichert');
  const mailBoard=await get('/api/ranking?profileId=p-http-1');

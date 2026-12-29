@@ -188,19 +188,22 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 #toast{position:fixed;top:calc(54px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);display:flex;flex-direction:row;align-items:center;gap:10px;background:rgba(16,12,5,.95);border:1px solid #8a6d2f;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.55);z-index:50;text-align:left;padding:9px 14px;max-width:min(94vw,470px);cursor:pointer}
 #toast img{height:52px;width:auto;border-radius:8px;border:1.5px solid #e6c877}
 #toast .ttext{font-size:18px;line-height:1.25;font-weight:bold;color:#f5eeda}
-/* Freischalt-Overlay (Dennis): neue Erfolge/Belohnungen einmal groß
-   zeigen – blockiert das Spiel nicht, blendet von selbst aus. */
-#unlock-overlay{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);
-  z-index:65;width:min(92vw,400px);background:linear-gradient(#2b2008,#1a1206);border:1.5px solid #e6c877;border-radius:16px;
-  box-shadow:0 12px 34px rgba(0,0,0,.65),0 0 18px rgba(201,164,78,.35);padding:13px 15px 11px;text-align:left}
+/* Freischalt-Overlay (Dennis): neue Erfolge/Belohnungen einmal als
+   Erfolgs-Meldung zeigen – mit EINEM Tipp weg: großer „Alles klar!“-
+   Knopf in der Karte oder Tipp auf den abgedunkelten Hintergrund.
+   Blendbar auch von selbst aus (Timer), blockiert sonst nichts. */
+#unlock-overlay{position:fixed;inset:0;z-index:65;background:rgba(5,3,1,.72);display:flex;align-items:flex-start;justify-content:center;
+  padding:calc(64px + env(safe-area-inset-top,0px)) 12px 14px}
 #unlock-overlay.hidden{display:none}
+#unlock-overlay .unlock-card{width:min(92vw,400px);background:linear-gradient(#2b2008,#1a1206);border:1.5px solid #e6c877;border-radius:16px;
+  box-shadow:0 12px 34px rgba(0,0,0,.65),0 0 18px rgba(201,164,78,.35);padding:13px 15px 11px;text-align:left}
 #unlock-overlay .unlock-title{font-size:16.5px;font-weight:bold;color:#f2d98c;text-align:center;margin-bottom:8px}
 #unlock-overlay .unlock-row{display:flex;gap:10px;align-items:center;padding:5px 0;border-top:1px solid rgba(138,113,63,.4)}
 #unlock-overlay .unlock-icon{font-size:25px;flex:0 0 auto}
 #unlock-overlay .unlock-main{display:flex;flex-direction:column;min-width:0}
 #unlock-overlay .unlock-main b{color:#f5eeda;font-size:15.5px}
 #unlock-overlay .unlock-main small{color:#cfc0a0;font-size:12.5px;line-height:1.3}
-#unlock-overlay .unlock-close{display:block;margin:10px auto 2px}
+#unlock-overlay .unlock-close{display:block;width:100%;margin:12px 0 2px;min-height:48px;font-size:16.5px}
 #modal{position:fixed;inset:0;background:rgba(5,3,1,.85);z-index:60;display:flex;align-items:center;justify-content:center;padding:14px}
 .modal-box{background:#171208;border:1px solid #e6c877;border-radius:16px;padding:16px;max-width:480px;width:100%;max-height:88dvh;overflow:auto;text-align:center}
 .modal-box img.big{width:220px;border-radius:12px;border:2px solid #e6c877}

@@ -185,8 +185,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v89'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=89') && swJs.includes('/style.css?v=89'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v91'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=91') && swJs.includes('/style.css?v=91'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -1620,9 +1620,22 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
     '/api/profile/unlock-seen', 'unlock-overlay', 'unlockShownGameKey', 'data.newUnlocks || []'])
     assert.ok(appJs.includes(marker), `Freischalt-Overlay-Marker fehlt: ${marker}`);
   assert.ok(appJs.includes('Neuer Erfolg freigeschaltet!'), 'Spielende-Overlay-Titel fehlt');
-  assert.ok(appJs.includes('Das ist neu bei dir:'), 'Hauptmenü-Overlay-Titel fehlt');
-  assert.ok(css.includes('#unlock-overlay'), 'Overlay-Stil fehlt');
-  console.log('OK Client: Freischalt-Overlays am Spielende + im Hauptmenü, Gesehen-Status serverseitig');
+  assert.ok(appJs.includes('🏆 Neue Erfolge freigeschaltet!'), 'Hauptmenü-Overlay nicht als Erfolgs-Meldung gerahmt');
+  assert.ok(!appJs.includes('Das ist neu bei dir'), 'Alter Sammel-Titel noch im Client');
+  assert.ok(appJs.includes('unlock-card') && appJs.includes('e.target === el'),
+    'Overlay nicht mit einem Tipp (Knopf/Hintergrund) schließbar');
+  assert.ok(css.includes('#unlock-overlay') && css.includes('.unlock-card'), 'Overlay-Stil fehlt');
+  // Exakt EINMAL-Regel (Dennis): beide Wege laufen über dieselbe
+  // Strecke (presentUnlockItems), die Spielende-Anzeige zeigt nur die
+  // serverseitig noch ungesehenen Erfolge dieses Spiels, und der
+  // Gesehen-Status wird im Anzeigemoment gespeichert (Sitzungs-Set +
+  // lokale Warteschlange, falls der Server-POST fehlschlägt).
+  for (const marker of ['function presentUnlockItems', 'unlockShownIds', 'wiz-unlock-seen-pending',
+    '(data.newUnlocks || []).filter(a => ids.includes(a.id))'])
+    assert.ok(appJs.includes(marker), `Einmal-Anzeige-Marker fehlt: ${marker}`);
+  assert.ok(appJs.includes("presentUnlockItems(items, '🏆 Neue Erfolge freigeschaltet!')"), 'Hauptmenü-Weg nicht über presentUnlockItems');
+  assert.ok(appJs.includes("presentUnlockItems(items, '✨ Neuer Erfolg freigeschaltet!')"), 'Spielende-Weg nicht über presentUnlockItems');
+  console.log('OK Client: Freischalt-Overlays am Spielende + im Hauptmenü, Gesehen-Status serverseitig, exakt einmal');
 }
 {
   // Anleitung komplett neu verfasst (Dennis): eigene Formulierungen,

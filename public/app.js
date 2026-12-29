@@ -2196,16 +2196,31 @@ function markDailyDone(dateKey) {
 // ---------- Freischalt-Overlays (Dennis) ----------
 // Neuer Erfolg direkt am Spielende einmal groß zeigen; beim nächsten
 // Hauptmenü-Besuch zusätzlich alles Neue (Erfolge, Titel,
-// Kartenrücken) gesammelt zeigen – jeweils genau EINMAL: Der
-// Gesehen-Status liegt serverseitig im Profil (unlockSeen).
+// Kartenrücken) gesammelt zeigen – zusammen exakt EIN einziges Mal:
+// Was auf einem der beiden Wege schon gezeigt wurde, taucht auf dem
+// anderen nie wieder als „neu“ auf. Der Gesehen-Status wird im Moment
+// des Anzeigens serverseitig im Profil gespeichert (unlockSeen) und
+// zusätzlich lokal vorgemerkt, damit auch ein fehlgeschlagener
+// Server-POST, ein Hintergrund-Tipp zum Schließen, ein App-Neustart
+// oder ein Deploy nichts doppelt zeigt.
 let unlockOverlayTimer = null, unlockShownGameKey = '', unlockNewsChecked = false;
+const unlockShownIds = new Set();
+function unlockSeenPending() {
+  try { const v = JSON.parse(localStorage.getItem('wiz-unlock-seen-pending') || '[]'); return Array.isArray(v) ? v.map(String) : []; }
+  catch { return []; }
+}
+function queueUnlockSeen(ids) {
+  const pending = new Set(unlockSeenPending());
+  for (const id of ids || []) pending.add(String(id));
+  try { localStorage.setItem('wiz-unlock-seen-pending', JSON.stringify([...pending].slice(0, 100))); } catch { /* nur lokale Absicherung */ }
+}
 function showUnlockOverlay(items, title) {
   if (!items || !items.length) return;
   let el = $('#unlock-overlay');
   if (!el) { el = document.createElement('div'); el.id = 'unlock-overlay'; document.body.appendChild(el); }
-  el.innerHTML = `<div class="unlock-title">${esc(title || '🎉 Neu freigeschaltet!')}</div>`
+  el.innerHTML = `<div class="unlock-card"><div class="unlock-title">${esc(title || '🏆 Neue Erfolge freigeschaltet!')}</div>`
     + items.map(a => `<div class="unlock-row"><span class="unlock-icon">${esc(a.icon || '✨')}</span><span class="unlock-main"><b>${esc(a.name)}</b>${a.reward ? `<small>${esc(a.reward)}</small>` : ''}</span></div>`).join('')
-    + `<button type="button" class="btn slim unlock-close">Alles klar!</button>`;
+    + `<button type="button" class="btn unlock-close">Alles klar!</button></div>`;
   el.classList.remove('hidden');
   el.querySelector('.unlock-close').onclick = hideUnlockOverlay;
   el.onclick = e => { if (e.target === el) hideUnlockOverlay(); };
@@ -2218,19 +2233,42 @@ function hideUnlockOverlay() {
   clearTimeout(unlockOverlayTimer);
 }
 async function markUnlocksSeen(ids) {
-  if (!ids || !ids.length || !hasProfile()) return;
-  try { await post('/api/profile/unlock-seen', { profile: getProfile(), ids }); } catch { /* Server merkt es sich beim nächsten Mal */ }
+  // IDs lokal vormerken und an den Server melden; was der Server noch
+  // nicht bestätigt hat, bleibt in der lokalen Warteschlange und wird
+  // beim nächsten Kontakt nachgereicht – bis dahin sperrt die lokale
+  // Vormerkung jede erneute „Neu“-Anzeige auf diesem Gerät.
+  queueUnlockSeen(ids);
+  const pending = unlockSeenPending();
+  if (!pending.length || !hasProfile()) return;
+  try {
+    await post('/api/profile/unlock-seen', { profile: getProfile(), ids: pending });
+    const rest = unlockSeenPending().filter(id => !pending.includes(id));
+    try { localStorage.setItem('wiz-unlock-seen-pending', JSON.stringify(rest)); } catch { /* egal */ }
+  } catch { /* Warteschlange bleibt bestehen und wird später nachgereicht */ }
+}
+// EIN zentraler Weg für beide Overlays (Spielende + Hauptmenü):
+// Nur zeigen, was in dieser Sitzung noch nicht gezeigt wurde und
+// nicht schon als gesehen vorgemerkt ist – und im selben Moment als
+// gesehen speichern, nicht erst beim Schließen.
+function presentUnlockItems(items, title) {
+  const pending = new Set(unlockSeenPending());
+  const fresh = (items || []).filter(a => a && a.id && !unlockShownIds.has(a.id) && !pending.has(a.id));
+  if (!fresh.length) return false;
+  for (const a of fresh) unlockShownIds.add(a.id);
+  markUnlocksSeen(fresh.map(a => a.id));
+  showUnlockOverlay(fresh, title);
+  return true;
 }
 async function checkUnlockNews() {
   if (unlockNewsChecked || !hasProfile()) return;
   unlockNewsChecked = true;
   try {
+    await markUnlocksSeen([]); // offene Gesehen-Meldungen zuerst nachreichen
     const data = await api('/api/achievements?profileId=' + encodeURIComponent(getProfile().id));
     const items = data.newUnlocks || [];
     if (!items.length) return;
     if (currentScreen !== 'main') { unlockNewsChecked = false; return; } // später im Hauptmenü zeigen
-    showUnlockOverlay(items, '🎁 Das ist neu bei dir:');
-    markUnlocksSeen(items.map(a => a.id));
+    presentUnlockItems(items, '🏆 Neue Erfolge freigeschaltet!');
   } catch { unlockNewsChecked = false; }
 }
 function refreshDailyBadge() {
@@ -3613,16 +3651,19 @@ function renderGame() {
   applyReduceMotion();
   // Tages-Challenge abgeschlossen → offene-Challenge-Badge abbauen.
   if (state.daily && state.phase === 'gameEnd' && state.dailyAward) markDailyDone(state.dailyDate);
-  // Neue Erfolge direkt einmal als Overlay zeigen (Dennis) – danach
-  // serverseitig als gesehen markiert, damit es nicht wiederkommt.
+  // Neue Erfolge direkt einmal als Overlay zeigen (Dennis) – gezeigt
+  // wird nur, was der Server noch als ungesehen führt (Schnittmenge
+  // mit newUnlocks): Was das Hauptmenü-Overlay schon gezeigt hat oder
+  // was nach einem Neustart auf diesem Spielende-Bildschirm erneut
+  // ankäme, taucht hier nicht noch einmal auf.
   if (state.phase === 'gameEnd' && state.achievementAward && hasProfile()) {
     const ids = [...new Set((state.achievementAward || []).filter(a => a.seat === state.mySeat).flatMap(a => a.unlocked || []))];
     const key = tableId + ':' + ids.join(',');
     if (ids.length && unlockShownGameKey !== key) {
       unlockShownGameKey = key;
       api('/api/achievements?profileId=' + encodeURIComponent(getProfile().id)).then(data => {
-        const items = (data.achievements || []).filter(a => ids.includes(a.id));
-        if (items.length) { showUnlockOverlay(items, '✨ Neuer Erfolg freigeschaltet!'); markUnlocksSeen(ids); }
+        const items = (data.newUnlocks || []).filter(a => ids.includes(a.id));
+        presentUnlockItems(items, '✨ Neuer Erfolg freigeschaltet!');
       }).catch(() => {});
     }
   }

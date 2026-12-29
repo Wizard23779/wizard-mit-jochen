@@ -67,6 +67,25 @@ assert.strictEqual(dailyHands('x').rounds, 8);
   assert.deepStrictEqual(R.achievementsFor(store,'p1').newUnlocks, [], 'auch in achievementsFor nichts mehr neu');
   R.markUnlocksSeen(store,'p1', ['gibt-es-nicht']);
   assert.deepStrictEqual(R.newUnlocksFor(store,'p1'), [], 'fremde IDs werden nicht als gesehen übernommen');
+  // Neustart-Simulation: Store wird serialisiert und neu gelesen
+  // (Deploy/Prozess-Neustart) – Gezeigtes bleibt gezeigt.
+  const storeReloaded = JSON.parse(JSON.stringify(store));
+  assert.deepStrictEqual(R.newUnlocksFor(storeReloaded,'p1'), [], 'nach Neustart-Simulation wieder als neu gemeldet');
+  // Snapshot-Sicherung: unlockSeen steckt im Fortschritts-Snapshot und
+  // eine Wiederherstellung lässt Gezeigtes nicht wieder auferstehen.
+  const snap = R.progressSnapshotOf(storeReloaded.players.p1);
+  assert.ok(Array.isArray(snap.unlockSeen) && snap.unlockSeen.includes('exact-10'), 'unlockSeen fehlt im Snapshot');
+  const store2 = R.emptyStore();
+  R.upsertProfile(store2, { id:'p1', name:'Dennis' });
+  store2.players.p1.achievements = { ...storeReloaded.players.p1.achievements };
+  assert.ok(R.newUnlocksFor(store2,'p1').length >= 2, 'Kontrolle: ohne Gesehen-Status wären die Erfolge neu');
+  R.mergeProgressSnapshot(store2, snap);
+  assert.deepStrictEqual(R.newUnlocksFor(store2,'p1'), [], 'nach Snapshot-Wiederherstellung wieder als neu gemeldet');
+  // Umgekehrt: Ein Snapshot OHNE Gesehen-Status darf einen vorhandenen
+  // serverseitigen Gesehen-Status nicht löschen.
+  const snapOhneSeen = { ...snap }; delete snapOhneSeen.unlockSeen;
+  R.mergeProgressSnapshot(storeReloaded, snapOhneSeen);
+  assert.deepStrictEqual(R.newUnlocksFor(storeReloaded,'p1'), [], 'Snapshot ohne unlockSeen löscht den Gesehen-Status');
   R.upsertProfile(store,{id:'p2',name:'Sophia'});
   // Freundschaft nur mit Annahme: „add“ schickt erst eine Anfrage.
   assert.strictEqual(R.setFriend(store,'p1','p2',true), true);

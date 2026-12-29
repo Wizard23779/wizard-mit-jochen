@@ -409,6 +409,11 @@ function progressSnapshotOf(prof) {
       bestPlace: Number.isFinite(prof.ladder.bestPlace) ? prof.ladder.bestPlace : null },
     categories: snapshotCategories(prof.categories),
     achievements,
+    // Gesehen-Status der Freischalt-Overlays mit ins Backup nehmen,
+    // sonst kämen schon gezeigte Erfolge nach einer Wiederherstellung
+    // als „neu“ zurück (Dennis: jede Freischaltung nur EINMAL zeigen).
+    unlockSeen: (Array.isArray(prof.unlockSeen) ? prof.unlockSeen : [])
+      .map(String).filter(x => ACHIEVEMENTS.some(a => a.id === x)).slice(0, 100),
     counters: { exactRounds: snapNum((prof.counters || {}).exactRounds, SNAPSHOT_CAPS.count), exactCountedGames } };
 }
 function mergeProgressSnapshot(store, snapshot) {
@@ -450,6 +455,16 @@ function mergeProgressSnapshot(store, snapshot) {
     if (!ACHIEVEMENTS.some(a => a.id === aid)) continue;
     const when = snapNum(at, 1e15) || Date.now();
     if (!prof.achievements[aid] || when < prof.achievements[aid]) prof.achievements[aid] = when;
+  }
+  // Freischalt-Gesehen: Union – was irgendwo schon als Overlay gezeigt
+  // wurde, wird nach einer Wiederherstellung nie wieder als neu gezeigt.
+  if (Array.isArray(snapshot.unlockSeen)) {
+    const seen = new Set(Array.isArray(prof.unlockSeen) ? prof.unlockSeen.map(String) : []);
+    for (const x of snapshot.unlockSeen) {
+      const aid = String(x);
+      if (ACHIEVEMENTS.some(a => a.id === aid)) seen.add(aid);
+    }
+    prof.unlockSeen = [...seen].slice(0, 100);
   }
   // Genaue Ansagen: Zähler max, gezählte Spiele Union (Doppelzählungsschutz).
   prof.counters = prof.counters || {};
