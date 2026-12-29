@@ -150,7 +150,7 @@ console.log('OK Client: Animations-Übergänge mit Richtung + Reduced-Motion');
 for (const marker of ['musik-dunkel.ogg', 'musik-dunkel.mp3', 'function unlockAudio',
   'function applyAudioOptions', 'function observeAudioState', 'function sfxCard',
   'function sfxFlip', 'function sfxShuffle', 'function sfxCollect', 'function sfxClick',
-  'SPECIAL_SFX', 'Dunkle Hintergrundmusik', 'Karten- und Effekt-Geräusche',
+  'SPECIAL_SFX', 'Karten- und Effekt-Geräusche',
   'Musik-Lautstärke', 'Geräusche-Lautstärke', 'opt-music', 'opt-music-volume',
   'opt-sfx', 'opt-sfx-volume', 'wiz-music', 'wiz-music-volume', 'wiz-sfx',
   'wiz-sfx-volume', "musicVolume: vol('wiz-music-volume', 30)",
@@ -172,21 +172,26 @@ assert.ok(mp3.size > 100000 && mp3.size < 3 * 1024 * 1024, 'Musik-MP3 Größe un
 const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
 assert.ok(swJs.includes('/musik-dunkel.ogg'), 'Musik nicht im SW-Cache');
 console.log('OK Client: Musik-Loop, Karten-/Sonderkarten-/Klick-Geräusche, Audio-Optionen');
+// Musik-Zusatztext unter dem Musik-Schalter ist entfernt (Dennis) –
+// Schalter + Lautstärke-Regler bleiben.
+assert.ok(!appJs.includes('komplett Stille, auch im Intro'), 'Musik-Zusatztext ist noch vorhanden');
+assert.ok(!appJs.includes('Dunkle Hintergrundmusik (Intro + Menü)'), 'Musik-Zusatztext ist noch vorhanden');
+console.log('OK Client: Musik-Zusatztext entfernt, Schalter + Regler bleiben');
 
 // Intro-Musik: eigenes Stück, erster Tap startet sie im Intro, nächster
 // Tap crossfadet in die Menü-Musik; Optionen gelten für beide.
 for (const marker of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3', 'function ensureIntroMusic',
   'function startIntroMusic', 'function tryIntroAutoplay', 'function crossfadeToMenuMusic',
   'introState', 'introSuppressDismiss', 'Nochmal tippen fürs Hauptmenü',
-  'Dunkle Hintergrundmusik (Intro + Menü)', "introEl.loop = false"])
+  "introEl.loop = false"])
   assert.ok(appJs.includes(marker), `Intro-Musik-Marker fehlt: ${marker}`);
 for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   const st = fs.statSync(path.join(__dirname, '..', 'public', f));
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v102'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=102') && swJs.includes('/style.css?v=102'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v103'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=103') && swJs.includes('/style.css?v=103'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);

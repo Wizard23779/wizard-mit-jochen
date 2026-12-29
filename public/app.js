@@ -1371,6 +1371,14 @@ function fxGlow(x, y, color, big) {
   const g = fxEl('fx-glow' + (big ? ' big' : ''), x, y, { '--c': color });
   fxLater(() => g.remove(), 2100);
 }
+// Streu-Faktor der Effekt-Rezepte um die Tisch-Karte (wird in
+// playCardFx auf 2.0 gesetzt und danach auf 1 zurückgestellt).
+// WICHTIG: Diese Deklaration darf NICHT wieder verloren gehen –
+// app.js läuft im Strict Mode, und ohne sie wirft jede Zuweisung
+// einen ReferenceError, der ALLE Karten-Effekte lautlos killt
+// (genau so in v102 passiert: Deklaration fiel dem Spotlight-
+// Rauswurf zum Opfer, Effekte + Effekt-Sounds waren tot).
+let fxSpread = 1;
 // ----- Karten-Rahmen direkt am Tisch -----
 // Die Show-Effekte, die früher die große Spotlight-Karte selbst
 // betrafen (Abdunkeln, Gleiß-Rahmen, Kalt-Rahmen, Geister-Fade,
@@ -4027,7 +4035,6 @@ function optionsMenu() {
       </select>
       <label class="chk plusminus-row music-option ${o.music?'':'music-off'}"><input type="checkbox" id="opt-music" ${o.music?'checked':''}>
         <span id="opt-music-state">${o.music ? '🔊 Musik: An' : '🔇 Musik: Aus'}</span></label>
-      <div class="hint">Dunkle Hintergrundmusik (Intro + Menü) – auf „Aus“ ist komplett Stille, auch im Intro.</div>
       <label>Musik-Lautstärke <span id="opt-music-vol-label">${o.musicVolume}%</span></label>
       <input type="range" id="opt-music-volume" min="0" max="100" step="5" value="${o.musicVolume}">
       <label class="chk plusminus-row"><input type="checkbox" id="opt-sfx" ${o.sfx?'checked':''}>
@@ -4900,10 +4907,17 @@ function statusText() {
 const SEATS = {
   // Solo-Test (fxTest): nur die eigene Box unten – sonst niemand.
   1: { 0:[50,100,'bottom'] },
-  3: { 0:[50,100,'bottom'], 1:[16,14,'left'], 2:[84,14,'right'] },
-  4: { 0:[50,100,'bottom'], 1:[15,50,'left'], 2:[50,0,'top'], 3:[85,50,'right'] },
-  5: { 0:[50,100,'bottom'], 1:[14,52,'left'], 2:[26,0,'top'], 3:[74,0,'top'], 4:[86,52,'right'] },
-  6: { 0:[50,100,'bottom'], 1:[13,53,'left'], 2:[17,0,'top'], 3:[50,0,'top'], 4:[83,0,'top'], 5:[87,53,'right'] },
+  // Ecken-Anordnung (Dennis): Sitze gleichmäßig und symmetrisch
+  // verteilt, betont in den Ecken – 3 Spieler: oben + unten zwei
+  // Ecken; 4 Spieler: vier Ecken; 5 Spieler: unten zwei (eigene Box
+  // Mitte + Ecke rechts), links, oben zwei Ecken; 6 Spieler: oben
+  // zwei, rechts, unten zwei, links. Wo es oben eng wird, sind die
+  // Boxen etwas schmaler (CSS: 5er-Unten-Boxen 116 px, 6er-Boxen
+  // 108 px). Geometrie per Layout-Test geprüft (test/layout.test.js).
+  3: { 0:[22,100,'bottom'], 1:[50,0,'top'], 2:[78,100,'bottom'] },
+  4: { 0:[20,100,'bottom'], 1:[15,9,'left'], 2:[85,9,'right'], 3:[80,100,'bottom'] },
+  5: { 0:[50,100,'bottom'], 1:[14,52,'left'], 2:[24,9,'left'], 3:[76,9,'right'], 4:[83,100,'bottom'] },
+  6: { 0:[50,100,'bottom'], 1:[13,52,'left'], 2:[25,9,'left'], 3:[75,9,'right'], 4:[87,52,'right'], 5:[81,100,'bottom'] },
 };
 // Ring-Positionen der Karten auf dem Tisch (Mittelpunkte, % der
 // Tischfläche) – gespielte Karten und in Runde 1 die verdeckten
@@ -4913,18 +4927,21 @@ const SEATS = {
 const RING = {
   // Solo-Test: die eigene Karte liegt ruhig in der Tischmitte.
   1: { 0:[50,52] },
-  3: { 0:[50,69], 1:[30,38], 2:[70,38] },
-  // 4 Spieler (Dennis): Seiten-Karten lagen früher OBEN bei y=32 –
-  // in einer Reihe mit der Karte des Gegenübers und ÜBER den Seiten-
-  // Boxen, während die Karte oben UNTER ihrer Box lag. Das wirkte
-  // kreuz und quer. Jetzt gilt für ALLE Sitze dasselbe Schema wie
-  // bei 5/6 Spielern: Die Karte liegt immer auf der zur Tischmitte
-  // zeigenden Seite ihrer Box (Seiten-Karten unterhalb der Box bei
-  // y=73, obere Karte unter der oberen Box, eigene Karte über der
-  // eigenen Box) – eindeutig zuordenbar.
-  4: { 0:[50,69], 1:[17,73], 2:[50,31], 3:[83,73] },
-  5: { 0:[50,70], 1:[19,73], 2:[31,30], 3:[69,30], 4:[81,73] },
-  6: { 0:[50,71], 1:[18,73], 2:[19,29], 3:[50,29], 4:[81,29], 5:[82,73] },
+  // Ecken-Anordnung (Dennis): Jede gelegte Karte liegt direkt an
+  // ihrer Box zur Tischmitte hin, und alle Karten sitzen auf
+  // vergleichbarer Höhe: obere Reihe einheitlich y=31, untere Reihe
+  // einheitlich y=69–73 – keine Karte hängt mehr deutlich höher
+  // oder tiefer als die anderen (früher lagen bei 4 Spielern die
+  // Seiten-Karten bei y=73, die obere Karte aber bei y=31 und die
+  // Seiten-Boxen in der Tischmitte). Bei 5/6 Spielern bleibt die
+  // linke/rechte Mittel-Karte aus Platzgründen in der unteren Reihe
+  // (y=73/71) – der Korridor zwischen Seiten- und Eck-Box ist auf
+  // schmalen Tischen kleiner als eine Kartenhöhe. Geometrie per
+  // Layout-Test geprüft (test/layout.test.js).
+  3: { 0:[30,69], 1:[50,31], 2:[70,69] },
+  4: { 0:[31,69], 1:[30,31], 2:[70,31], 3:[69,69] },
+  5: { 0:[51,69], 1:[19,73], 2:[33,31], 3:[67,31], 4:[74,69] },
+  6: { 0:[43,70], 1:[18,73], 2:[33,31], 3:[67,31], 4:[84,71], 5:[63,71] },
 };
 function renderGame() {
   app.className = 'game'; document.body.className = '';
@@ -5363,7 +5380,7 @@ function cardZoom(id, why, owner, choiceSuit, derivedSuit) {
     ${choiceSuit && SUIT_LABEL[choiceSuit] ? `<p class="card-owner">Gewählte Farbe: ${SUIT_LABEL[choiceSuit]}</p>` : ''}
     ${derivedSuit && SUIT_LABEL[derivedSuit] ? `<p class="card-owner">Zählt als ${c.value} in: ${SUIT_LABEL[derivedSuit]}</p>` : ''}
     ${derivedSuit === 'none' ? '<p class="card-owner">Noch keine Farbe – die erste Zahlenkarte legt fest, als welche Farbe diese Karte zählt.</p>' : ''}
-    ${owner?`<p class="card-owner">${esc(owner)}</p>`:''}
+    ${owner?`<p class="card-owner">${softHyphenHtml(owner)}</p>`:''}
     ${why?`<p class="card-why">${esc(why)}</p>`:''}
     ${special
       ? `<button type="button" class="btn secondary" id="special-rule-btn">Spezialregel</button>

@@ -34,12 +34,13 @@ const TIERS = [
   { name: 'Kurz', w: { 3: cardWidth('.table-card img', mediaCss), 4: cardWidth('.table.players-4 .table-card img', mediaCss), 5: cardWidth('.table.players-5 .table-card img', mediaCss), 6: cardWidth('.table.players-6 .table-card img', mediaCss) } },
 ];
 const CARD_RATIO = 1424 / 1024; // Kartenbild H/B
-const SEAT_W = { 3: 148, 4: 148, 5: 140, 6: 118 };   // .seat-Breiten je Spielerzahl
+const SEAT_W = { 3: 148, 4: 148, 5: 140, 6: 108 };   // .seat-Breiten je Spielerzahl
+const SEAT_W_SIDE = { 5: { bottom: 116 } };          // 5er-Unten-Boxen schmaler (CSS .side-bottom)
 const BADGE_H = { top: 66, side: 60, bottom: 66 };    // Worst Case inkl. Chips + 2-zeiligem Namen
 
 function badgeRect(n, seatDef, W, H) {
   const [xp, yp, side] = seatDef;
-  const sw = SEAT_W[n];
+  const sw = (SEAT_W_SIDE[n] && SEAT_W_SIDE[n][side]) || SEAT_W[n];
   const bw = (n === 4 && (side === 'left' || side === 'right')) ? 124 : sw; // 4er-Seitenboxen schmaler
   const cx = xp / 100 * W, cy = yp / 100 * H;
   let x;
@@ -97,6 +98,24 @@ console.log(`OK Layout: keine Überlappungen Boxen/Karten/Pott bei 3–6 Spieler
 for (const tier of TIERS) for (let n = 3; n <= 6; n++)
   assert.ok(tier.w[n] >= 66, `Karte bei ${n} Spielern zu klein: ${tier.w[n]} px (${tier.name})`);
 console.log('OK Layout: Kartengrößen ' + TIERS.map(t => `${t.name} 3P:${t.w[3]}/4P:${t.w[4]}/5P:${t.w[5]}/6P:${t.w[6]} px`).join(' · '));
+
+// Gleichmäßige Karten-Höhen (Dennis): obere Reihe einheitlich auf
+// y=31, untere Reihe einheitlich im Band 69–73 – keine gelegte
+// Karte sitzt deutlich höher oder tiefer als die anderen.
+for (let n = 3; n <= 6; n++) {
+  const ys = Object.values(RING[n]).map(p => p[1]);
+  assert.ok(ys.some(y => y === 31), `${n} Spieler: keine Karte in der oberen Reihe (y=31)`);
+  for (const y of ys)
+    assert.ok(y === 31 || (y >= 69 && y <= 73), `${n} Spieler: Karten-Höhe ${y} außerhalb der Reihen (31 / 69–73)`);
+}
+// 4 Spieler: perfektes Rechteck – obere Karten gleich hoch, untere
+// gleich hoch, links/rechts gespiegelt.
+{
+  const r = RING[4];
+  assert.ok(r[1][1] === r[2][1] && r[0][1] === r[3][1], '4 Spieler: Karten-Reihen nicht gleich hoch');
+  assert.ok(r[1][0] + r[2][0] === 100 && r[0][0] + r[3][0] === 100, '4 Spieler: Karten nicht gespiegelt');
+}
+console.log('OK Layout: Karten-Höhen gleichmäßig (obere Reihe y=31, untere Reihe y=69–73, 4er-Rechteck gespiegelt)');
 
 // Zuordnungs-Schema (Dennis, 4 Spieler): Jede gespielte Karte liegt
 // für JEDEN Sitz auf der zur Tischmitte zeigenden Seite ihrer Box –
