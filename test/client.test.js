@@ -185,8 +185,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v101'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=101') && swJs.includes('/style.css?v=101'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v102'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=102') && swJs.includes('/style.css?v=102'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -1064,6 +1064,51 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   console.log('OK Client: Schlankes Hauptmenü – Rangliste als Leisten-Symbol, Regeln in den Optionen oben');
 }
 
+// Silbentrennung (Dennis, mit Screenshot): Lange Titel/Namen wurden
+// mitten im Wort zerhackt („Farbwechsel / er Garrick“). Jetzt:
+// Trennung zuerst an Wortgrenzen, dann an WORTFUGEN (Farb|wechsler,
+// Schatten|wanderer, Phönix|reiterin, Mond|jäger), erst dann an
+// Silbengrenzen – per Soft Hyphens + CSS hyphens: manual, kein
+// overflow-wrap:anywhere mehr auf den Namenszeilen.
+{
+  const fugSrc = appJs.match(/const NAME_FUGEN[\s\S]*?function softHyphenHtml[\s\S]*?\n\}/);
+  assert.ok(fugSrc, 'Silbentrennung: Funktionen nicht gefunden (NAME_FUGEN/softHyphenHtml)');
+  const fctx = { esc: (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;') };
+  vm.runInNewContext(fugSrc[0] + '; this.shy = softHyphenHtml;', fctx);
+  const shy = fctx.shy;
+  assert.strictEqual(shy('Farbwechsler'), 'Farb&shy;wec&shy;hsler',
+    'Farbwechsler: erste Trennstelle muss die Wortfuge Farb|wechsler sein');
+  assert.strictEqual(shy('Schattenwanderer'), 'Schat&shy;ten&shy;wan&shy;derer',
+    'Schattenwanderer: Fuge Schatten|wanderer hat Vorrang, dann geschlossene Silben');
+  assert.strictEqual(shy('Phönixreiterin'), 'Phönix&shy;rei&shy;terin',
+    'Phönixreiterin: Fuge Phönix|reiterin, dann Silben');
+  assert.strictEqual(shy('Mondjäger'), 'Mond&shy;jäger',
+    'Mondjäger: Fuge Mond|jäger, dann Silben');
+  assert.ok(shy('Farbwechsler Garrick').startsWith('Farb&shy;wec&shy;hsler Gar&shy;rick'),
+    'Zwei Wörter: Trennung je Wort, Wortgrenze bleibt Leerzeichen');
+  const cssH = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
+  for (const sel of ['.player .pname{', '.bname-text{', '.friend-name .player-name{', '.profile-name{'])
+    assert.ok([...cssH.matchAll(new RegExp(sel.replace(/[.{]/g, '\\$&') + '[^}]*}', 'g'))]
+      .some(m => m[0].includes('hyphens:manual')),
+      `Namenszeile ohne hyphens:manual: ${sel}`);
+  console.log('OK Client: Namen/Titel trennen an Wortfugen + Silben (Soft Hyphens), kein Zerhacken mehr');
+}
+
+// Große Effekte (Dennis): Dieb, Klingentänzer und Doppelgänger waren
+// zu klein/kaum sichtbar – jetzt deutlich größer und präsenter,
+// weit über die Tisch-Karte hinaus. Alle anderen Effekte unverändert.
+{
+  for (const marker of ["'fx-mini-card trail big'", "'fx-glint big'", "'fx-darkpull'",
+    "'fx-slash big'", "'fx-ghost big '", "'fx-seam big'"])
+    assert.ok(appJs.includes(marker), `Große Effekte: Marker fehlt: ${marker}`);
+  const cssB = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
+  for (const marker of ['.fx-mini-card.big', '@keyframes fxSwapBackBig', '.fx-darkpull{', '@keyframes fxDarkPull',
+    '.fx-glint.big{', '.fx-slash.big{', '.fx-ghost.big', '@keyframes fxGhostLBig', '@keyframes fxGhostRBig',
+    '.fx-seam.big{', 'outline:3px solid #eed493'])
+    assert.ok(cssB.includes(marker), `Große Effekte: CSS fehlt: ${marker}`);
+  console.log('OK Client: Dieb/Klingentänzer/Doppelgänger-Effekte deutlich größer und präsenter');
+}
+
 // Lobby-Kachel (Dennis): Der Titel „Schattenwanderer“ lief rechts aus
 // der Spielerkarte („erer“ draußen). Die Kachel nutzt jetzt dieselbe
 // Stufen-Schrift wie die Tisch-Badges (badgeNameClass) plus die
@@ -1084,9 +1129,32 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
     assert.ok(css.includes(rule), `Lobby-Kachel-CSS fehlt: ${rule}`);
   assert.ok(/\.player\{[^}]*overflow:hidden/.test(css),
     'Lobby-Kachel ohne overflow:hidden als letzte Sicherung');
-  assert.ok(/\.player \.pname\{[^}]*overflow-wrap:anywhere/.test(css),
-    'Lobby-Namenszeile ohne overflow-wrap:anywhere');
+  assert.ok(/\.player \.pname\{[^}]*hyphens:manual/.test(css),
+    'Lobby-Namenszeile ohne hyphens:manual (Silbentrennung)');
+  assert.ok(!/\.player \.pname\{[^}]*overflow-wrap:anywhere/.test(css),
+    'Lobby-Namenszeile zerhackt noch mit overflow-wrap:anywhere');
   console.log('OK Client: Lobby-Kachel hält lange Titel/Namen im Rahmen (Stufen-Schrift + Umbruch)');
+}
+
+// Erststart-Abfrage (Dennis): Ohne Profil kommt beim ersten
+// „Spiel erstellen“ die Abfrage „Profil erstellen oder als Gast
+// fortfahren?“ (Profil → Profil-Erstellen-Menü, Gast → normal ins
+// Erstellen-Menü mit Gast-Namen-Feld). Die Wahl wird gemerkt, mit
+// Profil erscheint die Abfrage nie. Reset Epoche 3 setzt auch die
+// Erststart-Merker zurück (Tutorial-Frage + diese Abfrage), damit
+// der komplette Erststart-Ablauf wie bei einem neuen Spieler läuft.
+{
+  for (const marker of ['wiz-profile-choice-asked', 'id="first-create-profile"',
+    'id="first-create-guest"', 'Profil oder Gast?', 'Als Gast fortfahren'])
+    assert.ok(appJs.includes(marker), `Erststart-Abfrage: Marker fehlt: ${marker}`);
+  const gate = appJs.slice(appJs.indexOf('function portalToSetup'), appJs.indexOf('function portalToJoin'));
+  assert.ok(gate.includes('if (!hasProfile())'), 'Erststart-Abfrage greift auch MIT Profil');
+  assert.ok(gate.indexOf('hasProfile()') < gate.indexOf('portalBurn(btn, setupMenu)'),
+    'Erststart-Abfrage steht nicht VOR dem Weg ins Erstellen-Menü');
+  assert.ok(gate.includes('profileEditMenu(true)'), 'Erststart-Abfrage: Profil-Weg führt nicht ins Erstellen-Menü');
+  assert.ok(appJs.includes("'wiz-tutorial-asked', 'wiz-profile-choice-asked'"),
+    'Reset (Epoche 3): Erststart-Merker werden beim Identitäts-Wipe nicht zurückgesetzt');
+  console.log('OK Client: Erststart-Abfrage Profil-oder-Gast beim ersten Erstellen (einmalig, nicht mit Profil)');
 }
 
 // Zug-Uhr 90 s + Kick-Abstimmung + Verbindungsabbruch (Dennis):
@@ -1126,47 +1194,82 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
 }
 
 // Effekt-Animationen (Dennis, Präzisierung): KRASS und KINOREIF im
-// düsteren Stil der Kartenkunst – Drachen-Schatten über der Szene
-// (Weltenfresser), gleißender Realitätsriss mit Partikel-Sog, dunkle
-// realistische Flammen beim Roten Magier (KEINE Feuerbälle), Wasser/
-// Wald/Sand-Licht bei den anderen Magiern. Technik: Canvas-Partikel-
-// Engine + wenige DOM-Elemente, per Tipp überspringbar, und bei
-// „Animationen reduzieren“ (motionReduced) startet kein Effekt.
-// Ergänzung: Die gespielte Karte kommt GROSS in die Bildschirmmitte
-// (fxSpotlight/.fx-bigcard), die Partikel laufen um die große Karte
-// (fxSpread weitet die Rezepte aus); ohne Effekte (Reduzieren) gibt
-// es auch keine Großdarstellung.
+// düsteren Stil der Kartenkunst – Weltenfresser als kosmische
+// Endzeit (Weltraum-Schwarz, gleißender Lichtbruch, dunkle
+// Blitzwolken, fliegende Gesteinsbrocken/Asteroiden), gleißender
+// Realitätsriss mit Partikel-Sog, dunkle realistische Flammen beim
+// Roten Magier (KEINE Feuerbälle), Wasser/Wald/Sand-Licht bei den
+// anderen Magiern. Technik: Canvas-Partikel-Engine + wenige DOM-
+// Elemente, per Tipp überspringbar, und bei „Animationen
+// reduzieren“ (motionReduced) startet kein Effekt.
+// Richtungswechsel (Dennis): Die Groß-Karten-Darstellung
+// (fxSpotlight) ist wieder ENTFERNT – die Effekte laufen direkt am
+// Tisch an der normal großen gespielten Karte (fxAnchor +
+// fxTableClass), mit großzügiger Effekt-Wucht um die Karte
+// (fxSpread 2.0). Effekt-Sounds (SPECIAL_SFX/fxSfxZauberer) laufen
+// synchron über das Sound-System und sind bei „Animationen
+// reduzieren“ ebenfalls stumm.
 {
   for (const marker of ['function playCardFx(', 'function observeFxState(', 'function suckTrickCards(',
     'function ensureFxCanvas(', 'function fxFlames(', 'function fxSuction(', 'function fxWispAt(',
-    'function fxSpotlight(', 'function fxBigCardSize(', 'function fxHeroClass(', 'fx-bigcard', 'fx-spot-dim', 'fxSpread = 3.1',
+    'function fxTableClass(', 'fxAnchor(cardId)', 'fxSpread = 2.0',
     'fx-shadow-dragon', 'fx-rift', 'fx-glare', 'fx-trump-pulse', 'SUIT_FX_COLORS', "case 'farbwechsel'",
     "case 'werwolf'", "c.kind === 'zauberer'", 'if (motionReduced() || !cardId) return;',
     // Angleichung an die freigegebene Effekt-Show (v100): Dieb mit
     // vorbeigleitender Karte + Gold-Glint, Klingentänzer mit genau
-    // zwei Stahlblitzen, Runenkreis, Bodenrisse, Halo, Netz/Spinne.
-    'fx-glint', 'fx-mini-card', 'fx-runecircle', 'fx-cracks', 'fx-halo', 'fx-web', 'fx-spider',
-    'fx-hero-dim', 'fx-hero-gleam', 'fx-hero-cold', 'fx-hero-winner', "'-21deg'", "'17deg'"])
+    // zwei Stahlblitzen, Runenkreis, Halo, Netz/Spinne.
+    'fx-glint', 'fx-mini-card', 'fx-runecircle', 'fx-halo', 'fx-web', 'fx-spider',
+    // Weltenfresser NEU (v102): kosmische Endzeit statt Drachen-
+    // Glut – Weltraum-Schwarz, gleißender Lichtbruch (berstender
+    // Stern) mit Lens-Flare, dunkle Blitzwolken mit je einem Blitz.
+    'fx-stormcloud', 'fx-bolt', 'fx-starbreak', 'fx-flare', 'function fxStars(',
+    'fx-t-dim', 'fx-t-gleam', 'fx-t-cold', 'fx-t-winner',
+    // Weltenfresser mit Wucht: Gesteinsbrocken/Asteroiden + Ströme.
+    "'rock'", 'function fxDebrisStorm(',
+    // Effekt-Sounds: Farb-Magier + Knistern, Reduced-Motion-Gate.
+    'function fxSfxZauberer(', 'function sfxCrackle(', "'-21deg'", "'17deg'"])
     assert.ok(appJs.includes(marker), `Effekt-Animationen: Marker fehlt: ${marker}`);
   // Keine verspielte Comic-Ästhetik mehr: Feuerball- und Maul-Elemente
   // der alten Fassung dürfen nicht zurückkommen.
   for (const banned of ['fx-fireball', 'fx-maw'])
     assert.ok(!appJs.includes(banned), `Effekt-Animationen: alte Comic-Klasse noch da: ${banned}`);
+  // Spotlight/Großdarstellung darf nicht zurückkommen (Dennis:
+  // „Mach das wieder wie früher – nur den Punkt mit der Karte groß
+  // werden lassen weg“).
+  for (const bannedSpot of ['fxSpotlight', 'fx-bigcard', 'fx-spot-dim', 'fxHeroClass', 'fxBigCardSize'])
+    assert.ok(!appJs.includes(bannedSpot), `Effekt-Animationen: Spotlight-Rest noch da: ${bannedSpot}`);
+  // Alter Weltenfresser darf nicht zurückkommen: Die Glut-Partikel
+  // und die glühenden Bodenrisse sind aus dem Drachen-Effekt raus
+  // (die Bodenriss-Klasse selbst ist komplett entfernt).
+  {
+    const i0 = appJs.indexOf("case 'drache':");
+    const i1 = appJs.indexOf("case 'bombe':", i0);
+    const dracheBlock = appJs.slice(i0, i1);
+    assert.ok(i0 > 0 && i1 > i0, 'Weltenfresser: Effekt-Block nicht gefunden');
+    for (const gone of ['fxEmbers(', 'fx-cracks'])
+      assert.ok(!dracheBlock.includes(gone), `Weltenfresser: alter Effekt-Rest noch da: ${gone}`);
+  }
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
   for (const marker of ['#fx-layer{', '#fx-canvas{', '.fx-shadow-dragon{', '@keyframes fxDragonPass',
     '.fx-rift{', '@keyframes fxRift', '.fx-glare{', '@keyframes fxGlare', '.fx-storm{', '.fx-sucked', '@keyframes fxSuck',
-    '.fx-bigcard{', '@keyframes fxBigCard', '.fx-spot-dim{', '@keyframes fxSpotDim',
-    'width:min(78vw,47vh,350px)',
     '.fx-glint{', '@keyframes fxGlint', '.fx-mini-card', '@keyframes fxSwapBack',
-    '.fx-runecircle{', '@keyframes fxRune', '.fx-cracks{', '.fx-halo{', '@keyframes fxHalo',
+    '.fx-runecircle{', '@keyframes fxRune', '.fx-halo{', '@keyframes fxHalo',
     '.fx-web{', '.fx-spider{', '.fx-crown{', '.fx-washout{', '.fx-washin{', '.fx-prism',
     '.fx-seam{', '.fx-bloodvig{', '.fx-firelight{', '.fx-shaft{', '.fx-wave', '.fx-vine',
-    '.fx-cloudband', '.fx-eyes', '.fx-treeline', '.fx-hero-dim', '.fx-hero-gleam', '.fx-hero-cold',
-    '.fx-hero-winner', '.fx-hero-ghost', '.fx-hero-shift', '.fx-hero-tilt', '@keyframes fxBigCardTilt'])
+    '.fx-cloudband', '.fx-eyes', '.fx-treeline', '.fx-t-dim', '.fx-t-gleam', '.fx-t-cold',
+    '.fx-t-winner', '.fx-t-ghost', '.fx-t-shift', '.fx-t-tilt', '@keyframes fxCardTilt',
+    // Weltenfresser NEU (v102): Blitzwolken mit Blitz + Wolken-
+    // Flackern, Lichtbruch und Lens-Flare.
+    '.fx-stormcloud{', '.fx-bolt', '@keyframes fxBoltFlash', '@keyframes fxCloudFlashA',
+    '.fx-starbreak{', '@keyframes fxStarBreak', '.fx-flare{', '@keyframes fxFlare'])
     assert.ok(css.includes(marker), `Effekt-Animationen: CSS fehlt: ${marker}`);
+  for (const bannedCss of ['.fx-cracks{', '@keyframes fxCracks'])
+    assert.ok(!css.includes(bannedCss), `Weltenfresser: alte Bodenrisse noch im CSS: ${bannedCss}`);
+  for (const bannedSpotCss of ['.fx-bigcard', '.fx-spot-dim', '.fx-hero-'])
+    assert.ok(!css.includes(bannedSpotCss), `Effekt-Animationen: Spotlight-CSS noch da: ${bannedSpotCss}`);
   for (const banned of ['.fx-fireball{', '.fx-maw{', '.fx-vortex{'])
     assert.ok(!css.includes(banned), `Effekt-Animationen: alte Comic-Klasse noch im CSS: ${banned}`);
-  console.log('OK Client: Kinoreife Effekt-Animationen für Sonderkarten und Magier verdrahtet (inkl. Großdarstellung und Reduzieren-Option)');
+  console.log('OK Client: Kinoreife Effekt-Animationen für Sonderkarten und Magier verdrahtet (inkl. Tisch-Darstellung, Asteroiden und Reduzieren-Option)');
 }
 
 // Effekt-Test-Spiel (Dennis): kleiner Button „Test-Spiel“ unter
@@ -1625,14 +1728,16 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
     return m[0];
   };
   const escLine = appJs.match(/const esc = .*/)[0];
+  const fugenLine = appJs.match(/const NAME_FUGEN = \{[\s\S]*?\};/)[0];
   const ctx = { knownOpenGames: [], lastUnreadDm: { total:0, byFriend:{} } };
   vm.runInNewContext([
-    escLine,
+    escLine, fugenLine,
     'function avatarHtml() { return "<span class=\\"avatar\\"></span>"; }',
     'function leagueBadge() { return ""; }',
     'function openGameFor() { return null; }',
     'function dmBadgeFor() { return ""; }',
-    grabFn('displayName'), grabFn('nameSpanHtml'), grabFn('friendButtons'),
+    grabFn('displayName'), grabFn('softHyphenHtml'), grabFn('nameWordParts'),
+    grabFn('nameSyllableParts'), grabFn('nameSpanHtml'), grabFn('friendButtons'),
     grabFn('friendRequestsHtml'), grabFn('socialFriendRow'),
     '; this.friendButtons = friendButtons; this.friendRequestsHtml = friendRequestsHtml;',
     'this.socialFriendRow = socialFriendRow; this.nameSpanHtml = nameSpanHtml;'
@@ -1696,7 +1801,7 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   const longHtml = ctx.nameSpanHtml('Schattenwanderer Sophia · Lv. 5');
   assert.ok(longHtml.includes('player-name long-name'),
     'Langer Name bekommt keine Shrink-Klasse (long-name)');
-  assert.ok(longHtml.includes('<b>Schattenwanderer Sophia · Lv. 5</b>'), 'Langer Name falsch gerendert');
+  assert.ok(longHtml.includes('<b>Schat&shy;ten&shy;wan&shy;derer Sop&shy;hia · Lv. 5</b>'), 'Langer Name falsch gerendert');
   const shortHtml = ctx.nameSpanHtml('Dennis');
   assert.ok(shortHtml.includes('class="player-name"') && !shortHtml.includes('long-name'),
     'Kurzer Name bekommt unnötig die Shrink-Klasse');

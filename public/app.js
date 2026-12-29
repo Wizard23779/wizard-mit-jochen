@@ -573,13 +573,87 @@ function displayName(p, opts = {}) {
   const level = Number.isFinite(p.level) && p.level > 0 ? ` · Lv. ${p.level}` : '';
   return `${title}${name}${level}${opts.own ? ' (du)' : ''}`;
 }
+// Wortfugen zusammengesetzter Wörter (Dennis: „Farb-Wechsler“ –
+// erst an der Zusammensetzungs-Grenze trennen, nicht mitten im
+// Wortteil). Reihenfolge der Trenn-Logik: 1) Wortgrenzen,
+// 2) Wortfugen, 3) Silbengrenzen innerhalb der Teile.
+const NAME_FUGEN = {
+  farbwechsler: ['Farb', 'wechsler'], schattenwanderer: ['Schatten', 'wanderer'],
+  phönixreiterin: ['Phönix', 'reiterin'], phönixreiter: ['Phönix', 'reiter'],
+  mondjäger: ['Mond', 'jäger'], mondjägerin: ['Mond', 'jägerin'],
+  stichjäger: ['Stich', 'jäger'], magierjäger: ['Magier', 'jäger'],
+  menschenjäger: ['Menschen', 'jäger'], trumpfflüsterer: ['Trumpf', 'flüsterer'],
+  schicksalsleser: ['Schicksals', 'leser'], schattenkönig: ['Schatten', 'könig'],
+  schattensturm: ['Schatten', 'sturm'], grabwanderer: ['Grab', 'wanderer'],
+  bannkreis: ['Bann', 'kreis'], gauklerfreund: ['Gaukler', 'freund'],
+  rissmeister: ['Riss', 'meister'], duellmeister: ['Duell', 'meister'],
+  meisterbrecher: ['Meister', 'brecher'], turniermeister: ['Turnier', 'meister'],
+  präzisionsmagier: ['Präzisions', 'magier'], feuerlauf: ['Feuer', 'lauf'],
+  tagesheld: ['Tages', 'held'], pechvogel: ['Pech', 'vogel'],
+  burgherr: ['Burg', 'herr'], stammgast: ['Stamm', 'gast'],
+  nachteule: ['Nacht', 'eule'], dunkler: ['Dunk', 'ler'],
+  unaufhaltsamer: ['Un', 'auf', 'halt', 'sa', 'mer'],
+};
+// Silbengrenzen innerhalb eines Wortteils (deutsche Silben: offene
+// Silbe = Vokal evtl. + EIN Konsonant davor, geschlossene Silbe =
+// Vokal + Konsonanten danach): Ein Vokal-Block endet eine Silbe.
+// Folgt danach GENAU EIN Konsonant und wieder ein Vokal, gehört der
+// Konsonant zur nächsten Silbe (offene Silbe: „Jä-ger“, „rei-te-
+// rin“); folgen ZWEI oder mehr Konsonanten, bleibt der erste bei
+// der Silbe (geschlossene Silbe: „wechs-ler“, „wan-de-rer“) – außer
+// st/sp, die beisammen zur nächsten Silbe wandern („Prä-zi-si-ons“).
+function nameSyllableParts(part) {
+  const out = [];
+  let start = 0, i = 0;
+  while (i < part.length) {
+    if (!/[aeiouäöü]/i.test(part[i])) { i++; continue; }
+    while (i < part.length && /[aeiouäöü]/i.test(part[i])) i++; // Vokal-Block
+    const rest = part.slice(i);
+    if (!rest) break;
+    if (/^[aeiouäöü]/i.test(rest)) continue; // Diphthong/Hiatus: weiter
+    const cons = (rest.match(/^[^aeiouäöü]+/i) || [''])[0];
+    const after = rest.slice(cons.length);
+    if (!after) break; // Auslaut: keine weitere Silbe
+    // Wortende: Eine offene Schlusssilbe (Vokal + höchstens 1
+    // Konsonant + End-Vokal, z. B. „-rer“, „-ger“) bleibt ganz.
+    if (/^[aeiouäöü][^aeiouäöü]?$/i.test(after)) {
+      if (cons.length <= 1) break;
+      out.push(part.slice(start, i + 1)); start = i + 1;
+      continue;
+    }
+    let cut;
+    if (/^(st|sp)/i.test(rest)) cut = i; // st/sp beisammen lassen
+    else if (cons.length === 1) cut = i; // offener Silbenanfang
+    else cut = i + 1; // geschlossene Silbe: 1. Konsonant bleibt
+    out.push(part.slice(start, cut)); start = cut; i = cut;
+  }
+  out.push(part.slice(start));
+  return out.filter(Boolean);
+}
+// Trenn-Vorschläge für ein einzelnes Wort: Fuge vor Silben.
+function nameWordParts(word) {
+  const fug = NAME_FUGEN[word.toLowerCase()];
+  if (fug) return fug.flatMap(nameSyllableParts);
+  return nameSyllableParts(word);
+}
+// Weiche Trennstriche (Soft Hyphens, U+00AD) an allen sinnvollen
+// Stellen eines Labels: Der Browser bricht NUR dort um (CSS
+// hyphens: manual) – nie mehr willkürlich mitten in einer Silbe
+// wie bisher („Farbwechsel / er“). Ersetzt das esc() für
+// Namenszeilen; HTML wird weiterhin escaped.
+function softHyphenHtml(label) {
+  return String(label || '').split(' ')
+    .map(w => nameWordParts(w).map(esc).join('&shy;'))
+    .join(' ');
+}
 // Namenszeile für Spieler-Karten/Listen: Lange Titel/Namen (z. B.
 // „Schattenwanderer …“) dürfen nie rechts aus der Karte laufen. Die
-// Zeile bleibt im Rahmen (CSS .player-name: sauberer Umbruch in der
-// Karte), lange Namen werden zusätzlich kleiner (Klasse long-name).
+// Zeile bleibt im Rahmen (CSS .player-name: Umbruch an Wort-/
+// Fugen-/Silbengrenzen per Soft Hyphens), lange Namen werden
+// zusätzlich kleiner (Klasse long-name).
 function nameSpanHtml(label) {
   const s = String(label || '');
-  return `<span class="player-name${s.length > 24 ? ' long-name' : ''}"><b>${esc(s)}</b></span>`;
+  return `<span class="player-name${s.length > 24 ? ' long-name' : ''}"><b>${softHyphenHtml(s)}</b></span>`;
 }
 function progressFromXp(xp) {
   const clean = Math.max(0, Math.floor(Number(xp) || 0));
@@ -733,7 +807,11 @@ async function restoreProgressBackup(force) {
 // wer auf „Profil“ tippt, landet in der Profil-Erstellung (Dennis).
 const PROFILE_IDENTITY_KEYS = ['wiz-profile-id', 'wiz-profile-created',
   'wiz-name', 'wiz-avatar', 'wiz-avatar-img', 'wiz-title', 'wiz-color',
-  'wiz-cardback', 'wiz-level', 'wiz-xp', 'wiz-unlock-seen-pending'];
+  'wiz-cardback', 'wiz-level', 'wiz-xp', 'wiz-unlock-seen-pending',
+  // Erststart-Merker (Dennis, Reset für den Erststart-Test): Die
+  // Tutorial-Frage und die Profil-oder-Gast-Abfrage sollen nach
+  // einem Komplett-Reset wie bei einem neuen Spieler wieder kommen.
+  'wiz-tutorial-asked', 'wiz-profile-choice-asked'];
 function wipeLocalProfileIdentity() {
   try {
     for (const k of PROFILE_IDENTITY_KEYS) localStorage.removeItem(k);
@@ -1064,37 +1142,48 @@ function sfxCollect() { // Stich einsammeln
 }
 // --- Effekt-Geräusche je Sonderkarte (+ Magier/Gaukler) ---
 const SPECIAL_SFX = {
-  drache() { // tiefes Grollen
-    tone(58, 36, 1.1, { type: 'sawtooth', gain: 0.16, attack: 0.08, vibrato: 9 });
-    noiseHit(1.0, { type: 'lowpass', f0: 320, f1: 110, gain: 0.14, attack: 0.08 });
+  drache() { // Weltenfresser: tiefes Grollen + Blitz-/Donner-Krachen
+    // zum kosmischen Effekt (Blitze zucken bei ca. 0,66/1,2/1,8 s).
+    tone(56, 34, 1.7, { type: 'sawtooth', gain: 0.15, attack: 0.1, vibrato: 8 });
+    noiseHit(1.6, { type: 'lowpass', f0: 300, f1: 95, gain: 0.13, attack: 0.1 });
+    for (const d of [0.62, 1.16, 1.72]) {
+      noiseHit(0.16, { type: 'highpass', f0: 2600, f1: 4200, gain: 0.10, attack: 0.002, delay: d });
+      noiseHit(0.85, { type: 'lowpass', f0: 480, f1: 70, gain: 0.17, attack: 0.01, delay: d + 0.03 });
+    }
   },
   fee() { // helles Glitzern
     [1568, 2093, 2637, 3136].forEach((f, i) => bell(f, 0.55, 0.05, i * 0.07));
   },
-  bombe() { // dumpfer Knall, dezent
-    noiseHit(0.55, { type: 'lowpass', f0: 900, f1: 90, gain: 0.30, attack: 0.004 });
-    tone(95, 34, 0.6, { gain: 0.28, attack: 0.004 });
+  bombe() { // Riss: Sog-Rauschen – Windzug ins Nichts (Frequenz und
+    // Lautstärke laufen in den Spalt hinein), dann dumpfer Nachhall.
+    noiseHit(1.5, { f0: 380, f1: 3400, q: 1.4, gain: 0.15, attack: 0.5 });
+    noiseHit(1.5, { type: 'highpass', f0: 700, f1: 5200, gain: 0.05, attack: 0.45 });
+    noiseHit(0.5, { type: 'lowpass', f0: 700, f1: 80, gain: 0.18, attack: 0.01, delay: 1.35 });
   },
   werwolf() { // Heulen
     tone(392, 784, 0.55, { gain: 0.09, attack: 0.16, vibrato: 5 });
     tone(784, 587, 0.65, { gain: 0.085, attack: 0.05, delay: 0.5, vibrato: 5 });
   },
-  jongleur() { // Klingen/Wirbel
-    noiseHit(0.4, { f0: 700, f1: 3400, q: 2.2, gain: 0.07 });
-    [2217, 2960, 2489].forEach((f, i) => tone(f, f * 0.98, 0.16, { type: 'triangle', gain: 0.045, delay: 0.05 + i * 0.11 }));
+  jongleur() { // Klingentänzer: zwei metallische Schnitte (passend
+    // zu den zwei Stahlblitzen des Effekts) + kalte Klingen-Töne
+    noiseHit(0.3, { f0: 900, f1: 4600, q: 2.6, gain: 0.10, attack: 0.003 });
+    noiseHit(0.3, { f0: 1100, f1: 5200, q: 2.6, gain: 0.09, attack: 0.003, delay: 0.32 });
+    [2960, 2489].forEach((f, i) => tone(f, f * 0.97, 0.14, { type: 'triangle', gain: 0.04, delay: 0.04 + i * 0.32 }));
   },
-  wolke() { // Donner/Regen
-    noiseHit(1.1, { type: 'lowpass', f0: 420, f1: 90, gain: 0.16, attack: 0.06 });
-    noiseHit(0.8, { type: 'highpass', f0: 3800, f1: 3000, gain: 0.028, attack: 0.1, delay: 0.08 });
+  wolke() { // Sturmwirbel: heulender Wind, der aufzieht und abflaut
+    noiseHit(1.8, { f0: 320, f1: 1150, q: 2.6, gain: 0.13, attack: 0.45 });
+    noiseHit(1.7, { f0: 1150, f1: 420, q: 3, gain: 0.09, attack: 0.3, delay: 0.5 });
   },
   gestaltenwandler() { // Verwandlungs-Wisch
     tone(220, 880, 0.32, { gain: 0.07 });
     tone(880, 330, 0.36, { gain: 0.06, delay: 0.28 });
     noiseHit(0.6, { f0: 500, f1: 2600, q: 3, gain: 0.05 });
   },
-  bannkreis() { // magischer Ring/Klang
-    [293.7, 440, 587.3].forEach((f, i) => bell(f, 1.0, 0.06, i * 0.06));
-    tone(1200, 2400, 0.5, { gain: 0.025, attack: 0.12 });
+  bannkreis() { // tiefer, dunkler Klang: Grundton + Quinte + Oktave
+    tone(73.4, 73.4, 1.7, { type: 'triangle', gain: 0.15, attack: 0.05 });
+    tone(110, 110, 1.5, { type: 'triangle', gain: 0.09, attack: 0.08, delay: 0.05 });
+    [146.8, 220, 293.7].forEach((f, i) => bell(f, 1.3, 0.05, i * 0.07));
+    tone(1200, 2400, 0.5, { gain: 0.02, attack: 0.12 });
   },
   umkehr() { // Krone/Trompete, rückwärts-artig anschwellend
     [392, 523.3, 659.3].forEach((f, i) =>
@@ -1122,21 +1211,67 @@ const SPECIAL_SFX = {
     tone(72, 44, 0.28, { gain: 0.15, attack: 0.01, delay: 0.34 });
     tone(146.8, 138.6, 0.9, { type: 'triangle', gain: 0.06, attack: 0.15 });
   },
-  zauberer() { // Magier: dunkler Zauber-Klang
-    [146.8, 220, 293.7, 349.2].forEach((f, i) =>
-      tone(f, f, 0.95, { type: 'triangle', gain: 0.055, attack: 0.22, delay: i * 0.05 }));
-    tone(1174.7, 587.3, 0.55, { gain: 0.03, attack: 0.06, delay: 0.1 });
+  zauberer() { // Magier (Fallback ohne Farbe): dunkler Zauber-Klang
+    fxSfxZauberer(null);
   },
   narr() { // Gaukler: düstere Schellen
     [1975.5, 1568, 2093, 1318.5].forEach((f, i) => bell(f, 0.32, 0.042, i * 0.085));
     tone(220, 207.7, 0.4, { type: 'triangle', gain: 0.04, attack: 0.03, delay: 0.05 });
   },
 };
+// Knistern/Lodern aus vielen kurzen, zufälligen Rausch-Stößen.
+function sfxCrackle(n, dur, opts = {}) {
+  if (!sfxReady()) return;
+  for (let i = 0; i < n; i++)
+    noiseHit(0.03 + Math.random() * 0.05, {
+      type: opts.type || 'bandpass', f0: (opts.f0 || 2400) * (0.7 + Math.random() * 0.8),
+      f1: opts.f0 || 2400, q: 1.6, gain: (opts.gain ?? 0.05) * (0.6 + Math.random() * 0.7),
+      attack: 0.002, delay: Math.random() * dur,
+    });
+}
+// Magier-Sounds je Kartenfarbe (Dennis: Effekt-Sounds passend zur
+// Stimmung): Rot = dunkles Flammen-Knistern/Lodern, Blau = Wasser/
+// Brodeln, Grün = Blätter-Rascheln/Wind, Gelb = gleißendes Licht mit
+// Sand-Wind. Läuft über tone/noiseHit → Sound-An/Aus + Lautstärke
+// der Optionen gelten automatisch; Dauer an die Effekte (~2 s).
+function fxSfxZauberer(suit) {
+  if (suit === 'rot') { // dunkles Flammen-Lodern: tiefes Fauchen + Knistern
+    noiseHit(1.8, { type: 'lowpass', f0: 500, f1: 240, gain: 0.13, attack: 0.18 });
+    noiseHit(1.5, { f0: 900, f1: 1500, q: 0.8, gain: 0.05, attack: 0.25, delay: 0.1 });
+    sfxCrackle(16, 1.5, { f0: 2600, gain: 0.055 });
+    tone(65, 48, 1.5, { type: 'triangle', gain: 0.07, attack: 0.2 });
+  } else if (suit === 'blau') { // Tiefwasser: Brodeln/Blubbern + leises Rauschen
+    for (let i = 0; i < 7; i++) {
+      const d = 0.15 + i * 0.22 + Math.random() * 0.08;
+      tone(160 + Math.random() * 130, 420 + Math.random() * 260, 0.16,
+        { gain: 0.045, attack: 0.03, delay: d });
+    }
+    noiseHit(1.8, { type: 'lowpass', f0: 700, f1: 350, gain: 0.05, attack: 0.4 });
+  } else if (suit === 'gruen') { // Wald: Blätter-Rascheln + sanfter Wind
+    sfxCrackle(13, 1.5, { type: 'highpass', f0: 3400, gain: 0.028 });
+    noiseHit(1.8, { f0: 500, f1: 900, q: 1.2, gain: 0.055, attack: 0.5 });
+  } else if (suit === 'gelb') { // gleißendes Licht: heller Schimmer + Sand-Wind
+    tone(1568, 1568, 1.5, { gain: 0.028, attack: 0.35 });
+    tone(2093, 2093, 1.3, { gain: 0.02, attack: 0.4, delay: 0.12 });
+    noiseHit(1.8, { type: 'highpass', f0: 2600, f1: 4200, gain: 0.045, attack: 0.3 });
+  } else { // Fallback: dunkler Zauber-Klang
+    [146.8, 220, 293.7, 349.2].forEach((f, i) =>
+      tone(f, f, 0.95, { type: 'triangle', gain: 0.055, attack: 0.22, delay: i * 0.05 }));
+    tone(1174.7, 587.3, 0.55, { gain: 0.03, attack: 0.06, delay: 0.1 });
+  }
+}
 function sfxForCard(cardId) {
   const c = CARDS[cardId];
   const key = c ? (c.special || c.kind) : null;
   sfxCard(0, key && SPECIAL_SFX[key] ? 0.10 : 0.16);
-  if (key && SPECIAL_SFX[key]) setTimeout(() => SPECIAL_SFX[key](), 55);
+  if (!key || !SPECIAL_SFX[key]) return;
+  setTimeout(() => {
+    // Magier bekommen ihren Farb-Sound; bei „Animationen
+    // reduzieren“ bleiben auch die Effekt-Sounds stumm.
+    if (key === 'zauberer') { if (!motionReduced()) fxSfxZauberer(c.suit); return; }
+    if (motionReduced()) return;
+    SPECIAL_SFX[key]();
+  }, 55);
 }
 // Spielstand beobachten: neue Karten, Rundenbeginn, Trumpf, Einsammeln.
 // Erster gesehener Stand (Wiedereinstieg) macht keine Geräusche für Altes.
@@ -1175,19 +1310,22 @@ function sfxOwnCard(cardId) { // eigene Karte sofort, State-Abgleich deduppt dan
 // und zur dunklen Kartenkunst passen – düster, realistisch,
 // atmosphärisch: Licht, Schatten, Partikel, Sog, echte Flammen. Keine
 // bunten Comic-Partikel, keine fliegenden Feuerbälle, keine
-// Spielzeug-Ästhetik. Weltenfresser = riesiger Drachen-Schatten, der
-// über die Szene zieht, mit Glut und Verdunkelung; Riss = gleißender
+// Spielzeug-Ästhetik. Weltenfresser = kosmische Endzeit: Weltraum-
+// Schwarz, ein gleißender Lichtbruch wie ein berstender Stern,
+// dunkle Blitzwolken und ein Schwarm fliegender Gesteinsbrocken/
+// Asteroiden über dem Tisch; Riss = gleißender
 // Realitätsriss, der Luft-Partikel einsaugt; Roter Magier = dunkle,
-// realistische Flammen, die auflodern. Darstellung (Dennis'
-// Ergänzung): Die gespielte Karte kommt kurz GROSS in die
-// Bildschirmmitte (fxSpotlight), die Partikel laufen passend zum
-// Kartenbild um die große Karte. Technik: eine Canvas-
+// realistische Flammen, die auflodern. Darstellung (Dennis,
+// Richtungswechsel): Die Effekte laufen wieder DIREKT AM TISCH an
+// der normal großen gespielten Karte (wie v98) – die kurz
+// eingeführte Groß-Karten-Darstellung ist wieder entfernt. Die Effekt-Wucht bleibt: Partikel nehmen ordentlich
+// Raum um die Tisch-Karte ein (fxSpread). Technik: eine Canvas-
 // Partikel-Engine (Sog, Glut, Flammen, Nebel, Blätter, Sand, Tropfen,
-// Funken) plus wenige große DOM-Elemente für die Kino-Momente
-// (Drachen-Schatten, Riss, Mond, Lichtstrahlen). Dauer ca. 1,5–2 s,
-// blockiert nichts (pointer-events: none), per Tippen sofort
-// überspringbar, und bei „Animationen reduzieren“ (Option oder
-// System) bleibt alles aus – dann auch keine Großdarstellung.
+// Funken, Gesteinsbrocken) plus wenige DOM-Elemente für die Kino-
+// Momente (Blitzwolken/Gleißlicht, Riss, Mond, Lichtstrahlen).
+// Dauer ca. 1,5–2 s, blockiert nichts (pointer-events: none), per
+// Tippen sofort überspringbar, und bei „Animationen reduzieren“
+// (Option oder System) bleibt alles aus.
 let fxLayer = null, fxTimers = [];
 function ensureFxLayer() {
   if (fxLayer && fxLayer.isConnected) return fxLayer;
@@ -1233,49 +1371,22 @@ function fxGlow(x, y, color, big) {
   const g = fxEl('fx-glow' + (big ? ' big' : ''), x, y, { '--c': color });
   fxLater(() => g.remove(), 2100);
 }
-// ----- Großdarstellung der gespielten Karte -----
-// Dennis (Ergänzung): „Würde auch voll reichen, wenn die Karte ganz
-// groß in die Mitte kommt und drumherum dem Bild der Karte
-// entsprechend realistisch wirkende Partikel oder sowas da kommen.
-// Hauptsache realistisch düster und nicht son Comic-Kram.“ Also:
-// Gespielte Sonderkarte/Magier kommt kurz GROSS in die
-// Bildschirmmitte, die Partikel der Canvas-Engine laufen um die
-// große Karte herum. fxSpread weitet die Rezepte von der kleinen
-// Tischkarte auf die Großansicht aus (wird in playCardFx gesetzt
-// und danach wieder auf 1 zurückgestellt).
-let fxSpread = 1;
-function fxBigCardSize() {
-  // Muss zur CSS-Regel .fx-bigcard passen (min(78vw, 47vh, 350px)).
-  const w = Math.min(innerWidth * 0.78, innerHeight * 0.47, 350);
-  return { w, h: w / 0.719 };
-}
-function fxSpotlight(cardId, cx, cy, heroCls) {
-  // Abdunkelung über die volle Fläche (bewusst ohne fxEl-Offset,
-  // damit sie nicht ab der Mitte versetzt liegt).
-  const dim = document.createElement('div');
-  dim.className = 'fx fx-spot-dim';
-  ensureFxLayer().appendChild(dim);
-  fxLater(() => dim.remove(), 2000);
-  const el = fxEl('fx-bigcard' + (heroCls ? ' ' + heroCls : ''), cx, cy);
-  el.innerHTML = `<img class="${grayCardCls(cardId).trim()}" src="${cardImg(cardId)}" alt="">`;
-  fxLater(() => el.remove(), 2000);
-  return fxBigCardSize();
-}
-// Wie in der Effekt-Show: Die große Karte selbst spielt mit – sie
-// dunkelt ab (Weltenfresser), gleißt (Riss/Mondbestie/Fluchweberin),
-// trägt den kalten Irrlicht-Rahmen, verschwindet fast (Nebel),
-// kippt (Umkehr), glüht in der neuen Farbe (Farbwechsel) oder
-// bekommt den goldenen Gewinner-Rahmen (Klingentänzer/Magier).
-function fxHeroClass(c) {
-  if (c.kind === 'zauberer') return 'fx-hero-winner';
+// ----- Karten-Rahmen direkt am Tisch -----
+// Die Show-Effekte, die früher die große Spotlight-Karte selbst
+// betrafen (Abdunkeln, Gleiß-Rahmen, Kalt-Rahmen, Geister-Fade,
+// Kippen, Gewinner-Rahmen), laufen jetzt an der gespielten Karte
+// auf dem Tisch: fxTableClass liefert dafür die passende Klasse
+// (CSS: .seat-card.fx-t-*).
+function fxTableClass(c) {
+  if (c.kind === 'zauberer') return 'fx-t-winner';
   switch (c.special) {
-    case 'drache': return 'fx-hero-dim';
-    case 'fee': return 'fx-hero-cold';
-    case 'bombe': case 'werwolf': case 'fluchweberin': return 'fx-hero-gleam';
-    case 'nebel': return 'fx-hero-ghost';
-    case 'umkehr': return 'fx-hero-tilt';
-    case 'farbwechsel': return 'fx-hero-shift';
-    case 'jongleur': return 'fx-hero-winner';
+    case 'drache': return 'fx-t-dim';
+    case 'fee': return 'fx-t-cold';
+    case 'bombe': case 'werwolf': case 'fluchweberin': return 'fx-t-gleam';
+    case 'nebel': return 'fx-t-ghost';
+    case 'umkehr': return 'fx-t-tilt';
+    case 'farbwechsel': return 'fx-t-shift';
+    case 'jongleur': return 'fx-t-winner';
     default: return '';
   }
 }
@@ -1295,7 +1406,7 @@ function fxRgb(hex) {
 // DPR auf 1,5 begrenzt (Handy-Performance), rAF läuft nur, solange
 // Partikel leben.
 let fxCanvas = null, fxCtx = null, fxParts = [], fxWisps = [], fxRaf = 0, fxLastTs = 0;
-const FX_MAX_PARTS = 240;
+const FX_MAX_PARTS = 320;
 function ensureFxCanvas() {
   const layer = ensureFxLayer();
   if (fxCanvas && fxCanvas.isConnected) return fxCanvas;
@@ -1519,6 +1630,38 @@ function fxStepPart(g, p, dt, t) {
       g.globalAlpha = 1;
       return true;
     }
+    case 'rock': { // Gesteinsbrocken/Asteroid: taumelt rotierend
+      // durchs Bild, leichtes Driften; dunkles, fast schwarzes
+      // Gestein mit kühler Lichtkante (feste Lichtrichtung von
+      // rechts oben – Richtung des Lichtbruchs).
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.vy += Math.sin(p.age * 1.3 + p.seed) * 5 * dt;
+      p.rot += p.vr * dt;
+      g.globalCompositeOperation = 'source-over';
+      g.save();
+      g.translate(p.x, p.y); g.rotate(p.rot);
+      g.globalAlpha = (0.45 + 0.55 * (p.d || 0.7)) * Math.min(1, t * 6) * Math.min(1, (1 - t) * 3.2);
+      const r = p.size;
+      g.fillStyle = `rgb(${p.c})`;
+      g.beginPath();
+      g.moveTo(-r, -r * 0.35);
+      g.lineTo(-r * 0.3, -r * 0.9);
+      g.lineTo(r * 0.55, -r * 0.62);
+      g.lineTo(r * 0.95, r * 0.1);
+      g.lineTo(r * 0.35, r * 0.8);
+      g.lineTo(-r * 0.6, r * 0.72);
+      g.closePath(); g.fill();
+      g.strokeStyle = 'rgba(196,208,238,.5)';
+      g.lineWidth = Math.max(1, r * 0.09);
+      g.beginPath();
+      g.moveTo(-r * 0.3, -r * 0.9);
+      g.lineTo(r * 0.55, -r * 0.62);
+      g.lineTo(r * 0.95, r * 0.1);
+      g.stroke();
+      g.restore();
+      g.globalAlpha = 1;
+      return true;
+    }
     case 'blood': { // zäher Sog zum Bluttrinker: dunkles Rot, schwer
       const dx = p.tx - p.x, dy = p.ty - p.y;
       const d = Math.hypot(dx, dy) || 1;
@@ -1620,7 +1763,7 @@ function fxMotes(x, y, rgb, n) {
 }
 function fxSparks(x, y) {
   for (let i = 0; i < 14; i++) {
-    const ang = fxRnd() * Math.PI * 2, sp = 90 + fxRnd() * 170;
+    const ang = fxRnd() * Math.PI * 2, sp = (90 + fxRnd() * 170) * (0.8 + 0.3 * fxSpread);
     fxAdd(fxP('spark', x, y, {
       vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 40, life: .5 + fxRnd() * .45,
       size: 8, c: '205,228,245', delay: fxRnd() * 0.12,
@@ -1635,12 +1778,61 @@ function fxSpiralDebris(x, y) {
       ang: fxRnd() * Math.PI * 2, rad: (55 + fxRnd() * 75) * fxSpread, cx: x, cy: y, delay: fxRnd() * 0.25,
     }));
 }
+function fxStars(x, y) {
+  // Kosmische Endzeit (Weltenfresser): ferner Sternenstaub und ein
+  // paar kalte Sterne im tiefen Schwarz – dezent düster, kein
+  // funkelndes Sternenmeer. Nutzt den vorhandenen 'mote'-Typ
+  // (treibt und glimmt langsam).
+  for (let i = 0; i < 22; i++)
+    fxAdd(fxP('mote', x + (fxRnd() - .5) * 190 * fxSpread, y + (fxRnd() - .5) * 120 * fxSpread, {
+      vx: (fxRnd() - .5) * 4, vy: (fxRnd() - .5) * 3, life: 1.8 + fxRnd() * 0.5,
+      size: 3 + fxRnd() * 5, c: fxRnd() < .25 ? '168,178,214' : '196,204,226', delay: fxRnd() * 0.3,
+    }));
+}
 function fxBloodDrain(x, y) {
   // Dunkles Rot wird aus dem Stich zum Bluttrinker gezogen.
   for (let i = 0; i < 16; i++) {
     const ang = fxRnd() * Math.PI * 2, rad = (60 + fxRnd() * 70) * fxSpread;
     fxAdd(fxP('blood', x + Math.cos(ang) * rad, y + Math.sin(ang) * rad * 0.7, {
       life: 1.3 + fxRnd() * 0.4, size: 12 + fxRnd() * 12, c: '150,16,22', tx: x, ty: y, delay: fxRnd() * 0.3,
+    }));
+  }
+}
+// Gesteinsbrocken/Asteroiden (Weltenfresser): dunkle, eckige
+// Brocken taumeln rotierend durchs Bild – nahe groß und schnell,
+// ferne klein und langsam (Tiefenwirkung über das Tiefen-Feld d:
+// vx/Größe/Drehzahl skalieren mit d, Alpha mit 0.45 + 0.55·d).
+// Dazu dichte Partikelströme: Staub/Splitter und kalte Licht-
+// teilchen, die in dieselbe Richtung mitgerissen werden – es muss
+// nach zerberstender Welt aussehen.
+function fxDebrisStorm(x, y) {
+  for (let i = 0; i < 26; i++) {
+    const d = 0.35 + fxRnd() * 0.65; // Tiefe: 0.35 fern … 1 nah
+    const fromLeft = fxRnd() < 0.7;
+    const dir = fromLeft ? 1 : -1;
+    const sp = (60 + fxRnd() * 120) * d;
+    fxAdd(fxP('rock', x - dir * (170 + fxRnd() * 150) * fxSpread, y + (fxRnd() - .5) * 190 * fxSpread, {
+      vx: dir * sp, vy: (fxRnd() - .5) * 44 * d,
+      life: 2.4 + fxRnd() * 0.8, size: (7 + fxRnd() * 15) * d, c: '26,24,30',
+      rot: fxRnd() * 6.3, vr: (fxRnd() - .5) * 3.4 * d, d, dir, delay: fxRnd() * 0.85,
+    }));
+  }
+  for (let i = 0; i < 44; i++) { // Staub-/Splitter-Strom
+    const fromLeft = fxRnd() < 0.7;
+    const dir = fromLeft ? 1 : -1;
+    fxAdd(fxP('mote', x - dir * (150 + fxRnd() * 170) * fxSpread, y + (fxRnd() - .5) * 170 * fxSpread, {
+      vx: dir * (55 + fxRnd() * 105), vy: (fxRnd() - .5) * 26,
+      life: 1.9 + fxRnd() * 0.7, size: 4 + fxRnd() * 7,
+      c: fxRnd() < .5 ? '148,140,132' : '120,116,124', delay: fxRnd() * 0.8,
+    }));
+  }
+  for (let i = 0; i < 22; i++) { // kalte Lichtteilchen im Strom
+    const fromLeft = fxRnd() < 0.7;
+    const dir = fromLeft ? 1 : -1;
+    fxAdd(fxP('mote', x - dir * (140 + fxRnd() * 150) * fxSpread, y + (fxRnd() - .5) * 150 * fxSpread, {
+      vx: dir * (65 + fxRnd() * 115), vy: (fxRnd() - .5) * 22,
+      life: 1.8 + fxRnd() * 0.6, size: 5 + fxRnd() * 8,
+      c: fxRnd() < .5 ? '206,216,255' : '168,178,214', delay: fxRnd() * 0.7,
     }));
   }
 }
@@ -1663,25 +1855,36 @@ function playCardFx(cardId, play, s, prevTrump) {
   // Nach dem Rendern ausführen, damit die Karte auf dem Tisch liegt.
   fxLater(() => {
     if (!state || state.id !== (s && s.id)) return;
-    // Großdarstellung: Die gespielte Karte kommt groß in die
-    // Bildschirmmitte, alle Partikel/Effekte laufen um sie herum
-    // (fxSpread weitet die Rezepte auf die große Karte aus). Die
-    // Effekte fallen dabei bewusst GRÖSSER aus als die Karte selbst:
-    // Partikel streuen weit über die Kartenränder hinaus, Flammen/
-    // Strahlen reichen weiter, der Sog greift aus größerem Radius
-    // (Dennis: „größer im Verhältnis zur Karte“). Die Ebene fängt
-    // keine Tipps ab und das Spiel läuft dahinter weiter; bei
-    // „Animationen reduzieren“ passiert gar nichts (Guard oben in
-    // playCardFx).
-    fxSpread = 3.1;
-    const x = Math.round(innerWidth / 2), y = Math.round(innerHeight * 0.46);
-    const bc = fxSpotlight(cardId, x, y, fxHeroClass(c));
+    // Tisch-Darstellung (Dennis, Richtungswechsel – wieder wie
+    // v98): Die Effekte laufen DIREKT AM TISCH an der normal großen
+    // gespielten Karte; die Groß-Karten-Darstellung (Spotlight) ist
+    // entfernt. Anker ist die Tisch-Position der gespielten Karte
+    // (fxAnchor), die Effekt-Wucht bleibt großzügig (fxSpread 2.0):
+    // Partikel/Effekt-Elemente nehmen ordentlich Raum um die
+    // Tisch-Karte ein, an die Tisch-Darstellung angepasst. Die
+    // Effekt-Designs sind die kinoreifen Fassungen inkl. Show-
+    // Angleichung (v100). Die Karte selbst spielt über ihre Tisch-
+    // Klasse mit (fxTableClass: Abdunkeln/Gleißen/Rahmen/Kippen).
+    // Die Ebene fängt keine Tipps ab, das Spiel läuft dahinter
+    // weiter; bei „Animationen reduzieren“ passiert gar nichts
+    // (Guard oben in playCardFx).
+    fxSpread = 2.0;
+    const a = fxAnchor(cardId);
+    const x = a.x, y = a.y;
+    const cardEl = document.querySelector(`.trick-layer .seat-card[data-zoom-card="${cardId}"]`);
+    const cw = cardEl ? cardEl.getBoundingClientRect().width : 84;
+    const ch = cw / 0.719;
+    const bc = { w: cw, h: ch };
+    const tCls = fxTableClass(c);
+    if (cardEl && tCls) {
+      cardEl.classList.add(tCls);
+      fxLater(() => cardEl.classList.remove(tCls), 2100);
+    }
     if (c.kind === 'zauberer') {
       // Magier in Kartenfarbe – düster und atmosphärisch statt bunt.
       const suit = c.suit;
-      if (suit === 'rot') { // dunkle, realistische Flammen lodern
-        // am unteren Rand der großen Karte auf, dazu das flackernde
-        // Feuerlicht aus der Show über der ganzen Szene
+      if (suit === 'rot') { // dunkle, realistische Flammen lodern an
+        // der Tisch-Karte auf, dazu flackerndes Feuerlicht (Show)
         const fl = fxEl('fx-firelight', x, y); fxLater(() => fl.remove(), 2100);
         fxGlow(x, y, 'rgba(255,92,20,.42)', true);
         fxFlames(x, y + bc.h * 0.30);
@@ -1719,25 +1922,35 @@ function playCardFx(cardId, play, s, prevTrump) {
     }
     if (c.kind !== 'special') { fxSpread = 1; return; }
     switch (c.special) {
-      case 'drache': { // Weltenfresser: Kino-Moment – ein gewaltiger
-        // Drachen-Schatten zieht über die Szene und die große Karte
-        // (dunkelt ab, fx-hero-dim), Glut steigt auf und der Boden
-        // glüht in Rissen – wie in der Effekt-Show.
+      case 'drache': { // Weltenfresser: kosmische Endzeit mit Wucht
+        // (Dennis: „mehr nach Weltraum, gleißendes Licht, dunkle
+        // Blitzwolken – nach Ende der Welt“ + „fliegende Partikel,
+        // Gesteinsbrocken, Asteroiden“). Tiefes Weltraum-Schwarz um
+        // den Tisch (fx-cine), schwere Blitzwolken über der Tisch-
+        // Karte, ein gleißender Lichtbruch wie ein berstender Stern
+        // – und ein Schwarm Gesteinsbrocken/Asteroiden taumelt durch
+        // die Szene, mitgerissen von dichten Staub-/Lichtströmen:
+        // eine zerberstende Welt. Der Drachen-Schatten bleibt nur
+        // noch als schwacher, einmaliger Vorbeizug.
         const cine = fxEl('fx-cine', innerWidth / 2, innerHeight / 2);
         fxLater(() => cine.remove(), 2100);
         const d = fxEl('fx-shadow-dragon', 0, 0);
         d.innerHTML = `<img src="${cardImg('sonder-drache')}" alt="">`;
         fxLater(() => d.remove(), 2100);
-        const cr = fxEl('fx-cracks', x, y + bc.h * 0.52);
-        cr.innerHTML = `<svg viewBox="0 0 600 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 44 L70 36 L120 46 L190 30 L250 42 L320 26 L390 40 L460 30 L530 42 L600 32" fill="none" stroke="#ff7a2a" stroke-width="2"/><path d="M120 46 L150 58 M320 26 L345 44 M460 30 L478 48" fill="none" stroke="#ff7a2a" stroke-width="1.5"/></svg>`;
-        fxFit(cr, bc.w * 2.4); cr.style.height = '46px';
-        fxLater(() => cr.remove(), 2100);
-        fxGlow(x, y, 'rgba(190,40,10,.4)', true);
-        fxEmbers(x, y, 20, 240);
-        fxMistAt(x, y + bc.h * 0.34, '14,10,10', 4, true);
+        for (const [cls, dy, wMul] of [['a', -0.34, 1.35], ['b', -0.26, 1.1], ['c', -0.42, 1.55]]) {
+          const cb = fxEl('fx-stormcloud ' + cls, x, y + bc.h * dy);
+          cb.innerHTML = '<i class="fx-bolt"></i>';
+          fxFit(cb, bc.w * wMul); fxLater(() => cb.remove(), 2100);
+        }
+        const fl = fxEl('fx-flare', x, y - bc.h * 0.16); fxLater(() => fl.remove(), 2100);
+        const br = fxEl('fx-starbreak', x, y - bc.h * 0.16); fxLater(() => br.remove(), 2100);
+        fxGlow(x, y - bc.h * 0.16, 'rgba(214,224,255,.55)', true);
+        fxStars(x, y);
+        fxDebrisStorm(x, y);
+        fxMistAt(x, y + bc.h * 0.30, '10,11,16', 3, true);
         break;
       }
-      case 'bombe': { // Riss: gleißender Realitätsriss auf der großen
+      case 'bombe': { // Riss: gleißender Realitätsriss an der Tisch-
         // Karte, rotierende Lichtstrahlen dahinter, Partikel werden
         // sichtbar in den Riss gesaugt – wie in der Effekt-Show.
         const rays = fxEl('fx-rays', x, y); fxLater(() => rays.remove(), 2100);
@@ -1772,16 +1985,16 @@ function playCardFx(cardId, play, s, prevTrump) {
         }
         break;
       }
-      case 'nebel': { // schwere, dunkle Nebelbänke um die große Karte
+      case 'nebel': { // schwere, dunkle Nebelbänke um die Tisch-Karte
         // (drei Bänke in verschiedenen Höhen wie in der Show), die
-        // Karte selbst versinkt geisterhaft im Grau (fx-hero-ghost).
+        // Karte selbst versinkt geisterhaft im Grau (fx-t-ghost).
         for (const cls of ['fx-fog a', 'fx-fog b', 'fx-fog c']) { const f = fxFit(fxEl(cls, x, y), bc.w * 1.15); fxLater(() => f.remove(), 2300); }
         fxMistAt(x, y, '120,130,145', 7);
         break;
       }
-      case 'umkehr': { // Wie in der Show: Die Welt kippt (fx-hero-tilt
-        // an der großen Karte), eine goldene Krone sinkt auf den
-        // ersten Gaukler herab, der Stich dreht sich um.
+      case 'umkehr': { // Wie in der Show: Die Welt kippt (fx-t-tilt an
+        // der Tisch-Karte), eine goldene Krone sinkt auf den ersten
+        // Gaukler herab, der Stich dreht sich um.
         const cr = fxEl('fx-crown', x, y - bc.h * 0.62);
         cr.textContent = '♛';
         fxLater(() => cr.remove(), 2100);
@@ -1792,8 +2005,8 @@ function playCardFx(cardId, play, s, prevTrump) {
         break;
       }
       case 'bannkreis': { // Wie in der Show: Ein goldener Runenkreis
-        // fährt um die große Karte hoch, ein Lichtstoß geht durch den
-        // Stich, ein schmaler Lichtstrahl fällt von oben.
+        // fährt um die Tisch-Karte hoch, ein Lichtstoß geht durch
+        // den Stich, ein schmaler Lichtstrahl fällt von oben.
         const beam = fxEl('fx-beam', x, y); fxFit(beam, bc.w * 0.8, bc.h * 1.5); fxLater(() => beam.remove(), 2100);
         const rc = fxEl('fx-runecircle', x, y);
         rc.innerHTML = `<svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" fill="none" stroke="#c9a35c" stroke-width="2.5"/><circle cx="100" cy="100" r="68" fill="none" stroke="#8a713f" stroke-width="1.5"/><g fill="#eed493" font-size="17" font-family="serif" text-anchor="middle"><text x="100" y="24">ᚦ</text><text x="184" y="107">ᚱ</text><text x="100" y="193">ᛟ</text><text x="16" y="107">ᛗ</text></g></svg>`;
@@ -1804,29 +2017,35 @@ function playCardFx(cardId, play, s, prevTrump) {
         fxMotes(x, y, '196,164,90', 12);
         break;
       }
-      case 'dieb': { // Wie in der Show: Im Dunkeln gleitet eine
-        // zweite Karte an der großen Dieb-Karte vorbei und wechselt
-        // den Besitzer (mit Geister-Spur), ein goldener Glanz-Blitz
-        // verrät die neu gelandete Karte, wenige matte Lichtpunkte.
-        const mini = fxEl('fx-mini-card trail', x + bc.w * 0.52, y - bc.h * 0.34);
+      case 'dieb': { // Wie in der Show, aber deutlich GRÖSSER
+        // (Dennis: „so klein, sieht man kaum hinter der Karte“):
+        // Eine fast gleich große Geister-/Zweitkarte gleitet weit
+        // sichtbar an der Dieb-Karte vorbei und wechselt den
+        // Besitzer (mit Geister-Spur), ein großer goldener Glanz-
+        // Blitz verrät die neu gelandete Karte, dazu ein Schatten-
+        // Sog: Dunkelheit und Staub ziehen sichtbar zum Dieb.
+        const dk = fxEl('fx-darkpull', x, y); fxLater(() => dk.remove(), 2100);
+        const mini = fxEl('fx-mini-card trail big', x + bc.w * 0.55, y - bc.h * 0.30);
         mini.innerHTML = `<img src="${cardImg('rot-zauberer')}" alt="">`;
-        fxFit(mini, bc.w * 0.42);
+        fxFit(mini, bc.w * 0.92);
         fxLater(() => mini.remove(), 2100);
-        const gl = fxEl('fx-glint', x + bc.w * 0.34, y - bc.h * 0.28);
+        const gl = fxEl('fx-glint big', x + bc.w * 0.40, y - bc.h * 0.22);
         fxLater(() => gl.remove(), 2100);
-        fxMotes(x, y, '216,178,92', 7);
+        fxSuction(x, y, '120,110,130', 14);
+        fxMotes(x, y, '216,178,92', 9);
         break;
       }
       case 'jongleur': { // Klingentänzer: genau zwei Stahlblitze wie
         // in der Show – einer von links oben (−21°), einer von rechts
-        // (+17°), dazwischen sprühen kalte Funken um die Karte, die
-        // den goldenen Gewinner-Rahmen trägt (fx-hero-winner).
-        const s1 = fxFit(fxEl('fx-slash', x, y - bc.h * 0.17, { '--rot': '-21deg' }), bc.w * 0.98);
+        // (+17°), dazwischen sprühen kalte Funken um die Tisch-Karte
+        // (goldener Gewinner-Rahmen per fx-t-winner).
+        const s1 = fxFit(fxEl('fx-slash big', x, y - bc.h * 0.17, { '--rot': '-21deg' }), bc.w * 1.8);
         fxLater(() => s1.remove(), 1500);
-        const s2 = fxFit(fxEl('fx-slash', x, y + bc.h * 0.05, { '--rot': '17deg' }), bc.w * 0.98);
+        const s2 = fxFit(fxEl('fx-slash big', x, y + bc.h * 0.05, { '--rot': '17deg' }), bc.w * 1.8);
         s2.style.animationDelay = '0.3s';
         fxLater(() => s2.remove(), 1800);
-        fxGlow(x, y, 'rgba(180,205,228,.3)');
+        fxGlow(x, y, 'rgba(180,205,228,.42)', true);
+        fxSparks(x, y);
         fxSparks(x, y);
         break;
       }
@@ -1840,7 +2059,7 @@ function playCardFx(cardId, play, s, prevTrump) {
       }
       case 'fee': { // Irrlicht: fast völlige Dunkelheit, eine einzige
         // kalte Lichtkugel mit expandierendem Halo-Ring über der
-        // Karte (kalter Rahmen per fx-hero-cold) – wie in der Show.
+        // Tisch-Karte (kalter Rahmen per fx-t-cold) – wie in der Show.
         const halo = fxEl('fx-halo', x, y - bc.h * 0.12);
         fxLater(() => halo.remove(), 2100);
         fxGlow(x, y, 'rgba(150,220,255,.3)');
@@ -1870,14 +2089,14 @@ function playCardFx(cardId, play, s, prevTrump) {
         // Karte teilt sich in zwei schimmernde Gestalten – eine
         // gleitet nach links, eine nach rechts –, dazwischen eine
         // pulsierende Lichtnaht.
-        const seam = fxEl('fx-seam', x, y); fxFit(seam, 2, bc.h * 0.92); fxLater(() => seam.remove(), 2000);
+        const seam = fxEl('fx-seam big', x, y); fxFit(seam, 4, bc.h * 1.3); fxLater(() => seam.remove(), 2000);
         for (const dir of ['l', 'r']) {
-          const gh = fxFit(fxEl('fx-ghost ' + dir, x, y), bc.w);
+          const gh = fxFit(fxEl('fx-ghost big ' + dir, x, y), bc.w * 1.18);
           gh.innerHTML = `<img src="${cardImg(cardId)}" alt="">`;
           fxLater(() => gh.remove(), 2000);
         }
-        fxGlow(x, y, 'rgba(140,120,175,.32)');
-        fxMotes(x, y, '150,130,180', 8);
+        fxGlow(x, y, 'rgba(140,120,175,.4)', true);
+        fxMotes(x, y, '150,130,180', 10);
         break;
       }
       case 'fluchweberin': { // Wie in der Show: Ein Netz zieht sich
@@ -3015,7 +3234,31 @@ function portalBurn(btn, next) {
     finally { portalTransitionBusy = false; }
   }, 900);
 }
-function portalToSetup(btn) { portalBurn(btn, setupMenu); }
+// Erststart-Abfrage (Dennis): Wer OHNE Profil zum ersten Mal auf
+// „Spiel erstellen“ geht, wird einmal gefragt: Profil erstellen
+// oder als Gast fortfahren? Profil → direkt ins Profil-Erstellen-
+// Menü; Gast → normal ins Spiel-erstellen-Menü (dort gibt er seinen
+// Gast-Namen ein). Die Wahl wird gemerkt (wiz-profile-choice-asked)
+// – wer als Gast weitergemacht hat, wird nicht bei jedem Erstellen
+// erneut gefragt (Profil geht jederzeit über „Profil“). Wer bereits
+// ein Profil hat, sieht die Abfrage nie.
+function portalToSetup(btn) {
+  if (!hasProfile()) {
+    let asked = null;
+    try { asked = localStorage.getItem('wiz-profile-choice-asked'); } catch {}
+    if (!asked) {
+      try { localStorage.setItem('wiz-profile-choice-asked', '1'); } catch {}
+      modal(`<h3>👤 Profil oder Gast?</h3>
+        <p>Willst du ein Profil erstellen (mit Level, Liga und Erfolgen) – oder erst mal ohne Profil als Gast spielen? Als Gast kannst du im nächsten Schritt einfach einen Namen eingeben.</p>
+        <button class="btn" id="first-create-profile">👤 Profil erstellen</button>
+        <button class="btn secondary" id="first-create-guest">Als Gast fortfahren</button>`, 'first-start-modal');
+      $('#first-create-profile').onclick = () => { closeModal(); profileEditMenu(true); };
+      $('#first-create-guest').onclick = () => { closeModal(); portalBurn(btn, setupMenu); };
+      return;
+    }
+  }
+  portalBurn(btn, setupMenu);
+}
 function portalToJoin(btn) { portalBurn(btn, openGamesMenu); }
 // „Spiel beitreten“: Liste offener, wartender Lobbys (Server-Endpunkt
 // /api/open-games). Beitreten führt direkt in die Lobby des Spiels.
@@ -4451,7 +4694,7 @@ function badge(p) {
   const identityChip = p.isBot ? '<span class="chip">BOT</span>' : guestChip(p);
   return `<div class="badge ${turn?'turn':''} ${leader?'leader':''} ${leader && p.seat===state.mySeat?'own-leader':''}">
     ${playerAvatarHtml(p,'small')}
-    <div class="bname ${badgeNameClass(displayName(p))}"><span class="bname-text" title="${esc(displayName(p))}">${esc(displayName(p))}</span></div>
+    <div class="bname ${badgeNameClass(displayName(p))}"><span class="bname-text" title="${esc(displayName(p))}">${softHyphenHtml(displayName(p))}</span></div>
     <div class="bbid">${p.bid!==null ? 'Ansage '+p.bid
       : p.bidDone ? (state.bidMode==='geheim' ? 'Ansage geheim' : 'Ansage ✓')
       : 'Ansage –'} ${dots(p)} ${identityChip} <span class="bscore" title="Punkte">${p.score} Pkt</span></div>

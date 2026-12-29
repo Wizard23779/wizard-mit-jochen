@@ -2,7 +2,7 @@
 // Komplett-Reset (Dennis): Ein Client mit alter lokaler Identität
 // (Profil-ID + Snapshot aus der Zeit VOR dem Reset) darf sein altes
 // Profil beim Server-Kontakt NICHT still wieder anlegen.
-// Epoche 2 verschärft die Regel, nachdem Dennis' Profil nach dem
+// Epoche 2 verschärfte die Regel, nachdem Dennis' Profil nach dem
 // ersten Reset per Heartbeat OHNE Epochen-Angabe als leere Hülle
 // zurückgekommen war: Ein Profil entsteht NUR über den ausdrücklichen
 // Erstellen-Ablauf (POST /api/profile mit create:true) oder einen
@@ -16,9 +16,11 @@ const server = require('../server');
 const EPOCH = R.STORE_EPOCH;
 const STALE = EPOCH - 1;
 (async () => {
-  // 0) Zweiter Reset: Die laufende Generation ist 2, und ein Store der
-  // Vorgeneration (mit Profilen) wird von ensureStore leer geräumt.
-  assert.strictEqual(EPOCH, 2, 'STORE_EPOCH muss für den zweiten Reset auf 2 stehen');
+  // 0) Dritter Reset: Die laufende Generation ist 3 (Dennis will den
+  // neuen Erststart-Ablauf wie ein neuer Spieler testen), und ein
+  // Store der Vorgeneration (mit Profilen) wird von ensureStore
+  // leer geräumt.
+  assert.strictEqual(EPOCH, 3, 'STORE_EPOCH muss für den dritten Reset auf 3 stehen');
   const altStore = { storeEpoch: STALE, players: { 'p-alt': { id: 'p-alt', name: 'Alt' } },
     countedGames: {}, daily: {}, friends: {}, friendRequests: [], invites: [], presence: {}, chat: [], chatSeq: 0, dms: {}, dmRead: {} };
   R.ensureStore(altStore);

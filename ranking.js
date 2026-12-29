@@ -43,7 +43,7 @@ const LADDER_VERSION = 3;
 // bzw. einen Snapshot der laufenden Generation, nie mehr über
 // Heartbeat/Presence/Abfragen (siehe server.js und weiter unten bei
 // recordGame/recordDaily/evaluateAchievements).
-const STORE_EPOCH = 2;
+const STORE_EPOCH = 3;
 const LADDER_DELTAS = {
   3: [6, 0, -6],
   4: [7, 2, -2, -7],
