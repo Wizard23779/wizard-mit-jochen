@@ -454,6 +454,8 @@ function getOptions() {
     musicVolume: vol('wiz-music-volume', 30),
     sfx: localStorage.getItem('wiz-sfx') !== '0',
     sfxVolume: vol('wiz-sfx-volume', 60),
+    fxVolume: vol('wiz-fx-volume', 60),
+    clickVolume: vol('wiz-click-volume', 60),
   };
 }
 function applyReduceMotion() {
@@ -896,7 +898,7 @@ function playerAvatarHtml(p, cls) { return avatarHtml(p && p.avatar, p && p.colo
 let musicEl = null, introEl = null, musicUnlocked = false;
 let introState = 'idle'; // idle | waiting | playing | crossfading | done
 let introVisible = false, introAutoplay = false, introSuppressDismiss = false;
-let audioCtx = null, sfxMaster = null, noiseBuffer = null;
+let audioCtx = null, sfxMaster = null, fxBus = null, clickBus = null, noiseBuffer = null;
 const audioFadeTimers = new WeakMap();
 function ensureMusic() {
   if (musicEl) return musicEl;
@@ -992,6 +994,8 @@ function crossfadeToMenuMusic(duration = 2400, force = false) {
 function applyAudioOptions() {
   const o = getOptions();
   if (sfxMaster) sfxMaster.gain.value = o.sfx ? (o.sfxVolume / 100) * 0.9 : 0;
+  if (fxBus) fxBus.gain.value = o.sfx ? (o.fxVolume / 100) * 0.9 : 0;
+  if (clickBus) clickBus.gain.value = o.sfx ? (o.clickVolume / 100) * 0.9 : 0;
   if (!musicUnlocked) return; // erst nach Autoplay-Freigabe oder erstem Tap starten
   const audible = o.music && o.musicVolume > 0 && document.visibilityState === 'visible';
   if (!audible) {
@@ -1046,9 +1050,15 @@ function unlockAudio(event) {
       if (AC) {
         audioCtx = new AC();
         sfxMaster = audioCtx.createGain();
+        fxBus = audioCtx.createGain();
+        clickBus = audioCtx.createGain();
         const o = getOptions();
         sfxMaster.gain.value = o.sfx ? (o.sfxVolume / 100) * 0.9 : 0;
+        fxBus.gain.value = o.sfx ? (o.fxVolume / 100) * 0.9 : 0;
+        clickBus.gain.value = o.sfx ? (o.clickVolume / 100) * 0.9 : 0;
         sfxMaster.connect(audioCtx.destination);
+        fxBus.connect(audioCtx.destination);
+        clickBus.connect(audioCtx.destination);
       }
     } catch {}
   }
@@ -1070,9 +1080,31 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 // --- Synthese-Bausteine ---
-function sfxReady() {
+function sfxReady(bus) {
+  // Drei getrennte Lautstärke-Kanäle (Dennis): Spiel-Geräusche über
+  // sfxMaster (wiz-sfx-volume), Karten-Effekt-Töne über den fxBus
+  // (wiz-fx-volume, eigener Regler „Karten-Effekte“ in den Optionen)
+  // und Tasten-Töne über den clickBus (wiz-click-volume). Der
+  // Geräusche-Schalter (wiz-sfx) schaltet alle drei gemeinsam
+  // an/aus; die Musik läuft davon getrennt wie bisher.
   const o = getOptions();
-  return o.sfx && o.sfxVolume > 0 && audioCtx && sfxMaster && document.visibilityState === 'visible';
+  if (!o.sfx || !audioCtx || document.visibilityState !== 'visible') return false;
+  if (bus === 'fx') return !!fxBus && o.fxVolume > 0;
+  if (bus === 'click') return !!clickBus && o.clickVolume > 0;
+  return !!sfxMaster && o.sfxVolume > 0;
+}
+let sfxBusOverride = null;
+function sfxBusNode(bus) {
+  if (bus === 'fx') return fxBus;
+  if (bus === 'click') return clickBus;
+  return sfxMaster;
+}
+// Führt fn mit einem festen Ziel-Kanal aus (für SPECIAL_SFX & Co.,
+// deren tone-/noiseHit-Aufrufe synchron durchlaufen).
+function withSfxBus(bus, fn) {
+  const prev = sfxBusOverride;
+  sfxBusOverride = bus;
+  try { fn(); } finally { sfxBusOverride = prev; }
 }
 function getNoise() {
   if (noiseBuffer) return noiseBuffer;
@@ -1082,9 +1114,10 @@ function getNoise() {
   for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
   return noiseBuffer;
 }
-// Ton mit Frequenzverlauf; opts: type, gain, attack, delay, vibrato
+// Ton mit Frequenzverlauf; opts: type, gain, attack, delay, vibrato, bus
 function tone(f0, f1, dur, opts = {}) {
-  if (!sfxReady()) return;
+  const bus = opts.bus || sfxBusOverride;
+  if (!sfxReady(bus)) return;
   const t0 = audioCtx.currentTime + (opts.delay || 0);
   const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
   osc.type = opts.type || 'sine';
@@ -1099,12 +1132,13 @@ function tone(f0, f1, dur, opts = {}) {
   g.gain.setValueAtTime(0.0001, t0);
   g.gain.exponentialRampToValueAtTime(peak, t0 + att);
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  osc.connect(g); g.connect(sfxMaster);
+  osc.connect(g); g.connect(sfxBusNode(bus));
   osc.start(t0); osc.stop(t0 + dur + 0.05);
 }
-// Gefiltertes Rauschen; opts: type, f0, f1, q, gain, attack, delay
+// Gefiltertes Rauschen; opts: type, f0, f1, q, gain, attack, delay, bus
 function noiseHit(dur, opts = {}) {
-  if (!sfxReady()) return;
+  const bus = opts.bus || sfxBusOverride;
+  if (!sfxReady(bus)) return;
   const t0 = audioCtx.currentTime + (opts.delay || 0);
   const src = audioCtx.createBufferSource(); src.buffer = getNoise(); src.loop = true;
   const flt = audioCtx.createBiquadFilter();
@@ -1115,7 +1149,7 @@ function noiseHit(dur, opts = {}) {
   g.gain.setValueAtTime(0.0001, t0);
   g.gain.exponentialRampToValueAtTime(peak, t0 + att);
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  src.connect(flt); flt.connect(g); g.connect(sfxMaster);
+  src.connect(flt); flt.connect(g); g.connect(sfxBusNode(bus));
   src.start(t0, Math.random()); src.stop(t0 + dur + 0.05);
 }
 function bell(freq, dur = 0.7, gain = 0.08, delay = 0) {
@@ -1151,8 +1185,15 @@ const SPECIAL_SFX = {
       noiseHit(0.85, { type: 'lowpass', f0: 480, f1: 70, gain: 0.17, attack: 0.01, delay: d + 0.03 });
     }
   },
-  fee() { // helles Glitzern
-    [1568, 2093, 2637, 3136].forEach((f, i) => bell(f, 0.55, 0.05, i * 0.07));
+  fee() { // Irrlicht: ätherisches Fantasy-Schimmern – schwebende
+    // Ton-Gleiten statt nur Glöckchen, weiche Glitzer-Töne mit
+    // langem Ausklang und ein hauchfeiner Licht-Atem darüber
+    // (Dennis: „irgendwas Fantasy mäßigeres“).
+    tone(1568, 2093, 1.1, { gain: 0.045, attack: 0.35 });
+    tone(2093, 2637, 1.0, { gain: 0.04, attack: 0.4, delay: 0.35 });
+    tone(2637, 2093, 0.9, { gain: 0.032, attack: 0.3, delay: 0.8 });
+    [3136, 2637, 3520, 2093].forEach((f, i) => bell(f, 0.85, 0.032, 0.12 + i * 0.22));
+    noiseHit(1.7, { type: 'highpass', f0: 5200, f1: 6800, gain: 0.018, attack: 0.6 });
   },
   bombe() { // Riss: Sog-Rauschen – Windzug ins Nichts (Frequenz und
     // Lautstärke laufen in den Spalt hinein), dann dumpfer Nachhall.
@@ -1160,47 +1201,91 @@ const SPECIAL_SFX = {
     noiseHit(1.5, { type: 'highpass', f0: 700, f1: 5200, gain: 0.05, attack: 0.45 });
     noiseHit(0.5, { type: 'lowpass', f0: 700, f1: 80, gain: 0.18, attack: 0.01, delay: 1.35 });
   },
-  werwolf() { // Heulen
-    tone(392, 784, 0.55, { gain: 0.09, attack: 0.16, vibrato: 5 });
-    tone(784, 587, 0.65, { gain: 0.085, attack: 0.05, delay: 0.5, vibrato: 5 });
+  werwolf() { // Mondbestie: düsteres, fernes Wolfsgeheul – dunkler
+    // Ton, der langsam aufsteigt, mit Vibrato zittert und abfällt;
+    // ein zweites, leiseres Heulen antwortet aus der Ferne, darunter
+    // kalter Nachtwind (Dennis: „am besten Wolfs geheul“).
+    tone(311, 622, 0.7, { type: 'triangle', gain: 0.10, attack: 0.28, vibrato: 5.5 });
+    tone(622, 415, 0.85, { type: 'triangle', gain: 0.095, attack: 0.06, delay: 0.68, vibrato: 5.5 });
+    tone(262, 523, 0.6, { type: 'triangle', gain: 0.045, attack: 0.3, delay: 1.05, vibrato: 5 });
+    tone(523, 392, 0.7, { type: 'triangle', gain: 0.04, attack: 0.05, delay: 1.62, vibrato: 5 });
+    noiseHit(1.9, { type: 'lowpass', f0: 260, f1: 140, gain: 0.05, attack: 0.5 });
   },
-  jongleur() { // Klingentänzer: zwei metallische Schnitte (passend
-    // zu den zwei Stahlblitzen des Effekts) + kalte Klingen-Töne
-    noiseHit(0.3, { f0: 900, f1: 4600, q: 2.6, gain: 0.10, attack: 0.003 });
-    noiseHit(0.3, { f0: 1100, f1: 5200, q: 2.6, gain: 0.09, attack: 0.003, delay: 0.32 });
-    [2960, 2489].forEach((f, i) => tone(f, f * 0.97, 0.14, { type: 'triangle', gain: 0.04, delay: 0.04 + i * 0.32 }));
+  jongleur() { // Klingentänzer: aufblitzende Klingen – helle,
+    // metallische Schneide-Zischer, die schnell aufwärts blitzen,
+    // dazu kurze Stahl-Pings im Takt der Klingen-Blitze. Bewusst
+    // KEIN tiefer Klang (Dennis: „einfach aufblitzende klingen“).
+    noiseHit(0.22, { f0: 2800, f1: 7400, q: 5.5, gain: 0.11, attack: 0.002 });
+    noiseHit(0.2, { f0: 3400, f1: 8200, q: 6, gain: 0.10, attack: 0.002, delay: 0.3 });
+    noiseHit(0.3, { f0: 2400, f1: 6800, q: 5, gain: 0.09, attack: 0.002, delay: 0.58 });
+    [3520, 4186, 4699].forEach((f, i) =>
+      tone(f, f * 1.01, 0.1, { type: 'triangle', gain: 0.035, attack: 0.001, delay: 0.03 + i * 0.3 }));
+    tone(5274, 5274, 0.16, { gain: 0.028, attack: 0.001, delay: 0.62 });
   },
   wolke() { // Sturmwirbel: heulender Wind, der aufzieht und abflaut
     noiseHit(1.8, { f0: 320, f1: 1150, q: 2.6, gain: 0.13, attack: 0.45 });
     noiseHit(1.7, { f0: 1150, f1: 420, q: 3, gain: 0.09, attack: 0.3, delay: 0.5 });
   },
-  gestaltenwandler() { // Verwandlungs-Wisch
-    tone(220, 880, 0.32, { gain: 0.07 });
-    tone(880, 330, 0.36, { gain: 0.06, delay: 0.28 });
-    noiseHit(0.6, { f0: 500, f1: 2600, q: 3, gain: 0.05 });
+  gestaltenwandler() { // Doppelgänger: ein dunkles Klang-Motiv –
+    // und exakt dasselbe antwortet versetzt und einen Hauch tiefer
+    // wie ein unheimliches Echo; dazu spiegeln sich zwei Töne
+    // gegenläufig (einer steigt, einer fällt) wie zwei Gestalten,
+    // die auseinander treten (Dennis: neuer Ton zum Motiv).
+    tone(330, 495, 0.4, { type: 'triangle', gain: 0.075, attack: 0.02 });
+    bell(660, 0.5, 0.045, 0.05);
+    tone(320, 480, 0.4, { type: 'triangle', gain: 0.06, attack: 0.02, delay: 0.42 });
+    bell(640, 0.5, 0.036, 0.47);
+    tone(220, 440, 1.1, { gain: 0.04, attack: 0.25, delay: 0.15 });
+    tone(440, 220, 1.1, { gain: 0.04, attack: 0.25, delay: 0.15 });
   },
-  bannkreis() { // tiefer, dunkler Klang: Grundton + Quinte + Oktave
-    tone(73.4, 73.4, 1.7, { type: 'triangle', gain: 0.15, attack: 0.05 });
-    tone(110, 110, 1.5, { type: 'triangle', gain: 0.09, attack: 0.08, delay: 0.05 });
-    [146.8, 220, 293.7].forEach((f, i) => bell(f, 1.3, 0.05, i * 0.07));
-    tone(1200, 2400, 0.5, { gain: 0.02, attack: 0.12 });
+  bannkreis() { // Zauberritual: tiefer Glockenschlag, darunter ein
+    // dunkles Beschwörungs-Summen (eng gestapelte Töne mit langsamem
+    // Anschwellen, eine Stimme leicht verstimmt wie fernes Singen),
+    // ein zweiter Schlag als Antwort – magisch und feierlich
+    // (Dennis: „etwas magisches wie so'n Zauberritual“).
+    bell(73.4, 1.9, 0.16, 0);
+    bell(55, 1.7, 0.10, 0.55);
+    [73.4, 110, 146.8, 220].forEach((f, i) =>
+      tone(f, f, 1.8, { type: 'triangle', gain: 0.055, attack: 0.45, delay: 0.08 + i * 0.09 }));
+    tone(110.8, 110.8, 1.6, { type: 'triangle', gain: 0.03, attack: 0.5, delay: 0.2 });
+    noiseHit(1.4, { f0: 500, f1: 1500, q: 1.1, gain: 0.035, attack: 0.6 });
+    bell(293.7, 1.2, 0.04, 1.05);
   },
-  umkehr() { // Krone/Trompete, rückwärts-artig anschwellend
-    [392, 523.3, 659.3].forEach((f, i) =>
-      tone(f, f, 0.34, { type: 'sawtooth', gain: 0.045, attack: 0.26, delay: i * 0.13 }));
-    bell(1046.5, 0.7, 0.05, 0.4);
+  umkehr() { // Mystische Umkehr: Klänge, die wie rückwärts
+    // abgespielt anschwellen (langes Einschwingen statt Anschlag)
+    // und dabei abwärts gleiten – ein magischer Sog, der am
+    // Höhepunkt in einem hellen Schimmer-Glockenton aufgeht
+    // (Dennis: „ähnlich auch magisch mystisch“).
+    tone(1318.5, 659.3, 0.95, { gain: 0.075, attack: 0.88 });
+    tone(1760, 880, 0.8, { gain: 0.05, attack: 0.72, delay: 0.18 });
+    noiseHit(1.15, { f0: 4200, f1: 480, q: 2.2, gain: 0.07, attack: 0.95 });
+    tone(987.8, 493.9, 0.7, { type: 'triangle', gain: 0.05, attack: 0.6, delay: 0.3 });
+    bell(1568, 0.9, 0.055, 1.0);
+    tone(659.3, 1318.5, 0.5, { gain: 0.03, attack: 0.05, delay: 1.05 });
   },
-  farbwechsel() { // Farb-Wirbel: vier Töne aufwärts
-    [440, 554.4, 659.3, 880].forEach((f, i) => tone(f, f * 1.01, 0.3, { type: 'triangle', gain: 0.07, delay: i * 0.09 }));
-    noiseHit(0.45, { f0: 600, f1: 2800, q: 2.5, gain: 0.045 });
+  farbwechsel() { // Prisma-Lichtwechsel: ein heller Licht-Wisch
+    // fährt aufwärts, darüber bricht sich der Klang wie in einem
+    // Prisma in eine aufsteigende Ton-Folge bis ins helle
+    // Glitzern, gekrönt von einem kurzen Licht-Blitz (Dennis:
+    // neuer Ton, „irgendwas anderes besseres“).
+    noiseHit(0.85, { f0: 500, f1: 5400, q: 2.4, gain: 0.075, attack: 0.12 });
+    [523.3, 659.3, 784, 1046.5, 1318.5, 1568].forEach((f, i) =>
+      tone(f, f * 1.02, 0.42, { type: 'triangle', gain: 0.055, attack: 0.02, delay: i * 0.085 }));
+    [2093, 2637, 3136].forEach((f, i) => bell(f, 0.6, 0.035, 0.5 + i * 0.07));
+    tone(1568, 3136, 0.5, { gain: 0.03, attack: 0.2, delay: 0.45 });
   },
   nebel() { // dumpfes Rauschen
     noiseHit(1.2, { type: 'lowpass', f0: 650, f1: 180, gain: 0.13, attack: 0.3 });
   },
-  dieb() { // Münzen/Sack
-    for (let i = 0; i < 5; i++)
-      tone(2600 + Math.random() * 1400, 2400, 0.14, { type: 'triangle', gain: 0.04, delay: i * 0.055 });
-    tone(130, 75, 0.18, { gain: 0.08, delay: 0.26 });
+  dieb() { // Schatten-Griff: ein leiser, schneller Schatten-Zug,
+    // ein kurzes Stoff-Rascheln, dann ist die Karte weg – nur ein
+    // winziger Gold-Glanz verrät den Griff (Dennis: neuer Ton,
+    // passend zum Dieb-Motiv statt Münzen-Geklimper).
+    noiseHit(0.24, { f0: 2600, f1: 420, q: 1.8, gain: 0.085, attack: 0.004 });
+    noiseHit(0.1, { type: 'highpass', f0: 3000, f1: 4600, gain: 0.03, attack: 0.003, delay: 0.05 });
+    noiseHit(0.16, { f0: 1500, f1: 300, q: 1.6, gain: 0.06, attack: 0.004, delay: 0.16 });
+    bell(2637, 0.35, 0.03, 0.3);
+    tone(120, 70, 0.14, { gain: 0.05, delay: 0.3 });
   },
   fluchweberin() { // dunkles Flüstern, fallende Glocken
     [880, 698.5, 587.3].forEach((f, i) => bell(f, 0.8, 0.05, i * 0.16));
@@ -1221,7 +1306,7 @@ const SPECIAL_SFX = {
 };
 // Knistern/Lodern aus vielen kurzen, zufälligen Rausch-Stößen.
 function sfxCrackle(n, dur, opts = {}) {
-  if (!sfxReady()) return;
+  if (!sfxReady(sfxBusOverride)) return;
   for (let i = 0; i < n; i++)
     noiseHit(0.03 + Math.random() * 0.05, {
       type: opts.type || 'bandpass', f0: (opts.f0 || 2400) * (0.7 + Math.random() * 0.8),
@@ -1240,13 +1325,16 @@ function fxSfxZauberer(suit) {
     noiseHit(1.5, { f0: 900, f1: 1500, q: 0.8, gain: 0.05, attack: 0.25, delay: 0.1 });
     sfxCrackle(16, 1.5, { f0: 2600, gain: 0.055 });
     tone(65, 48, 1.5, { type: 'triangle', gain: 0.07, attack: 0.2 });
-  } else if (suit === 'blau') { // Tiefwasser: Brodeln/Blubbern + leises Rauschen
-    for (let i = 0; i < 7; i++) {
-      const d = 0.15 + i * 0.22 + Math.random() * 0.08;
-      tone(160 + Math.random() * 130, 420 + Math.random() * 260, 0.16,
-        { gain: 0.045, attack: 0.03, delay: d });
-    }
-    noiseHit(1.8, { type: 'lowpass', f0: 700, f1: 350, gain: 0.05, attack: 0.4 });
+  } else if (suit === 'blau') { // Tiefsee-Magie: dunkles, mystisches
+    // Wasser – ein tiefer Sog abwärts, ein dumpfer Unterwasser-Gong
+    // und langsames, schweres Brodeln ganz unten; dazu ein ferner,
+    // feiner Zauber-Schimmer. Kein helles Plätschern (Dennis).
+    tone(196, 98, 1.6, { type: 'triangle', gain: 0.10, attack: 0.35 });
+    bell(146.8, 1.7, 0.075, 0.15);
+    tone(98, 147, 1.1, { gain: 0.06, attack: 0.5, delay: 0.3 });
+    tone(82.4, 123.5, 0.9, { gain: 0.05, attack: 0.45, delay: 0.85 });
+    noiseHit(1.8, { type: 'lowpass', f0: 420, f1: 130, gain: 0.085, attack: 0.5 });
+    tone(2349.3, 2349.3, 1.2, { gain: 0.014, attack: 0.6, delay: 0.5 });
   } else if (suit === 'gruen') { // Wald: Blätter-Rascheln + sanfter Wind
     sfxCrackle(13, 1.5, { type: 'highpass', f0: 3400, gain: 0.028 });
     noiseHit(1.8, { f0: 500, f1: 900, q: 1.2, gain: 0.055, attack: 0.5 });
@@ -1268,9 +1356,13 @@ function sfxForCard(cardId) {
   setTimeout(() => {
     // Magier bekommen ihren Farb-Sound; bei „Animationen
     // reduzieren“ bleiben auch die Effekt-Sounds stumm.
-    if (key === 'zauberer') { if (!motionReduced()) fxSfxZauberer(c.suit); return; }
+    // Alle Effekt-Töne laufen über den eigenen Karten-Effekte-Kanal
+    // (Regler „Karten-Effekte“ in den Optionen).
     if (motionReduced()) return;
-    SPECIAL_SFX[key]();
+    withSfxBus('fx', () => {
+      if (key === 'zauberer') fxSfxZauberer(c.suit);
+      else SPECIAL_SFX[key]();
+    });
   }, 55);
 }
 // Spielstand beobachten: neue Karten, Rundenbeginn, Trumpf, Einsammeln.
@@ -1289,10 +1381,10 @@ function observeAudioState(s) {
     sfxShuffle();
     if (s.trumpCard) sfxFlip(0.55);
     if (s.phase === 'trumpChoice' && s.pending && s.pending.reason === 'werwolf')
-      setTimeout(() => SPECIAL_SFX.werwolf(), 700);
+      setTimeout(() => withSfxBus('fx', () => SPECIAL_SFX.werwolf()), 700);
   } else if (s.trumpCard && s.trumpCard !== audioPrev.trumpCard && s.phase === 'trumpChoice') {
     sfxFlip(0);
-    if (s.pending && s.pending.reason === 'werwolf') setTimeout(() => SPECIAL_SFX.werwolf(), 250);
+    if (s.pending && s.pending.reason === 'werwolf') setTimeout(() => withSfxBus('fx', () => SPECIAL_SFX.werwolf()), 250);
   }
   for (const p of (s.trick || [])) {
     const key = `${s.round}:${p.cardId}`;
@@ -2183,7 +2275,10 @@ function observeFxState(s) {
 // Holzklang), Zurück (tiefer Stein, fallend), Ansage (zwei helle
 // Bestätigungs-Töne) und Haupt-Button (satter Klang) sind unterscheidbar.
 // Karten haben ihr eigenes Geräusch.
-function sfxClick(kind = 'normal') {
+function sfxClick(kind = 'normal') { // läuft über den Tasten-Töne-Kanal
+  withSfxBus('click', () => sfxClickTone(kind));
+}
+function sfxClickTone(kind = 'normal') {
   if (kind === 'back') { // tiefer Stein-Anschlag, Ton fällt
     noiseHit(0.07, { type: 'lowpass', f0: 1100, f1: 320, gain: 0.22 });
     tone(210, 118, 0.14, { type: 'triangle', gain: 0.17, attack: 0.002 });
@@ -4041,6 +4136,10 @@ function optionsMenu() {
         🃏 Karten- und Effekt-Geräusche</label>
       <label>Geräusche-Lautstärke <span id="opt-sfx-vol-label">${o.sfxVolume}%</span></label>
       <input type="range" id="opt-sfx-volume" min="0" max="100" step="5" value="${o.sfxVolume}">
+      <label>Karten-Effekte-Lautstärke <span id="opt-fx-vol-label">${o.fxVolume}%</span></label>
+      <input type="range" id="opt-fx-volume" min="0" max="100" step="5" value="${o.fxVolume}">
+      <label>Tasten-Töne-Lautstärke <span id="opt-click-vol-label">${o.clickVolume}%</span></label>
+      <input type="range" id="opt-click-volume" min="0" max="100" step="5" value="${o.clickVolume}">
       <label class="chk plusminus-row"><input type="checkbox" id="opt-motion" ${o.reduceMotion?'checked':''}>
         Animationen reduzieren (ruhiger Hintergrund, keine Funken)</label>
       <div class="hint" id="opt-saved">Wird automatisch gespeichert und im Spiel-Setup als Standard übernommen.</div>
@@ -4075,6 +4174,20 @@ function optionsMenu() {
     unlockAudio(); saved();
   };
   $('#opt-sfx-volume').onchange = () => sfxCard(); // Probehören beim Loslassen
+  $('#opt-fx-volume').oninput = e => {
+    localStorage.setItem('wiz-fx-volume', e.target.value);
+    $('#opt-fx-vol-label').textContent = e.target.value + '%';
+    unlockAudio(); saved();
+  };
+  $('#opt-fx-volume').onchange = () => { // Probehören: Irrlicht-Schimmer
+    if (getOptions().sfx && !motionReduced()) withSfxBus('fx', () => SPECIAL_SFX.fee());
+  };
+  $('#opt-click-volume').oninput = e => {
+    localStorage.setItem('wiz-click-volume', e.target.value);
+    $('#opt-click-vol-label').textContent = e.target.value + '%';
+    unlockAudio(); saved();
+  };
+  $('#opt-click-volume').onchange = () => sfxClick('normal'); // Probehören beim Loslassen
   $('#opt-motion').onchange = e => {
     localStorage.setItem('wiz-reduce-motion', e.target.checked ? '1' : '0');
     applyReduceMotion(); saved();

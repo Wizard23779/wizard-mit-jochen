@@ -178,6 +178,33 @@ assert.ok(!appJs.includes('komplett Stille, auch im Intro'), 'Musik-Zusatztext i
 assert.ok(!appJs.includes('Dunkle Hintergrundmusik (Intro + Menü)'), 'Musik-Zusatztext ist noch vorhanden');
 console.log('OK Client: Musik-Zusatztext entfernt, Schalter + Regler bleiben');
 
+// Getrennte Lautstärke-Kanäle (Dennis): eigener Regler
+// „Karten-Effekte“ nur für die Effekt-Töne der gespielten Karten
+// und ein eigener Regler für die Tasten-Töne; Musik und die
+// übrigen Spiel-Geräusche behalten ihre bisherigen Regler.
+for (const marker of ['wiz-fx-volume', 'wiz-click-volume', 'opt-fx-volume', 'opt-click-volume',
+  'opt-fx-vol-label', 'opt-click-vol-label', 'Karten-Effekte-Lautstärke', 'Tasten-Töne-Lautstärke',
+  "fxVolume: vol('wiz-fx-volume', 60)", "clickVolume: vol('wiz-click-volume', 60)",
+  'function withSfxBus', "withSfxBus('fx'", "withSfxBus('click'", 'function sfxBusNode',
+  'fxBus.gain.value', 'clickBus.gain.value'])
+  assert.ok(appJs.includes(marker), `Audio-Kanal-Marker fehlt: ${marker}`);
+console.log('OK Client: getrennte Lautstärke-Kanäle (Karten-Effekte + Tasten-Töne)');
+
+// Neue Effekt-Sounds für 9 Karten (Dennis): je Karte eine
+// unverwechselbare Signatur im Code (die Klang-Probe selbst läuft
+// im fx.test.js über die echte Sound-Kette).
+for (const marker of ['f0: 2800, f1: 7400', // Klingentänzer: Klingen-Aufblitzen
+  'tone(311, 622', // Mondbestie: dunkles Wolfsgeheul
+  'bell(73.4, 1.9', // Bannkreis: tiefer Ritual-Glockenschlag
+  'f0: 4200, f1: 480', // Umkehr: abwärts saugender Mystik-Klang
+  'tone(1568, 2093, 1.1', // Irrlicht: schwebendes Fantasy-Gleiten
+  'f0: 500, f1: 5400', // Farbwechsel: Prisma-Lichtwisch
+  'tone(196, 98, 1.6', // Blauer Magier: tiefer Wasser-Sog
+  'f0: 2600, f1: 420', // Dieb: schneller Schatten-Zug
+  'tone(220, 440, 1.1', 'tone(440, 220, 1.1']) // Doppelgänger: Spiegel-Töne
+  assert.ok(appJs.includes(marker), `Sound-Signatur fehlt: ${marker}`);
+console.log('OK Client: 9 neue Effekt-Sound-Signaturen vorhanden');
+
 // Intro-Musik: eigenes Stück, erster Tap startet sie im Intro, nächster
 // Tap crossfadet in die Menü-Musik; Optionen gelten für beide.
 for (const marker of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3', 'function ensureIntroMusic',
@@ -190,8 +217,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v103'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=103') && swJs.includes('/style.css?v=103'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v104'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=104') && swJs.includes('/style.css?v=104'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);

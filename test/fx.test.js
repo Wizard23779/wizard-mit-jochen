@@ -24,7 +24,7 @@ assert.ok(/(?:let|var|const)\s+fxSpread\s*=/.test(appJs),
   'fxSpread ist nicht deklariert – Strict-Mode-ReferenceError killt alle Effekte (v102-Bug)');
 console.log('OK FX: fxSpread ist deklariert');
 
-const startIdx = appJs.indexOf('function sfxReady()');
+const startIdx = appJs.indexOf('function sfxReady(');
 const endIdx = appJs.indexOf('// Tasten-/Klick-Töne');
 assert.ok(startIdx > 0 && endIdx > startIdx, 'FX-Region in app.js nicht gefunden');
 const region = appJs.slice(startIdx, endIdx);
@@ -65,14 +65,45 @@ const documentStub = {
 };
 
 // ---------- Audio-Stubs ----------
-const audio = { oscStarts: 0, srcStarts: 0 };
-function param() { return { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {}, setTargetAtTime() {} }; }
+// Die Stubs protokollieren jeden gestarteten Oszillator/Rausch-
+// Puffer samt Frequenzen und Ziel-Kanal (Bus). Die ersten drei
+// erzeugten Gains sind in Erstellungsreihenfolge sfxMaster (Spiel-
+// Geräusche), fxBus (Karten-Effekte) und clickBus (Tasten-Töne) –
+// so legt sie das Prelude unten an, wie unlockAudio im echten Code.
+const audio = { oscStarts: 0, srcStarts: 0, gains: [], oscLog: [], noiseLog: [] };
+function param() {
+  return { value: 0, _set: [],
+    setValueAtTime(v) { this._set.push(v); },
+    exponentialRampToValueAtTime(v) { this._set.push(v); },
+    linearRampToValueAtTime(v) { this._set.push(v); },
+    setTargetAtTime() {} };
+}
+function busNameOf(node) {
+  let n = node, hops = 0;
+  while (n && hops++ < 6) {
+    if (n === audio.gains[0]) return 'sfx';
+    if (n === audio.gains[1]) return 'fx';
+    if (n === audio.gains[2]) return 'click';
+    n = n._to;
+  }
+  return '?';
+}
 class FakeAC {
   constructor() { this.currentTime = 0; this.sampleRate = 44100; this.state = 'running'; this.destination = {}; }
-  createGain() { return { gain: param(), connect() {}, disconnect() {} }; }
-  createOscillator() { return { type: '', frequency: param(), connect() {}, start() { audio.oscStarts++; }, stop() {} }; }
-  createBufferSource() { return { buffer: null, loop: false, connect() {}, start() { audio.srcStarts++; }, stop() {} }; }
-  createBiquadFilter() { return { type: '', Q: param(), frequency: param(), gain: param(), connect() {} }; }
+  createGain() { const g = { gain: param(), _to: null, connect(t) { this._to = t; }, disconnect() {} }; audio.gains.push(g); return g; }
+  createOscillator() {
+    const o = { type: '', frequency: param(), _to: null, connect(t) { this._to = t; },
+      start() { audio.oscStarts++; audio.oscLog.push({ type: o.type, freqs: o.frequency._set.slice(), bus: busNameOf(o._to) }); },
+      stop() {} };
+    return o;
+  }
+  createBufferSource() {
+    const s = { buffer: null, loop: false, _to: null, connect(t) { this._to = t; },
+      start() { audio.srcStarts++; const f = s._to || {}; audio.noiseLog.push({ ftype: f.type || '', freqs: (f.frequency && f.frequency._set) ? f.frequency._set.slice() : [], bus: busNameOf(s._to) }); },
+      stop() {} };
+    return s;
+  }
+  createBiquadFilter() { return { type: '', Q: param(), frequency: param(), gain: param(), _to: null, connect(t) { this._to = t; } }; }
   createBuffer(ch, len) { return { getChannelData: () => new Float32Array(len) }; }
   resume() { return Promise.resolve(); }
 }
@@ -90,9 +121,11 @@ const safeSetTimeout = (fn, ms, ...a) => setTimeout(() => { try { fn(...a); } ca
 const prelude = `'use strict';
 let audioCtx = new (window.AudioContext)();
 let sfxMaster = audioCtx.createGain(); sfxMaster.connect(audioCtx.destination);
+let fxBus = audioCtx.createGain(); fxBus.connect(audioCtx.destination);
+let clickBus = audioCtx.createGain(); clickBus.connect(audioCtx.destination);
 let noiseBuffer = null;
 let state = null;
-function getOptions() { return { sfx: true, sfxVolume: 45, music: true, musicVolume: 25, reduceMotion: false, name: 'T' }; }
+function getOptions() { return { sfx: true, sfxVolume: 45, fxVolume: 70, clickVolume: 50, music: true, musicVolume: 25, reduceMotion: false, name: 'T' }; }
 function motionReduced() { return getOptions().reduceMotion; }
 function cardImg(id) { return '/cards/' + id + '.webp'; }
 function esc(s) { return String(s); }
@@ -155,6 +188,81 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await sleep(200); pumpFrames(5);
   assert.ok(api.fxParts() > partsSolo, 'Test-Spiel: eigene Karte ohne Effekt-Partikel');
   console.log('OK FX: Test-Spiel (Solo) – eigene Karte löst Effekt aus');
+
+  // --- Neue Effekt-Sounds (9 Karten, Dennis) + getrennte Kanäle ---
+  // Jede der 9 überarbeiteten Karten muss ihren Effekt-Sound auf
+  // dem Karten-Effekte-Kanal (fxBus) starten – der Karten-Schlag
+  // selbst bleibt auf dem Spiel-Geräusche-Kanal. Dazu je Karte eine
+  // Klang-Signatur, die den neuen Sound vom alten unterscheidet.
+  const cardCases = [
+    ['sonder-jongleur', 'Klingentänzer'],
+    ['sonder-werwolf', 'Mondbestie'],
+    ['sonder-bannkreis', 'Bannkreis'],
+    ['sonder-umkehr', 'Umkehr'],
+    ['sonder-fee', 'Irrlicht'],
+    ['sonder-farbwechsel', 'Farbwechsel'],
+    ['blau-zauberer', 'Blauer Magier'],
+    ['sonder-dieb', 'Dieb'],
+    ['sonder-gestaltenwandler', 'Doppelgänger'],
+  ];
+  api.setState({ ...base, trick: [] });
+  const logs = {};
+  for (const [cardId, label] of cardCases) {
+    const o0 = audio.oscLog.length, n0 = audio.noiseLog.length;
+    api.sfxOwnCard(cardId);
+    await sleep(170); pumpFrames(2);
+    const osc = audio.oscLog.slice(o0), noise = audio.noiseLog.slice(n0);
+    logs[cardId] = {
+      osc: osc.filter(e => e.bus === 'fx'),
+      noise: noise.filter(e => e.bus === 'fx'),
+    };
+    assert.ok(logs[cardId].osc.length + logs[cardId].noise.length > 0,
+      `${label}: kein Effekt-Sound auf dem Karten-Effekte-Kanal gestartet`);
+    assert.ok(osc.some(e => e.bus === 'sfx') || noise.some(e => e.bus === 'sfx'),
+      `${label}: Karten-Schlag läuft nicht mehr auf dem Spiel-Geräusche-Kanal`);
+    console.log(`OK FX: ${label} – Effekt-Sound auf Karten-Effekte-Kanal, Schlag auf Geräusche-Kanal`);
+  }
+  const allFreqs = es => es.flatMap(e => e.freqs);
+  // Klingentänzer: nur helle Metall-Frequenzen (kein tiefer Klang),
+  // dazu ein Klingen-Aufblitzen bis weit nach oben.
+  assert.ok(allFreqs(logs['sonder-jongleur'].osc).every(f => f >= 2000),
+    'Klingentänzer: tiefer Ton vorhanden (Dennis will nur aufblitzende Klingen)');
+  assert.ok(logs['sonder-jongleur'].noise.some(e => Math.max(...e.freqs) >= 7000),
+    'Klingentänzer: kein helles Klingen-Aufblitzen');
+  // Mondbestie: dunkles Wolfsgeheul – tiefer Einstieg, Aufstieg.
+  assert.ok(logs['sonder-werwolf'].osc.some(e => e.freqs.length >= 2 && e.freqs[0] <= 330 && Math.max(...e.freqs) >= 600),
+    'Mondbestie: kein dunkles Wolfsgeheul (tiefer Einstieg mit Aufstieg)');
+  // Bannkreis: tiefer Ritual-Grundton (Glocke/Summen ab 73,4 Hz).
+  assert.ok(allFreqs(logs['sonder-bannkreis'].osc).some(f => f <= 80),
+    'Bannkreis: kein tiefer Ritual-Ton');
+  // Umkehr: abwärts gleitender Mystik-Klang (Rückwärts-Sog).
+  assert.ok(logs['sonder-umkehr'].osc.some(e => e.freqs.length >= 2 && e.freqs[0] >= 1200 && e.freqs[e.freqs.length - 1] <= 700),
+    'Umkehr: kein abwärts gleitender Mystik-Klang');
+  // Irrlicht: schwebendes Aufwärts-Gleiten im hellen Bereich.
+  assert.ok(logs['sonder-fee'].osc.some(e => e.freqs.length >= 2 && e.freqs[0] >= 1500 && e.freqs[e.freqs.length - 1] > e.freqs[0]),
+    'Irrlicht: kein schwebendes Fantasy-Glitzern');
+  // Farbwechsel: Prisma-Lichtwisch bis ins helle Glitzern.
+  assert.ok(logs['sonder-farbwechsel'].noise.some(e => Math.max(...e.freqs) >= 5000),
+    'Farbwechsel: kein Prisma-Lichtwisch');
+  assert.ok(allFreqs(logs['sonder-farbwechsel'].osc).some(f => f >= 3000),
+    'Farbwechsel: kein helles Glitzern obenauf');
+  // Blauer Magier: tiefes, dunkles Wasser statt helles Plätschern.
+  assert.ok(allFreqs(logs['blau-zauberer'].osc).some(f => f <= 100),
+    'Blauer Magier: kein tiefer Wasser-Ton');
+  assert.ok(logs['blau-zauberer'].noise.some(e => e.ftype === 'lowpass'),
+    'Blauer Magier: kein dunkles Tiefwasser-Rauschen');
+  // Dieb: schneller Schatten-Zug abwärts + ein Gold-Glanz.
+  assert.ok(logs['sonder-dieb'].noise.some(e => e.freqs.length >= 2 && e.freqs[0] >= 2400 && e.freqs[e.freqs.length - 1] < e.freqs[0]),
+    'Dieb: kein schneller Schatten-Zug');
+  assert.ok(allFreqs(logs['sonder-dieb'].osc).some(f => f >= 2500),
+    'Dieb: kein Gold-Glanz am Ende');
+  // Doppelgänger: gespiegeltes Ton-Paar (einer steigt, einer fällt).
+  const dg = logs['sonder-gestaltenwandler'].osc;
+  assert.ok(dg.some(e => e.freqs[0] === 220 && e.freqs[e.freqs.length - 1] === 440),
+    'Doppelgänger: aufsteigender Spiegel-Ton fehlt');
+  assert.ok(dg.some(e => e.freqs[0] === 440 && e.freqs[e.freqs.length - 1] === 220),
+    'Doppelgänger: absteigender Spiegel-Ton fehlt');
+  console.log('OK FX: alle 9 neuen Sound-Signaturen nachgewiesen');
 
   assert.deepStrictEqual(errors, [], 'Unerwartete Fehler in der Effekt-Kette: ' + errors.join(' | '));
   console.log('OK FX: komplette Effekt-Kette fehlerfrei (Strict Mode)');
