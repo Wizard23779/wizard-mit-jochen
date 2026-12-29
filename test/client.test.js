@@ -180,8 +180,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v83'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=83') && swJs.includes('/style.css?v=83'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v85'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=85') && swJs.includes('/style.css?v=85'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -258,37 +258,42 @@ for (const marker of ['.avatar{', '.avatar.big', '.avatar.small', '.avatar-grid'
   assert.ok(css.includes(marker), `Profil/Rangliste-Stil fehlt: ${marker}`);
 console.log('OK Client: Profil + Rangliste im Hauptmenü mit Avataren');
 
-// Schwierigkeitsstufen heißen Lehrling, Aufsteiger und
-// Bannkreis-Meister – in Setup, Optionen, Lobby/Rangliste und
-// Anleitung. Interne Keys: lehrling/schatten/bannkreis.
+// Schwierigkeitsstufen heißen Lehrling, Aufsteiger,
+// Bannkreis-Meister und Erzmagier – in Setup, Optionen,
+// Lobby/Rangliste und Anleitung. Interne Keys:
+// lehrling/schatten/bannkreis/erzmagier.
 {
   const engineJs = fs.readFileSync(path.join(__dirname, '..', 'engine.js'), 'utf8');
   const rankingJs = fs.readFileSync(path.join(__dirname, '..', 'ranking.js'), 'utf8');
   const anleitungHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'anleitung.html'), 'utf8');
   for (const marker of ['>Lehrling</option>', '>Aufsteiger</option>', '>Bannkreis-Meister</option>',
-    '🤖 Bots · Lehrling', '🤖 Bots · Aufsteiger', '🤖 Bots · Bannkreis-Meister',
-    'Aufsteiger-Bots', 'Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100)',
+    '>Erzmagier</option>',
+    '🤖 Bots · Lehrling', '🤖 Bots · Aufsteiger', '🤖 Bots · Bannkreis-Meister', '🤖 Bots · Erzmagier',
+    'Aufsteiger-Bots', 'Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100, Erzmagier 150)',
     'die Bots spielen auf der Stufe Lehrling'])
     assert.ok(appJs.includes(marker), `Schwierigkeits-Name fehlt in app.js: ${marker}`);
   for (const marker of ["label:'Lehrling'", "label:'Aufsteiger'", "label:'Bannkreis-Meister'",
-    "lehrling: { label:'Lehrling'", "schatten: { label:'Aufsteiger'", "bannkreis: { label:'Bannkreis-Meister'"])
+    "label:'Erzmagier'",
+    "lehrling: { label:'Lehrling'", "schatten: { label:'Aufsteiger'", "bannkreis: { label:'Bannkreis-Meister'",
+    "erzmagier: { label:'Erzmagier'"])
     assert.ok(engineJs.includes(marker), `Schwierigkeits-Name fehlt in engine.js: ${marker}`);
-  for (const marker of ['Gegen Bots · Lehrling', 'Gegen Bots · Aufsteiger', 'Gegen Bots · Bannkreis-Meister'])
+  for (const marker of ['Gegen Bots · Lehrling', 'Gegen Bots · Aufsteiger', 'Gegen Bots · Bannkreis-Meister',
+    'Gegen Bots · Erzmagier'])
     assert.ok(rankingJs.includes(marker), `Schwierigkeits-Name fehlt in ranking.js: ${marker}`);
-  for (const marker of ['(Lehrling, Aufsteiger, Bannkreis-Meister)', '<strong>Lehrling</strong>',
-    '<strong>Aufsteiger</strong>', '<strong>Bannkreis-Meister</strong>',
-    'Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100)'])
+  for (const marker of ['(Lehrling, Aufsteiger, Bannkreis-Meister, Erzmagier)', '<strong>Lehrling</strong>',
+    '<strong>Aufsteiger</strong>', '<strong>Bannkreis-Meister</strong>', '<strong>Erzmagier</strong>',
+    'Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100, Erzmagier 150)'])
     assert.ok(anleitungHtml.includes(marker), `Schwierigkeits-Name fehlt in der Anleitung: ${marker}`);
   const displaySources = appJs + serverJs + engineJs + rankingJs + anleitungHtml;
   for (const gone of ['Gaukler-Lehrling', 'Schatten-Spieler', 'Gaukler-Lehrlinge',
     'Gaukler-Lehrling – Einsteiger', 'Schatten-Spieler – Aufsteiger', 'Bannkreis-Meister – Profi',
     'Einsteiger: Bots machen Fehler', 'Aufsteiger: solide Bots', 'Profi: Bots zählen',
     '(Einsteiger – Bots machen Fehler', '(Aufsteiger – solide Bots', '(Profi – Bots zählen',
-    'Schatten 50', 'Bannkreis 100)', 'Erzmagier', 'erzmagier'])
+    'Schatten 50', 'Bannkreis 100)'])
     assert.ok(!displaySources.includes(gone), `alte/unerwünschte Schwierigkeits-Anzeige noch da: ${gone}`);
-  for (const key of ['value="lehrling"', 'value="schatten"', 'value="bannkreis"'])
+  for (const key of ['value="lehrling"', 'value="schatten"', 'value="bannkreis"', 'value="erzmagier"'])
     assert.ok(appJs.includes(key), `interner Schwierigkeits-Key fehlt: ${key}`);
-  console.log('OK Client: Schwierigkeitsstufen Lehrling, Aufsteiger, Bannkreis-Meister');
+  console.log('OK Client: Schwierigkeitsstufen Lehrling, Aufsteiger, Bannkreis-Meister, Erzmagier');
 }
 
 // Profil-Ansicht, Selfie, Install-Erkennung alter APKs
@@ -796,6 +801,40 @@ console.log('OK Client: Private Nachrichten an Freunde');
     assert.ok(appJs.includes(marker), `Dieb-Anzeige nicht verdrahtet: ${marker}`);
   assert.ok(css.includes('.suit-choice-badge.suit-none'), 'Farblos-Badge-Stil fehlt');
   console.log('OK Client: Dieb-Farbe steht an der Karte (farblos → erste Zahlenkarte setzt sie)');
+}
+
+// Nur EINE Farbanzeige pro Karte (Dennis: „Sturmwirbel Rot“ als Text
+// UND darunter ein „Rot“-Badge ist doppelt) + Ereignis-Ansagen als
+// kleine Einblendung statt Vollbild über der Punkte-Tabelle.
+// Die gewählte/abgeleitete Farbe steht ausschließlich im Farb-Badge
+// an der Karte (Tischkarte, letzter Stich, Großansicht); der
+// Kartenname bekommt keinen Farb-Text mehr angehängt. Im reinen
+// Text-Verlauf (ohne Badges) bleibt der Farb-Zusatz als einzige Anzeige.
+{
+  const cardsJson2 = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'public', 'cards.json'), 'utf8'));
+  const m = appJs.match(/function tableLabel\([\s\S]*?\n\}/);
+  assert.ok(m, 'tableLabel in app.js gefunden');
+  const tctx = { CARDS: cardsJson2, SUIT_LABEL: { rot: 'Rot', blau: 'Blau', gruen: 'Grün', gelb: 'Gelb' } };
+  vm.runInNewContext(m[0] + '; this.tableLabel = tableLabel;', tctx);
+  assert.strictEqual(tctx.tableLabel('sonder-wolke', { choice: 'rot' }), 'Sturmwirbel', 'Sturmwirbel ohne Farb-Text (Badge zeigt die Farbe)');
+  assert.strictEqual(tctx.tableLabel('sonder-jongleur', { choice: 'blau' }), 'Klingentänzer', 'Klingentänzer ohne Farb-Text');
+  assert.strictEqual(tctx.tableLabel('sonder-farbwechsel', { choice: 'gelb' }), 'Farbwechsel', 'Farbwechsel ohne Farb-Text');
+  assert.strictEqual(tctx.tableLabel('sonder-bannkreis', { choice: 'rot' }), 'Bannkreis', 'Bannkreis-Wahl ohne Farb-Text');
+  assert.strictEqual(tctx.tableLabel('sonder-gestaltenwandler', { choice: 'zauberer' }), 'Doppelgänger als Magier', 'Doppelgänger-Form bleibt Text (kein Badge dafür)');
+  assert.strictEqual(tctx.tableLabel('sonder-gestaltenwandler', { choice: 'narr' }), 'Doppelgänger als Gaukler', 'Doppelgänger-Form bleibt Text');
+  // Tischkarte + letzter Stich: Badge ist verdrahtet, Text-Zusatz ist raus
+  assert.ok(appJs.includes('${suitChoiceBadge(play)}${derivedSuitBadge(play, state.trick'), 'Tischkarte zeigt Farb-Badges');
+  assert.ok(!appJs.includes('${esc(choiceSuffix(play))}'), 'Letzter Stich: kein Farb-Text zusätzlich zum Badge');
+  assert.ok(!appJs.includes('${esc(derivedSuitSuffix(play, lt.plays'), 'Letzter Stich: kein Zählt-als-Text zusätzlich zum Badge');
+  assert.ok(appJs.includes('derivedSuitSuffix(pl, tr.plays'), 'Verlauf (nur Text) behält den Farb-Zusatz als einzige Anzeige');
+  // Großansicht: genau eine Zeile mit dem Badge
+  assert.ok(appJs.includes('Gewählte Farbe: ${suitChoiceBadge({ choice:choiceSuit })}'), 'Zoom: gewählte Farbe einmal mit Badge');
+  // Ereignis-Ansagen: kompakte Pille oben statt Vollbild-Overlay
+  assert.ok(css.includes('#toast{position:fixed;top:calc(54px'), 'Toast ist kompakte Pille unter der Leiste');
+  assert.ok(!css.includes('#toast{position:fixed;inset:0'), 'Toast ist kein Vollbild-Overlay mehr');
+  assert.ok(css.includes('#toast .ttext{font-size:18px'), 'Toast-Text klein (18 px statt 25 px)');
+  assert.ok(css.includes('#toast img{height:52px'), 'Toast-Kartenbild nur noch klein');
+  console.log('OK Client: nur eine Farbanzeige pro Karte + Ereignis-Ansagen als kleine Einblendung');
 }
 
 // Revanche direkt + Bestätigung, Pause-Regeln, Zug-Uhr (Dennis):

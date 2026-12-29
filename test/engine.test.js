@@ -394,11 +394,11 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(t.phase, 'wolkeChoice');
   assert.strictEqual(t.pending.seat, 1, 'Stich-Gewinner ändert, nicht der Wolke-Spieler');
   const mussEv = t.events[t.events.length-1];
-  assert.strictEqual(mussEv.text, 'Spieler 2 gewinnt den Stich mit dem Sturmwirbel und muss seine Vorhersage um 1 ändern.');
+  assert.strictEqual(mussEv.text, 'Spieler 2 gewinnt den Sturmwirbel-Stich und muss seine Ansage um 1 ändern.');
   assert.strictEqual(mussEv.delay, E.ACTION_DELAY); assert.strictEqual(mussEv.duration, 5400);
   E.wolkeAdjust(t, 1, 1, rng(3));
   assert.strictEqual(t.players[1].bid, 2);
-  assert.strictEqual(t.events[t.events.length-1].text, 'Spieler 2 ändert seine Vorhersage um +1 auf 2.');
+  assert.strictEqual(t.events[t.events.length-1].text, 'Spieler 2 ändert seine Ansage um +1 auf 2.');
   console.log('OK Wolke-Ansagen: Spielen nur Farbe, Gewinner muss ändern, dann +1-Info');
 }
 { // Jongleur/Farbwechsel: beim Spielen nur die Bestimmung ansagen
@@ -464,6 +464,12 @@ function scenario(hands, plays, trump='rot') {
     assert.strictEqual(t.trump, null, 'Werwolf darf kein Trumpf wählen');
     assert.strictEqual(t.phase, 'bidding');
     assert.ok(t.events.some(ev => ev.text === 'Spieler 1 wählt keinen Trumpf.'));
+    // Ereignis-Texte kurz halten (Dennis: lange Ansagen zerhacken die
+    // Punkte-Tabelle) – Mondbestie-Ansage nennt die genommene Karte,
+    // ohne den alten Zusatz „hat die Mondbestie, tauscht …“.
+    assert.ok(t.events.some(ev => ev.text === 'Mondbestie! Spieler 1 nimmt Sturmwirbel vom Stapel und bestimmt den Trumpf.'),
+      'Mondbestie-Ansage kurz: ' + t.events.map(ev => ev.text).join(' | '));
+    assert.ok(!t.events.some(ev => ev.text.includes('hat die Mondbestie, tauscht')), 'alter Mondbestie-Langtext weg');
   }
   console.log('OK Hausregel Trumpf: Wolke/Jongleur Geber-Wahl, Werwolf eigene Wahl, sonst kein Trumpf + Info');
 }
@@ -1017,6 +1023,8 @@ function scenario(hands, plays, trump='rot') {
 { // Schwierigkeitsgrade + Tutorial
   const t1 = E.createTable({ difficulty:'bannkreis' });
   assert.strictEqual(t1.difficultyLabel, 'Bannkreis-Meister');
+  assert.strictEqual(E.createTable({ difficulty:'erzmagier' }).difficultyLabel, 'Erzmagier');
+  assert.strictEqual(E.DIFFICULTIES.erzmagier.label, 'Erzmagier');
   assert.strictEqual(E.createTable({ difficulty:'lehrling' }).difficultyLabel, 'Lehrling');
   assert.strictEqual(E.createTable({ difficulty:'schatten' }).difficultyLabel, 'Aufsteiger');
   assert.strictEqual(E.createTable({ difficulty:'quatsch' }).difficulty, 'schatten');
@@ -1074,6 +1082,20 @@ function scenario(hands, plays, trump='rot') {
   // Meister ~+58 vor der alten Logik. Test-Marge bewusst darunter.
   assert.ok(profi > schatten + 8, 'Bannkreis-Meister muss deutlich stärker sein');
   assert.ok(schatten2 > lehrling + 8, 'Lehrling muss messbar schwächer sein');
+  // Erzmagier > Bannkreis-Meister: durchgehende Monte-Carlo-Bewertung
+  // (jeder Zug, Ansagen und Trumpfwahl aus Rollouts, praktisch ohne
+  // Zufalls-Zittern). Der Stärkenachweis kommt aus den großen
+  // Offline-Läufen (Sitzrotation, 4 Spieler, Großes Ritual, 8 Runden):
+  // finaler Code 800 Spiele: +6,7 ± 2,1 Punkte/Spiel (zwei Läufe à
+  // 400: +3,9 ± 3,1 und +9,1 ± 2,9), Exakt-Quote 60 % vs. 57–59 %.
+  // Hier im Test laufen nur 40 Spiele (jeder Erzmagier-Zug kostet
+  // Simulation) – die Streuung auf 40 Spielen ist ±9, deshalb ist die
+  // Test-Marge bewusst nur eine Plausibilitäts-Schranke (Erzmagier
+  // darf nicht kaputt/deutlich hinten sein), kein Stärkenachweis.
+  // Auf den festen Test-Seeds (1000+g*17) misst dieser Lauf +1,1.
+  const [erz, bann2] = compare('erzmagier','bannkreis',40);
+  console.log(`OK Schwierigkeit: Erzmagier Ø ${erz.toFixed(1)} vs Bannkreis-Meister Ø ${bann2.toFixed(1)} (40 Spiele)`);
+  assert.ok(erz > bann2 - 6, 'Erzmagier darf nicht deutlich hinter dem Bannkreis-Meister liegen (Streuung auf 40 Spielen ±9)');
   console.log('OK Tutorial + Schwierigkeitsgrade');
 }
 

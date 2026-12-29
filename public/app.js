@@ -76,7 +76,7 @@ const CARD_INFO = {
   bombe:'Berstkugel: sprengt den Stich, niemand bekommt ihn.',
   werwolf:'Mondbestie: tauscht zu Rundenbeginn mit der Trumpfkarte, Besitzer bestimmt den Trumpf.',
   jongleur:'Klingentänzer: Wert 7½, Farbe beim Spielen wählen. Danach gibt jeder eine Karte nach links.',
-  wolke:'Sturmwirbel: Wert 9½, Farbe beim Spielen wählen. Wer den Stich mit dem Sturmwirbel gewinnt, muss seine Vorhersage um 1 ändern.',
+  wolke:'Sturmwirbel: Wert 9½, Farbe beim Spielen wählen. Wer den Stich mit dem Sturmwirbel gewinnt, muss seine Ansage um 1 ändern.',
   gestaltenwandler:'Doppelgänger: beim Spielen als Magier oder Gaukler ansagen.',
   bannkreis:'Bannkreis: zählt als 3 in Trumpf, ohne Trumpf als 3 in der aufgespielten Farbe; spielst du ihn ohne Trumpf als erste Karte, wählst du selbst die Farbe, in der er als 3 zählt. Zerstört Magier und Sonderkarten im Stich (außer Farbwechsel).',
   umkehr:'Umkehr: der erste Gaukler im Stich gewinnt alles.',
@@ -119,8 +119,12 @@ function tableLabel(id, play) {
   const c = CARDS[id]; if (!c || c.kind === 'suit') return '';
   let label = c.name; // Gaukler/Magier ohne Farbzusatz
   if (play && play.choice) {
-    if (SUIT_LABEL[play.choice]) label += ` ${SUIT_LABEL[play.choice]}`;
-    else if (play.choice==='zauberer') label += ' als Magier';
+    // Die gewählte Farbe steht NUR im Farb-Badge an der Karte – nicht
+    // zusätzlich als Text hinter dem Kartennamen (Dennis: Farbe war
+    // doppelt zu sehen, z. B. „Sturmwirbel Rot“ plus „Rot“-Badge).
+    // Nur die Form-Wahl des Doppelgängers kommt hierher, dafür gibt
+    // es kein Badge.
+    if (play.choice==='zauberer') label += ' als Magier';
     else if (play.choice==='narr') label += ' als Gaukler';
   }
   return label;
@@ -414,7 +418,7 @@ function getOptions() {
   };
   return {
     name: localStorage.getItem('wiz-name') || '',
-    difficulty: ['lehrling','schatten','bannkreis'].includes(difficulty) ? difficulty : 'schatten',
+    difficulty: ['lehrling','schatten','bannkreis','erzmagier'].includes(difficulty) ? difficulty : 'schatten',
     tempo: ['gemuetlich','normal','flott'].includes(tempo) ? tempo : 'normal',
     announce: ['kurz','normal','lang'].includes(announce) ? announce : 'normal',
     reduceMotion: localStorage.getItem('wiz-reduce-motion') === '1',
@@ -2606,6 +2610,7 @@ const RANKING_TABS = [
   ['bots-lehrling','🤖 Bots · Lehrling'],
   ['bots-schatten','🤖 Bots · Aufsteiger'],
   ['bots-bannkreis','🤖 Bots · Bannkreis-Meister'],
+  ['bots-erzmagier','🤖 Bots · Erzmagier'],
   ['daily','📅 Tages-Rangliste'],
   ['leagues','💎 Liga-Stufen'],
 ];
@@ -2613,7 +2618,7 @@ function rankingHint(tab) {
   if (tab === 'ladder') return 'Die Punktewertung startet bei 20 Punkten in Bronze 3 und zählt nur gegen andere Spieler: Sieg +6 bis +10, 2. Platz 0 bis +4, Vorletzter 0 bis −4, Letzter −6 bis −10 (je nach Spielerzahl, Gleichstand gemittelt). Ligen aufsteigend: 🥉 Bronze, 🥈 Silber, 🥇 Gold, 💎 Diamant, 🌑 Obsidian – je Liga Staffel 1 (unterste) bis 3 (oberste). Die Stufen sind entzerrt: unten kleine Abstände, nach oben größer (Bronze 10, Silber 15, Gold 20, Diamant 30, Obsidian 40 Punkte je Staffel), unten geht ein Aufstieg also schnell, oben wird es anspruchsvoll. Obsidian 3 gibt es ab 305 Punkten. Alle Stufen und Grenzen stehen im Reiter „💎 Liga-Stufen“. EP und Level stehen hinter dem Namen. Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.';
   if (tab === 'daily') return 'Jeden Tag dasselbe Spiel für alle – dein bestes Ergebnis des Tages zählt. Als Gast spielst du ohne Wertung. Bots und Gäste stehen nicht in der Liste.';
   if (tab === 'leagues') return 'Deine aktuelle Stufe ist oben an deinem Stand und in der Liste markiert. Aufstieg und Abstieg werden am Spielende in der Punkte-Tabelle angezeigt.';
-  return 'Bot-Punkte gibt es für gewonnene Spiele (Platz 1): 100 Basis + 20 je Spieler über 3 + 5 je Runde + Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100) + Vorsprung-Bonus bis 50. Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.';
+  return 'Bot-Punkte gibt es für gewonnene Spiele (Platz 1): 100 Basis + 20 je Spieler über 3 + 5 je Runde + Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100, Erzmagier 150) + Vorsprung-Bonus bis 50. Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.';
 }
 // Gemeinsames Menü „Rangliste & Liga“ (früher zwei getrennte Menüs):
 // oben der eigene Liga-Stand, darunter die Reiter mit allen Listen
@@ -2703,6 +2708,7 @@ function optionsMenu() {
         <option value="lehrling" ${o.difficulty==='lehrling'?'selected':''}>Lehrling</option>
         <option value="schatten" ${o.difficulty==='schatten'?'selected':''}>Aufsteiger</option>
         <option value="bannkreis" ${o.difficulty==='bannkreis'?'selected':''}>Bannkreis-Meister</option>
+        <option value="erzmagier" ${o.difficulty==='erzmagier'?'selected':''}>Erzmagier</option>
       </select>
       <label>Tempo (Pausen zwischen den Karten)</label>
       <select id="opt-tempo">
@@ -2780,7 +2786,7 @@ function setupMenu() {
   if (!['offen','verdeckt','geheim'].includes(bidMode)) bidMode = 'offen';
   let plusMinus = localStorage.getItem('wiz-plusminus') !== '0';
   let difficulty = localStorage.getItem('wiz-difficulty') || 'schatten';
-  if (!['lehrling','schatten','bannkreis'].includes(difficulty)) difficulty = 'schatten';
+  if (!['lehrling','schatten','bannkreis','erzmagier'].includes(difficulty)) difficulty = 'schatten';
   app.innerHTML = `
     ${bannerHtml(true)}
     <div class="panel menu-panel">
@@ -2798,6 +2804,7 @@ function setupMenu() {
         <option value="lehrling" ${difficulty==='lehrling'?'selected':''}>Lehrling</option>
         <option value="schatten" ${difficulty==='schatten'?'selected':''}>Aufsteiger</option>
         <option value="bannkreis" ${difficulty==='bannkreis'?'selected':''}>Bannkreis-Meister</option>
+        <option value="erzmagier" ${difficulty==='erzmagier'?'selected':''}>Erzmagier</option>
       </select>
       <label>Turnierserie (mehrere Spiele, Punkte zählen zusammen)</label>
       <select id="series-games">
@@ -3360,7 +3367,7 @@ function statusText() {
       return state.current===state.leader ? `${displayName(cur)} spielt aus …` : `${displayName(cur)} legt … · ${leaderStatusText()}`;
     }
     case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${displayName(state.players[state.pending.seat])} tauscht eine Karte …`;
-    case 'wolkeChoice': return state.pending.seat===me ? 'Sturmwirbel! Du musst deine Vorhersage um 1 ändern.' : `${displayName(state.players[state.pending.seat])} muss seine Vorhersage um 1 ändern …`;
+    case 'wolkeChoice': return state.pending.seat===me ? 'Sturmwirbel! Du musst deine Ansage um 1 ändern.' : `${displayName(state.players[state.pending.seat])} muss seine Ansage um 1 ändern …`;
     case 'jongleurPass': return 'Klingentänzer! Jeder gibt eine Karte nach links.';
     case 'trickPause': return 'Stich liegt – kurz gucken …';
     case 'trickEnd': {
@@ -3487,8 +3494,8 @@ function renderGame() {
       `<button class="bidbtn" data-bid="${v}" ${v===state.forbiddenBid?'disabled title="Geht genau auf – verboten"':''}>${v}</button>`).join('')}</div>`;
   } else if (state.phase==='wolkeChoice' && state.pending.seat===state.mySeat) {
     const myBid = state.players[state.mySeat].bid;
-    html += `<div class="choice-row"><button class="suit-gruen" id="wolke-plus" ${myBid>=(state.cardsThisRound || state.round)?'disabled':''}>Vorhersage +1</button>
-      <button class="suit-rot" id="wolke-minus" ${myBid<=0?'disabled':''}>Vorhersage −1</button></div>`;
+    html += `<div class="choice-row"><button class="suit-gruen" id="wolke-plus" ${myBid>=(state.cardsThisRound || state.round)?'disabled':''}>Ansage +1</button>
+      <button class="suit-rot" id="wolke-minus" ${myBid<=0?'disabled':''}>Ansage −1</button></div>`;
   } else if (state.phase==='jongleurPass' && !(state.pending.choices||[]).includes(state.mySeat)) {
     html += `<div class="dieb-row"><span>Karte zum Weitergeben antippen – sie wird gold markiert:</span>
       <button class="btn slim" id="give-confirm" ${giveSelection?'':'disabled'}>✓ Weitergeben</button></div>`;
@@ -3618,7 +3625,7 @@ function bindGame() {
     const ltTitle = lt.round && lt.round !== state.round ? `Letzter Stich (Runde ${lt.round})` : 'Letzter Stich';
     modal(`<h3>${ltTitle}</h3><div class="trick">${lt.plays.map(play=>`
       <button type="button" class="slot zoomable ${lt.winner===play.seat?'winner':''}" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(state.players[play.seat]))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, lt.plays, lt.trump !== undefined ? lt.trump : state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} groß ansehen"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">
-      <span class="who">${esc(displayName(state.players[play.seat]))}<br>${esc(cardLabel(play.cardId))}${esc(choiceSuffix(play))}${esc(derivedSuitSuffix(play, lt.plays, lt.trump !== undefined ? lt.trump : state.trump, state.einfarbig))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</span>${suitChoiceBadge(play)}${derivedSuitBadge(play, lt.plays, lt.trump !== undefined ? lt.trump : state.trump, state.einfarbig)}</button>`).join('')}</div>
+      <span class="who">${esc(displayName(state.players[play.seat]))}<br>${esc(cardLabel(play.cardId))}${lt.winner===play.seat?'<br>👑 Gewinner':''}</span>${suitChoiceBadge(play)}${derivedSuitBadge(play, lt.plays, lt.trump !== undefined ? lt.trump : state.trump, state.einfarbig)}</button>`).join('')}</div>
       <button class="btn" onclick="closeModal()">Schließen</button>`);
     bindZoomCards();
   };

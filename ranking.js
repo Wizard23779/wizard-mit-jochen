@@ -8,8 +8,9 @@ const CATEGORIES = {
   'bots-lehrling': 'Gegen Bots · Lehrling',
   'bots-schatten': 'Gegen Bots · Aufsteiger',
   'bots-bannkreis': 'Gegen Bots · Bannkreis-Meister',
+  'bots-erzmagier': 'Gegen Bots · Erzmagier',
 };
-const DIFFICULTY_BONUS = { lehrling: 0, schatten: 50, bannkreis: 100 };
+const DIFFICULTY_BONUS = { lehrling: 0, schatten: 50, bannkreis: 100, erzmagier: 150 };
 // EP/Level: Level 2 ab 100 EP, danach steigt die nötige EP je Level um
 // 100 (Level 3 ab 300, Level 4 ab 600, Level 5 ab 1000, Level 10 ab 4500).
 const ACHIEVEMENT_XP = 50;

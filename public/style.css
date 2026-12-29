@@ -153,9 +153,14 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 .newbadge{position:absolute;top:-7px;right:-4px;background:#e23b22;color:#fff;font-size:11px;font-weight:bold;border-radius:10px;padding:1px 6px;z-index:3}
 
 /* --- Overlays --- */
-#toast{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(5,3,1,.72);z-index:50;text-align:center;padding:24px}
-#toast img{width:160px;border-radius:12px;border:2px solid #e6c877;margin-bottom:14px}
-#toast .ttext{font-size:25px;font-weight:bold;color:#f5eeda;text-shadow:0 2px 8px #000;max-width:480px}
+/* Ereignis-Ansagen: kleine, kompakte Einblendung oben – KEIN Vollbild
+   mehr. Früher lag der Text riesig (25 px auf abgedunkelter Vollfläche)
+   über allem und hat am Rundenende die Punkte-Tabelle überdeckt und
+   zerhackt (Dennis-Befund). Jetzt: schmale Pille unter der oberen
+   Leiste, Tabelle und Tisch bleiben vollständig lesbar. */
+#toast{position:fixed;top:calc(54px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);display:flex;flex-direction:row;align-items:center;gap:10px;background:rgba(16,12,5,.95);border:1px solid #8a6d2f;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.55);z-index:50;text-align:left;padding:9px 14px;max-width:min(94vw,470px);cursor:pointer}
+#toast img{height:52px;width:auto;border-radius:8px;border:1.5px solid #e6c877}
+#toast .ttext{font-size:18px;line-height:1.25;font-weight:bold;color:#f5eeda}
 #modal{position:fixed;inset:0;background:rgba(5,3,1,.85);z-index:60;display:flex;align-items:center;justify-content:center;padding:14px}
 .modal-box{background:#171208;border:1px solid #e6c877;border-radius:16px;padding:16px;max-width:480px;width:100%;max-height:88dvh;overflow:auto;text-align:center}
 .modal-box img.big{width:220px;border-radius:12px;border:2px solid #e6c877}

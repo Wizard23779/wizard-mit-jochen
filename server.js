@@ -506,6 +506,10 @@ function pace(t) {
     base = { card: 2400, trick: 3200, collect: 9000, announce: 1.7 };
   else if (t.difficulty === 'bannkreis')
     base = { card: 1200, trick: 1700, collect: 5500, announce: 0.9 };
+  else if (t.difficulty === 'erzmagier')
+    // Erzmagier rechnet jeden Zug durch – einen Tick bedächtiger,
+    // damit die Simulation in die Denkpause passt.
+    base = { card: 1500, trick: 1900, collect: 6000, announce: 0.95 };
   else
     base = { card: CARD_PAUSE_MS, trick: TRICK_PAUSE_MS, collect: 6000, announce: 1 };
   // Optionen des Gastgebers: Tempo skaliert alle Pausen, Ansagen-Dauer
@@ -795,7 +799,7 @@ function createDevGame(b = {}) {
   const playerCount = Math.min(6, Math.max(3, parseInt(b.playerCount, 10) || 4));
   const maxCards = Math.min(12, Math.floor((full.length - 1) / playerCount));
   const cards = Math.min(maxCards, Math.max(1, parseInt(b.cards, 10) || 6));
-  const difficulty = ['lehrling', 'schatten', 'bannkreis'].includes(b.difficulty) ? b.difficulty : 'lehrling';
+  const difficulty = ['lehrling', 'schatten', 'bannkreis', 'erzmagier'].includes(b.difficulty) ? b.difficulty : 'lehrling';
   // Trumpfkarte festlegen (wird nach dem Austeilen aufgedeckt).
   let trumpCardId;
   if (E.SUITS.includes(trumpOpt)) trumpCardId = trumpOpt + '-01';

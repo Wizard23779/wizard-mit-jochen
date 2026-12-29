@@ -103,6 +103,7 @@ const DIFFICULTIES = {
   lehrling: { label:'Lehrling', desc:'Bots machen Fehler, Pausen sind länger' },
   schatten: { label:'Aufsteiger', desc:'Solide Bots, normales Tempo' },
   bannkreis: { label:'Bannkreis-Meister', desc:'Bots zählen Karten und setzen dich unter Druck' },
+  erzmagier: { label:'Erzmagier', desc:'Bots simulieren jeden Zug per Monte-Carlo durch' },
 };
 function normalizeDifficulty(opts = {}) {
   const difficulty = DIFFICULTIES[opts.difficulty] ? opts.difficulty : 'schatten';
@@ -299,7 +300,7 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
       // Verdeckte Karte in Runde 1: eigene Karte bleibt verdeckt, also auch
       // keine Namens-Info an den Besitzer. Die NEU-Markierung erscheint,
       // sobald die Hand offen ist.
-      emit(t, `Mondbestie! ${holder.name} hat die Mondbestie, tauscht mit dem Stapel und bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
+      emit(t, `Mondbestie! ${holder.name} tauscht mit dem Stapel und bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
     } else {
       emit(t, `Mondbestie! ${holder.name} nimmt ${cardLabel(CARDS[taken])} vom Stapel und bestimmt den Trumpf.`, taken, true, 6000, 0, true);
       // Private Info nur für den Besitzer, welche Karte neu auf seiner Hand ist.
@@ -665,7 +666,7 @@ function collectTrick(t, rng) {
   if (wolkeDue) {
     t.phase='wolkeChoice'; t.pending={type:'wolke', seat:res.winner};
     t.afterWolke = { jongleur: !!jongleur && !bann, cardsLeft };
-    emit(t, `${t.players[res.winner].name} gewinnt den Stich mit dem Sturmwirbel und muss seine Vorhersage um 1 ändern.`, 'sonder-wolke', false, 5400, ACTION_DELAY);
+    emit(t, `${t.players[res.winner].name} gewinnt den Sturmwirbel-Stich und muss seine Ansage um 1 ändern.`, 'sonder-wolke', false, 5400, ACTION_DELAY);
     t.version++; return;
   }
   afterTrickEffects(t, !!jongleur && !bann, cardsLeft, rng);
@@ -674,15 +675,15 @@ function wolkeAdjust(t, seat, delta, rng) {
   if (t.phase !== 'wolkeChoice' || t.pending.seat !== seat) throw new Error('Kein Sturmwirbel offen.');
   if (![1,-1].includes(delta)) throw new Error('Nur +1 oder −1.');
   const p = t.players[seat];
-  if (p.bid + delta < 0 || p.bid + delta > cardsThisRound(t)) throw new Error('Vorhersage kann nicht weiter in diese Richtung.');
+  if (p.bid + delta < 0 || p.bid + delta > cardsThisRound(t)) throw new Error('Ansage kann nicht weiter in diese Richtung.');
   p.bid += delta;
   if (bidModeOf(t) === 'geheim') {
     // Geheime Ansage nicht über die Wolke verraten: öffentlich nur neutral,
     // Richtung/neue Zahl nur privat für den Spieler selbst.
-    emit(t, `${p.name} ändert seine Vorhersage um 1.`, 'sonder-wolke');
-    emit(t, `Du änderst deine Vorhersage um ${delta>0?'+1':'−1'} auf ${p.bid}.`, 'sonder-wolke', false, 5400, 0, false, seat);
+    emit(t, `${p.name} ändert seine Ansage um 1.`, 'sonder-wolke');
+    emit(t, `Du änderst deine Ansage um ${delta>0?'+1':'−1'} auf ${p.bid}.`, 'sonder-wolke', false, 5400, 0, false, seat);
   } else {
-    emit(t, `${p.name} ändert seine Vorhersage um ${delta>0?'+1':'−1'} auf ${p.bid}.`, 'sonder-wolke');
+    emit(t, `${p.name} ändert seine Ansage um ${delta>0?'+1':'−1'} auf ${p.bid}.`, 'sonder-wolke');
   }
   const { jongleur, cardsLeft } = t.afterWolke || {};
   t.pending = null;
@@ -1062,7 +1063,14 @@ function botBid(t, seat, rng, level) {
     }
     return round1WinProb(t, seat) < 0.10 ? 0 : 1;
   }
-  if (level === 'bannkreis') {
+  if (level === 'erzmagier') {
+    // Erzmagier-Ansage: Stich-Verteilung aus echten Rollouts der
+    // eigenen Hand (siehe erzSimBid). Nur wenn keine Simulation
+    // möglich ist, fällt er auf die Meister-Ansage zurück.
+    const simBid = erzSimBid(t, seat, rng);
+    if (simBid !== null) return simBid;
+  }
+  if (level === 'bannkreis' || level === 'erzmagier') {
     // Meister-Ansage: echte Stich-Verteilung statt Mittelwert. Jede Karte
     // trägt ihre Gewinn-Wahrscheinlichkeit bei; die Ansage mit dem besten
     // erwarteten Punktwert gewinnt. Dazu kommen Tisch-Kontext: bekannte
@@ -1306,6 +1314,7 @@ function simApply(st, seat, move, rng) {
   const c = CARDS[move.cardId];
   p.hand = p.hand.filter(id => id !== move.cardId);
   st.trick.push({ seat, cardId: move.cardId, choice: move.choice || null });
+  if (st.playedCards) st.playedCards.push(move.cardId);
   if (c.special === 'farbwechsel') st.trump = move.choice;
   if (c.special === 'dieb') {
     // Näherung: sofort tauschen (wertloseste eigene gegen Zufallskarte
@@ -1324,30 +1333,95 @@ function simApply(st, seat, move, rng) {
   if (st.trick.length >= st.playerCount) simResolveTrick(st, rng);
   else st.current = (seat + 1) % st.playerCount;
 }
-// Schnelle Rollout-Politik: billig gewinnen, wenn Stiche fehlen; sicher
-// verlieren und dabei gefährliche Karten loswerden, wenn die Ansage steht.
+// Rollout-Politik: billig gewinnen, wenn Stiche fehlen; sicher
+// verlieren und dabei gefährliche Karten loswerden, wenn die Ansage
+// steht. Sie bewertet den Stich mit seinem echten Wert (Pott zählt
+// pot+1 Stiche – ein Pott-Gewinn kann die Ansage auch sprengen) und
+// die Zukunfts-Gefahr jeder Karte (ihre Stich-Wahrscheinlichkeit),
+// statt nur mit groben Kartenkosten. Davon profitieren Meister-
+// Endspiel und Erzmagier; der Erzmagier nutzt die Politik in jeder
+// Entscheidung, der Meister nur in den letzten Stichen.
 function rolloutChoose(st, seat, rng) {
   const moves = simMoves(st, seat);
   if (!moves.length) return null;
   const p = st.players[seat];
   const need = p.bid - p.tricks;
+  const potValue = st.pot + 1;
   let best = moves[0], bestU = -Infinity;
   for (const m of moves) {
     const c = CARDS[m.cardId];
+    const trumpAfter = c.special === 'farbwechsel' ? m.choice : st.trump;
     const simTrick = [...st.trick, { seat, cardId: m.cardId, choice: m.choice || null }];
     const bann = simTrick.some(x => CARDS[x.cardId].special === 'bannkreis');
     const dead = !bann && simTrick.some(x => ['bombe','nebel'].includes(CARDS[x.cardId].special));
     let wins = false;
     if (!dead) {
-      const shim = { ...st, trick: simTrick, trump: c.special === 'farbwechsel' ? m.choice : st.trump };
+      const shim = { ...st, trick: simTrick, trump: trumpAfter };
       wins = simTrick.length >= st.playerCount
         ? trickResult(shim).winner === seat
         : winningPlay(shim, simTrick).play.seat === seat;
     }
+    // Bluttrinker ohne Stichgewinn saugt dem Gewinner einen Stich ab –
+    // für die Bedarfs-Rechnung zählt er wie ein halber Gewinn.
+    const drains = !wins && !dead && !bann && c.special === 'bluttrinker' && st.trick.length > 0;
     const cost = rolloutCost(c, st.trump);
-    let u = need > 0 ? (wins ? 10 : 0) - cost * 0.35 : (wins ? -10 : 0) + cost * 0.35;
+    // Zukunfts-Gefahr der gespielten Karte: Wie wahrscheinlich würde
+    // sie später selbst einen Stich holen? (Wahl-Karten nach Form.)
+    let danger;
+    if (c.special === 'gestaltenwandler') danger = m.choice === 'zauberer' ? 0.92 : 0.0;
+    else if (c.kind === 'narr' || c.special === 'fee' || c.special === 'umkehr' || c.special === 'farbwechsel') danger = 0.02;
+    else danger = estimateHandParts(st, [m.cardId], trumpAfter, st.seenSample).total;
+    let u;
+    if (need > 0) {
+      if (wins) u = potValue <= need ? 10 + 2 * (potValue - 1) : -6; // Pott sprengt sonst die Ansage
+      else if (drains) u = 6;
+      else u = -danger * 1.5; // künftige Gewinner nicht sinnlos wegwerfen
+      u -= cost * 0.2;
+    } else {
+      u = wins ? -10 - 2 * (potValue - 1) : danger * 4; // Gewinner-Karten gezielt loswerden
+      u += cost * 0.2;
+    }
     if (need === 1 && p.hand.length <= 2) u += wins ? 4 : -2;
     if (dead && need <= 0) u += 2; // Sprengen/Einnebeln ist gut, wenn wir durch sind
+    u += rng() * 0.01;
+    if (u > bestU) { bestU = u; best = m; }
+  }
+  return best;
+}
+// Starke Rollout-Politik (nur für Erzmagier-Welten): bewertet jeden
+// Zug mit der Verteilungs-Rechnung des Meisters (erwarteter Runden-
+// Punktwert aus Resthand-Verteilung + Stichgewinn/Pott/Absaugen),
+// statt mit den groben lokalen Regeln von rolloutChoose. Die einfache
+// Politik modelliert die Gegner zu schwach – der Erzmagier würde
+// gegen Schattenboxen optimieren. Mit starker Politik für alle Sitze
+// spielt die Simulation auf Meister-Niveau weiter, und die Monte-
+// Carlo-Wahl setzt auf realistisch erreichbare Verläufe auf.
+function rolloutChooseStrong(st, seat, rng) {
+  const moves = simMoves(st, seat);
+  if (!moves.length) return null;
+  const p = st.players[seat];
+  const potValue = st.pot + 1;
+  let best = moves[0], bestU = -Infinity;
+  for (const m of moves) {
+    const c = CARDS[m.cardId];
+    const trumpAfter = c.special === 'farbwechsel' ? m.choice : st.trump;
+    const simTrick = [...st.trick, { seat, cardId: m.cardId, choice: m.choice || null }];
+    const bann = simTrick.some(x => CARDS[x.cardId].special === 'bannkreis');
+    const dead = !bann && simTrick.some(x => ['bombe','nebel'].includes(CARDS[x.cardId].special));
+    let wins = false;
+    if (!dead) {
+      const shim = { ...st, trick: simTrick, trump: trumpAfter };
+      wins = simTrick.length >= st.playerCount
+        ? trickResult(shim).winner === seat
+        : winningPlay(shim, simTrick).play.seat === seat;
+    }
+    const drains = !wins && !dead && !bann && c.special === 'bluttrinker' && st.trick.length > 0;
+    const rest = p.hand.filter(id => id !== m.cardId);
+    const dist = sharpenDist(estimateHandParts(st, rest, trumpAfter, st.seenSample).probs, 1.3);
+    const gain = wins ? potValue : (drains ? 1 : 0);
+    let u = expectedScoreFromDist(dist, p.tricks + gain, p.bid);
+    if (dead) u += (p.bid - p.tricks) <= 0 ? 2 : -2; // Sprengen/Einnebeln hilft nur Erfüllten
+    u -= rolloutCost(c, st.trump) * 0.15;
     u += rng() * 0.01;
     if (u > bestU) { bestU = u; best = m; }
   }
@@ -1358,7 +1432,25 @@ function simRollout(st, rng) {
   while (st.players.some(x => x.hand.length) && guard++ < 300) {
     const seat = st.current;
     if (!st.players[seat].hand.length) { st.current = (seat + 1) % st.playerCount; continue; }
-    const mv = rolloutChoose(st, seat, rng);
+    const mv = (st.strongAll || st.strongSeat === seat)
+      ? rolloutChooseStrong(st, seat, rng)
+      : rolloutChoose(st, seat, rng);
+    if (!mv) break;
+    simApply(st, seat, mv, rng);
+  }
+}
+// Tiefen-Rollout für die Erzmagier-Endauswahl: Alle Sitze spielen mit
+// der echten Meister-Logik (botPlay, per noMc ohne eigene Simulation)
+// weiter. Das ist die realistischste Fortsetzung, die es gibt – die
+// Kandidaten-Züge werden an dem gemessen, was starke Gegner und die
+// eigene starke Weiterführung wirklich daraus machen. Teuer, daher
+// nur für die wenigen Finalisten-Züge und mit Zeit-Decke.
+function simRolloutPro(st, rng) {
+  let guard = 0;
+  while (st.players.some(x => x.hand.length) && guard++ < 300) {
+    const seat = st.current;
+    if (!st.players[seat].hand.length) { st.current = (seat + 1) % st.playerCount; continue; }
+    const mv = botPlay(st, seat, rng, 'bannkreis');
     if (!mv) break;
     simApply(st, seat, mv, rng);
   }
@@ -1449,9 +1541,251 @@ function mcBestMove(t, seat, rng, candMoves) {
   if (bestI !== 0 && sums[bestI] - sums[0] < done * 2.0) return null;
   return candMoves[bestI];
 }
+// --- Erzmagier: durchgehende Monte-Carlo-Bewertung ---
+// Der Bannkreis-Meister rechnet analytisch und simuliert nur das
+// Endspiel. Der Erzmagier determiniert JEDE Entscheidung: Er verteilt
+// die unbekannten Karten in vielen möglichen Welten (nur öffentliche
+// Infos: eigene Hand, gespielte Karten, Trumpfkarte, nachgewiesene
+// Fehlfarben, Ansagen), spielt die Runde in jeder Welt mit der
+// Rollout-Politik zu Ende und wählt den Zug / die Ansage / die
+// Trumpffarbe mit dem besten echten Runden-Punktwert. Kein Schummeln:
+// Fremde Hände kennt er nie, er rechnet nur Möglichkeiten durch.
+// Die Rechenzeit je Entscheidung ist hart gedeckelt, damit Online-
+// Spiele auf schwacher Hardware nicht hängen; erreicht das Budget
+// seine Grenze, entscheidet die bis dahin gesammelte Stichprobe.
+const ERZ_BUDGET_MS = 900;       // Decke je Ausspiel-Entscheidung
+const ERZ_BID_BUDGET_MS = 1500;  // Decke für Ansage / Trumpfwahl
+function erzWorldsFor(handSize) {
+  // Stichproben-Ziel je nach Restkarten: Früh sind die Rollouts lang
+  // (weniger Welten), spät kurz und kritisch (mehr Welten). Die starke
+  // Rollout-Politik macht jede Welt teurer, dafür aussagekräftiger –
+  // die harte Zeit-Decke (ERZ_BUDGET_MS) begrenzt im Zweifel die Zahl
+  // der tatsächlich gerechneten Welten.
+  if (handSize >= 9) return 24;
+  if (handSize >= 6) return 32;
+  if (handSize >= 4) return 48;
+  return 72;
+}
+// Simulations-Zustand aus einer determinierten Welt (wie in mcBestMove,
+// zusätzlich mit wählbaren Ansagen, Trumpf und Startspieler).
+function erzState(t, seat, hands, seenSample, opts = {}) {
+  return {
+    trump: opts.trump !== undefined ? opts.trump : t.trump,
+    einfarbig: !!t.einfarbig, grossmagier: !!t.grossmagier,
+    specials: t.specials, playerCount: t.playerCount, cardsRound: cardsThisRound(t),
+    pot: t.pot, potWolke: !!t.potWolke,
+    trick: (opts.trick !== undefined ? opts.trick : t.trick).map(x => ({ ...x })),
+    leader: opts.leader !== undefined ? opts.leader : t.leader,
+    phase: 'playing', current: opts.current !== undefined ? opts.current : seat,
+    strongAll: !!opts.strongAll, strongSeat: opts.strongSeat !== undefined ? opts.strongSeat : -1,
+    seenSample,
+    // Vollständiger öffentlicher Kontext, damit in der Tiefen-Stufe
+    // die echte Meister-Logik (botPlay) auf der Welt weiterspielen
+    // kann: Punktstände, gespielte Karten, Fehlfarben, Ansage-Modus.
+    // noMc verhindert, dass die Rollout-Logik selbst wieder simuliert.
+    round: t.round, totalRounds: t.totalRounds, tournament: !!t.tournament,
+    tournamentStart: t.tournamentStart, bidMode: t.bidMode,
+    trumpCard: t.trumpCard, trumpFirstRound: !!t.trumpFirstRound,
+    playedCards: [...(t.playedCards || [])], voidSuits: t.voidSuits || {},
+    noMc: true,
+    players: t.players.map((x,i) => ({ seat: i, hand: [...hands[i]],
+      bid: opts.bids ? opts.bids[i] : x.bid, tricks: x.tricks, score: x.score })),
+  };
+}
+// Ansagen für eine Simulations-Welt: Bekannte Ansagen (nach den
+// Sichtbarkeits-Regeln des Ansage-Modus) werden übernommen, unbekannte
+// aus der Welt-Hand geschätzt. Die eigene Ansage ist der analytisch
+// beste Wert unter dem Welt-Trumpf (Rollout-Verhalten braucht ein Ziel).
+function erzSimBids(t, seat, hands, seenSample, trump) {
+  return t.players.map((x, i) => {
+    const known = knownBid(t, seat, i);
+    if (i !== seat && known !== null && known !== undefined) return known;
+    const seenI = new Set([...seenCards(t, seat), ...hands[i]]);
+    const est = estimateHandParts(t, hands[i], trump, seenI);
+    const dist = sharpenDist(est.probs, 1.3);
+    let bestN = Math.round(est.total), bestEV = -Infinity;
+    for (let n = 0; n <= hands[i].length; n++) {
+      const ev = expectedScoreFromDist(dist, 0, n);
+      if (ev > bestEV) { bestEV = ev; bestN = n; }
+    }
+    return bestN;
+  });
+}
+// Spielt eine Welt ab dem aktuellen Tischzustand zu Ende und liefert
+// die Stich-Verteilung des Sitzes (als Häufigkeiten über Endstände).
+function erzRolloutTally(t, seat, rng, worlds, opts = {}) {
+  const cards = cardsThisRound(t);
+  const tally = new Array(cards + 1).fill(0);
+  const start = Date.now();
+  let done = 0;
+  for (const w of worlds) {
+    if (done >= 10 && Date.now() - start > (opts.budget || ERZ_BID_BUDGET_MS)) break;
+    const trump = opts.trump !== undefined ? opts.trump : t.trump;
+    const bids = opts.bidsFor ? opts.bidsFor(w) : erzSimBids(t, seat, w.hands, w.seenSample, trump);
+    const st = erzState(t, seat, w.hands, w.seenSample, {
+      trump, bids, strongAll: !!opts.strongAll,
+      trick: opts.trick !== undefined ? opts.trick : t.trick,
+      leader: opts.leader !== undefined ? opts.leader : t.leader,
+      current: opts.current !== undefined ? opts.current : t.leader,
+    });
+    simRollout(st, rng);
+    tally[Math.max(0, Math.min(cards, st.players[seat].tricks))]++;
+    done++;
+  }
+  return done ? tally.map(x => x / done) : null;
+}
+// Erzmagier-Ansage: Die Stich-Verteilung kommt nicht aus der
+// Unabhängigkeits-Näherung, sondern aus echten Rollouts der eigenen
+// Hand gegen zufällig verteilte Gegner-Hände. Die EV-Maximierung und
+// die Tisch-Kontext-Anpassungen (Über-/Unterbieten, Spielstand)
+// entsprechen dem Meister, damit nur die Verteilung den Unterschied
+// macht. Rückgabe null = Simulation unmöglich (Meister-Ansage greift).
+function erzSimBid(t, seat, rng) {
+  const p = t.players[seat];
+  const cards = cardsThisRound(t);
+  const worlds = dealWorlds(t, seat, rng, 64);
+  if (!worlds) return null;
+  const dist = erzRolloutTally(t, seat, rng, worlds, { trick: [], current: t.leader });
+  if (!dist) return null;
+  const forbidden = forbiddenBid(t);
+  const openBids = bidModeOf(t) === 'offen'
+    ? t.players.filter(x => x.seat !== seat && x.bid !== null).map(x => x.bid) : [];
+  const bidSum = openBids.reduce((s,x)=>s+x,0);
+  const flex = p.hand.filter(id => ['narr','zauberer'].includes(CARDS[id].kind)
+    || CARDS[id].special === 'gestaltenwandler').length;
+  const mean = dist.reduce((s,v,k) => s + v*k, 0);
+  const scores = t.players.map(x => x.score);
+  const late = t.round >= Math.max(3, t.totalRounds - 2);
+  const leading = late && p.score >= Math.max(...scores);
+  const trailing = late && p.score <= Math.min(...scores) && Math.max(...scores) - p.score >= 40;
+  let bestN = 0, bestEV = -Infinity;
+  for (let n = 0; n <= cards; n++) {
+    if (n === forbidden) continue;
+    let ev = expectedScoreFromDist(dist, 0, n);
+    if (openBids.length && bidSum + n > cards) ev -= 1.6 * (bidSum + n - cards);
+    if (openBids.length && bidSum + n < cards && flex === 0) ev -= 0.7 * (cards - bidSum - n);
+    if (leading) ev -= 1.3 * Math.max(0, n - Math.round(mean));
+    if (trailing) ev += 0.9 * Math.max(0, n - Math.round(mean));
+    ev += rng() * 0.005; // Erzmagier: Ansage ohne Zufalls-Zittern
+    if (ev > bestEV) { bestEV = ev; bestN = n; }
+  }
+  return bestN;
+}
+// Erzmagier-Ausspiel in zwei Stufen:
+// 1) Sichtung: Alle Zugvarianten laufen auf wenigen determinierten
+//    Welten mit der starken Rollout-Politik (Verteilungs-Rechnung).
+// 2) Tiefe: Die besten Züge (plus die analytische Wahl) werden auf
+//    frischen Welten mit der echten Meister-Logik als Fortsetzung
+//    für alle Sitze geprüft (simRolloutPro). Erst diese Stufe misst
+//    die Züge an realistischem starken Gegenspiel – die Sichtungs-
+//    Politik allein hatte sich in der Kalibrierung als zu schwach
+//    erwiesen (Monte-Carlo plateauierte auf Meister-Niveau).
+// Gewählt wird der beste Tiefen-Mittelwert; liegt die analytisch
+// beste Wahl praktisch gleichauf (≤ 0,25 Punkte), bleibt sie es.
+// Die harte Zeit-Decke gilt über beide Stufen zusammen.
+function erzBestMove(t, seat, rng, moves, analyticBest, gap) {
+  const p = t.players[seat];
+  if (p.bid === null || !moves.length) return null;
+  const start = Date.now();
+  const all = moves.map((_, i) => i);
+  const ai = moves.indexOf(analyticBest);
+  // --- Stufe 1: Sichtung mit starker Rollout-Politik ---
+  const screenWorlds = dealWorlds(t, seat, rng, Math.min(erzWorldsFor(p.hand.length), 12));
+  if (!screenWorlds) return null;
+  const sums = new Array(moves.length).fill(0);
+  const counts = new Array(moves.length).fill(0);
+  for (const w of screenWorlds) {
+    if (Date.now() - start > 320) break;
+    for (const mi of all) {
+      const st = erzState(t, seat, w.hands, w.seenSample, { strongAll: true });
+      simApply(st, seat, moves[mi], rng);
+      simRollout(st, rng);
+      sums[mi] += roundScore(st.players[seat].tricks, st.players[seat].bid);
+      counts[mi]++;
+    }
+  }
+  let finalists = all.slice()
+    .sort((a,b) => (sums[b]/Math.max(1,counts[b])) - (sums[a]/Math.max(1,counts[a])))
+    .slice(0, 3);
+  if (ai >= 0 && !finalists.includes(ai)) finalists.push(ai);
+  if (moves.length <= finalists.length) finalists = all;
+  // --- Stufe 2: Tiefe mit echter Meister-Fortsetzung ---
+  // Endspiel (≤ 3 Karten) und enge Entscheidungen bekommen deutlich
+  // mehr Welten: Dort entscheidet sich die exakte Ansage, und die
+  // Rollouts sind kurz.
+  let deepTarget = p.hand.length >= 6 ? 6 : p.hand.length >= 4 ? 8 : 20;
+  if (gap !== undefined && gap <= 2) deepTarget = Math.round(deepTarget * 1.5);
+  const deepWorlds = dealWorlds(t, seat, rng, deepTarget);
+  const sums2 = new Array(moves.length).fill(0);
+  const counts2 = new Array(moves.length).fill(0);
+  if (deepWorlds) {
+    for (const w of deepWorlds) {
+      if (Date.now() - start > ERZ_BUDGET_MS) break;
+      for (const mi of finalists) {
+        const st = erzState(t, seat, w.hands, w.seenSample, {});
+        simApply(st, seat, moves[mi], rng);
+        simRolloutPro(st, rng);
+        sums2[mi] += roundScore(st.players[seat].tricks, st.players[seat].bid);
+        counts2[mi]++;
+      }
+    }
+  }
+  const meanOf = mi => counts2[mi] ? sums2[mi] / counts2[mi]
+    : counts[mi] ? sums[mi] / counts[mi] : -Infinity;
+  let bestI = -1, bestMean = -Infinity;
+  for (const mi of finalists) {
+    const m = meanOf(mi);
+    if (m > bestMean) { bestMean = m; bestI = mi; }
+  }
+  if (bestI < 0) return null;
+  if (ai >= 0 && ai !== bestI && meanOf(ai) >= bestMean - 0.25) return analyticBest;
+  return moves[bestI];
+}
+// Erzmagier-Trumpfwahl: Jede Farbe (bei der Mondbestie auch „kein
+// Trumpf“) wird auf eigenen Welten durchgespielt; bewertet wird der
+// beste erreichbare Runden-Punktwert aus der Rollout-Verteilung.
+function erzTrumpChoice(t, seat, rng) {
+  const candidates = [...SUITS];
+  if (t.pending && t.pending.reason === 'werwolf') candidates.push(null);
+  const start = Date.now();
+  let best = undefined, bestVal = -Infinity;
+  for (const cand of candidates) {
+    if (best !== undefined && Date.now() - start > ERZ_BID_BUDGET_MS) break;
+    const worlds = dealWorlds(t, seat, rng, 18);
+    if (!worlds) return undefined;
+    const dist = erzRolloutTally(t, seat, rng, worlds, { trump: cand, trick: [], current: t.leader, strongAll: true });
+    if (!dist) continue;
+    let ev = -Infinity;
+    for (let n = 0; n < dist.length; n++) ev = Math.max(ev, expectedScoreFromDist(dist, 0, n));
+    if (ev > bestVal) { bestVal = ev; best = cand; }
+  }
+  if (best === undefined) return undefined;
+  return best === null ? 'none' : best;
+}
+// Erzmagier-Sturmwirbel: Die Korrektur-Richtung kommt aus der
+// Rollout-Verteilung der Resthand ab dem aktuellen Zustand.
+function erzWolkeDelta(t, seat, rng) {
+  const p = t.players[seat];
+  const cards = cardsThisRound(t);
+  const worlds = dealWorlds(t, seat, rng, 30);
+  if (!worlds) return null;
+  const dist = erzRolloutTally(t, seat, rng, worlds, {
+    trick: [], leader: seat, current: seat, strongAll: true,
+    bidsFor: w => t.players.map(x => x.bid),
+  });
+  if (!dist) return null;
+  const up = p.bid + 1 <= cards ? expectedScoreFromDist(dist, 0, p.bid + 1) : -Infinity;
+  const down = p.bid - 1 >= 0 ? expectedScoreFromDist(dist, 0, p.bid - 1) : -Infinity;
+  if (up === -Infinity && down === -Infinity) return null;
+  return up >= down ? 1 : -1;
+}
 function botPlay(t, seat, rng, level) {
   level = level || t.difficulty || 'schatten';
-  const profi = level === 'bannkreis';
+  const erz = level === 'erzmagier';
+  // Der Erzmagier nutzt dieselbe analytische Bewertung wie der Meister
+  // (als Kandidaten-Ranking und Rückfall), entscheidet aber per
+  // Monte-Carlo (siehe unten).
+  const profi = level === 'bannkreis' || erz;
   const p = t.players[seat];
   const legal = legalCards(t, seat);
   const need = p.bid - p.tricks;
@@ -1708,14 +2042,35 @@ function botPlay(t, seat, rng, level) {
       if (need<=0 && (c.kind==='narr'||c.special==='fee')) u += 2;
       if (need>0 && c.kind==='suit' && c.value>=12) u += 0.8;
     }
-    u += rng()*(level==='lehrling' ? 16 : profi ? 0.12 : 1.7);
+    // Erzmagier: praktisch ohne Zufalls-Zittern (0,01 statt 0,12) –
+    // das Zittern kostet an engen Entscheidungen echte Punkte, der
+    // Erzmagier nimmt exakt das Modell-Maximum.
+    u += rng()*(level==='lehrling' ? 16 : level==='erzmagier' ? 0.01 : profi ? 0.12 : 1.7);
     scored.push({ move, u });
     if (u > bestU) { bestU = u; best = move; }
+  }
+  // Erzmagier: Jede Entscheidung wird per Monte-Carlo auf
+  // determinierten Welten geprüft (alle Zugvarianten, nicht nur das
+  // Endspiel). Runde 1 ohne Trumpf-Option ausgenommen: Dort kennt der
+  // Bot seine eigene Karte nicht – Simulation wäre Schummeln.
+  // Rechenzeit dorthin lenken, wo es eng ist: Ist die analytische
+  // Wahl haushoch vorn (Utility-Abstand > 6), steht sie ohne
+  // Simulation; bei engen Entscheidungen bekommt die Tiefen-Stufe
+  // dafür mehr Welten.
+  if (erz && p.bid !== null && (cardsThisRound(t) > 1 || t.trumpFirstRound)) {
+    const us = scored.map(x => x.u).sort((a,b) => b - a);
+    const gap = us.length > 1 ? us[0] - us[1] : Infinity;
+    if (gap <= 6) {
+      const mc = erzBestMove(t, seat, rng, moves, best, gap);
+      if (mc) return mc;
+    }
   }
   // Meister-Endspiel: Die besten analytischen Kandidaten per
   // Monte-Carlo-Rollout gegeneinander prüfen (letzte 3 Stiche).
   // Runde 1 ausgenommen: Dort kennt der Bot seine Karte nicht.
-  if (profi && p.hand.length <= 3 && cardsThisRound(t) > 1 && p.bid !== null) {
+  // noMc: In Erzmagier-Rollouts spielt diese Logik nur analytisch
+  // weiter und startet keine eigenen Simulationen.
+  if (profi && !erz && !t.noMc && p.hand.length <= 3 && cardsThisRound(t) > 1 && p.bid !== null) {
     const cands = scored.slice().sort((a,b) => b.u - a.u).slice(0, 5).map(x => x.move);
     // Ansage erfüllt: Der ungefährlichste Zug muss immer im
     // Kandidaten-Set sein, sonst prüft die Simulation ihn nie gegen.
@@ -1732,7 +2087,13 @@ function botPlay(t, seat, rng, level) {
 function botTrumpChoice(t, seat, rng, level) {
   const p = t.players[seat];
   const seen = seenCards(t, seat);
-  if (level === 'bannkreis') {
+  if (level === 'erzmagier') {
+    // Erzmagier: Jede Trumpf-Option wird durchgespielt (erzTrumpChoice).
+    // Schlägt die Simulation fehl, greift die Meister-Wahl darunter.
+    const simChoice = erzTrumpChoice(t, seat, rng);
+    if (simChoice !== undefined) return simChoice;
+  }
+  if (level === 'bannkreis' || level === 'erzmagier') {
     // Meister: Farbe nach bestem erreichbaren Runden-Ergebnis wählen
     // (Verteilung + optimale Ansage je Farbe), nicht nur nach Mittelwert.
     const bestEvFor = trump => {
@@ -1761,7 +2122,14 @@ function botTrumpChoice(t, seat, rng, level) {
 }
 function botWolkeDelta(t, seat, level) {
   const p = t.players[seat];
-  if (level === 'bannkreis') {
+  if (level === 'erzmagier') {
+    // Erzmagier: Korrektur-Richtung aus der Rollout-Verteilung der
+    // Resthand (erzWolkeDelta braucht den Tisch-RNG nicht, nutzt aber
+    // denselben Zufallsstrom wie die anderen Entscheidungen).
+    const simDelta = erzWolkeDelta(t, seat, tableRng(t));
+    if (simDelta !== null) return simDelta;
+  }
+  if (level === 'bannkreis' || level === 'erzmagier') {
     // Meister: Korrektur-Richtung aus der Stich-Verteilung der Resthand.
     const dist = sharpenDist(estimateHandParts(t, p.hand, t.trump, seenCards(t, seat)).probs);
     const up = p.bid+1 <= cardsThisRound(t) ? expectedScoreFromDist(dist, p.tricks, p.bid+1) : -Infinity;
@@ -1790,7 +2158,12 @@ function botGiveCard(t, seat, level) {
     // Eigenständiger Wert der Karte = Geschenk-Wert für den Empfänger.
     const giftValue = estimateHandParts(t, [id], t.trump, seen).total;
     let score;
-    if (level === 'bannkreis') {
+    if (level === 'erzmagier') {
+      // Erzmagier: schärfere Verteilung und höherer Geschenk-Abzug –
+      // er gibt noch ungern starke Karten an Gegner ab.
+      const dist = sharpenDist(estimateHandParts(t, rest, t.trump, seen).probs, 1.45);
+      score = expectedScoreFromDist(dist, p.tricks, p.bid) - 6.5 * giftValue;
+    } else if (level === 'bannkreis') {
       const dist = sharpenDist(estimateHandParts(t, rest, t.trump, seen).probs);
       score = expectedScoreFromDist(dist, p.tricks, p.bid) - 5.5 * giftValue;
     } else if (need <= 0) {
@@ -1842,7 +2215,7 @@ function botStep(t, rng) { rng = resolveRng(t, rng);
     } else {
       // Ziel: wer viel angesagt hat / stark wirkt, hat eher gute Karten.
       // Meister stiehlt zusätzlich bevorzugt beim Spielstand-Führenden.
-      const scoreBonus = x => styleOf(seat) === 'bannkreis' ? x.score * 0.02 : 0;
+      const scoreBonus = x => (styleOf(seat) === 'bannkreis' || styleOf(seat) === 'erzmagier') ? x.score * 0.02 : 0;
       target = targets.slice().sort((a,b)=>
         (estimatedNeed(t,seat,b.seat)+b.hand.length*0.15+scoreBonus(b)) - (estimatedNeed(t,seat,a.seat)+a.hand.length*0.15+scoreBonus(a)))[0];
       give = botGiveCard(t, seat, styleOf(seat));
