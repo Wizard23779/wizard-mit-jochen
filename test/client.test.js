@@ -185,8 +185,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v97'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=97') && swJs.includes('/style.css?v=97'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v98'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=98') && swJs.includes('/style.css?v=98'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -1125,20 +1125,30 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   console.log('OK Client: Komplett-Reset verwirft lokale Profil-Identität, Profil-Erstellung erscheint');
 }
 
-// Effekt-Animationen (Dennis): Sonderkarten und Magier bekommen kurze
-// Effekte über dem Tisch (Riss-Strudel + Einsaugen, Weltenfresser-Maul,
-// Farbwechsel-Trumpf-Puls, Magier je Kartenfarbe). Leichtgewichtig
-// (CSS/DOM), per Tipp überspringbar, und bei „Animationen reduzieren“
-// (motionReduced) startet kein Effekt.
+// Effekt-Animationen (Dennis, Präzisierung): KRASS und KINOREIF im
+// düsteren Stil der Kartenkunst – Drachen-Schatten über der Szene
+// (Weltenfresser), gleißender Realitätsriss mit Partikel-Sog, dunkle
+// realistische Flammen beim Roten Magier (KEINE Feuerbälle), Wasser/
+// Wald/Sand-Licht bei den anderen Magiern. Technik: Canvas-Partikel-
+// Engine + wenige DOM-Elemente, per Tipp überspringbar, und bei
+// „Animationen reduzieren“ (motionReduced) startet kein Effekt.
 {
   for (const marker of ['function playCardFx(', 'function observeFxState(', 'function suckTrickCards(',
-    'fx-vortex', 'fx-maw', 'fx-trump-pulse', 'SUIT_FX_COLORS', "case 'farbwechsel'",
-    "c.kind === 'zauberer'", 'if (motionReduced() || !cardId) return;'])
+    'function ensureFxCanvas(', 'function fxFlames(', 'function fxSuction(', 'function fxWispAt(',
+    'fx-shadow-dragon', 'fx-rift', 'fx-godrays', 'fx-trump-pulse', 'SUIT_FX_COLORS', "case 'farbwechsel'",
+    "case 'werwolf'", "c.kind === 'zauberer'", 'if (motionReduced() || !cardId) return;'])
     assert.ok(appJs.includes(marker), `Effekt-Animationen: Marker fehlt: ${marker}`);
+  // Keine verspielte Comic-Ästhetik mehr: Feuerball- und Maul-Elemente
+  // der alten Fassung dürfen nicht zurückkommen.
+  for (const banned of ['fx-fireball', 'fx-maw'])
+    assert.ok(!appJs.includes(banned), `Effekt-Animationen: alte Comic-Klasse noch da: ${banned}`);
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
-  for (const marker of ['#fx-layer{', '.fx-vortex{', '.fx-maw{', '.fx-sucked', '@keyframes fxSuck', '.fx-fireball{', '.fx-rays{'])
+  for (const marker of ['#fx-layer{', '#fx-canvas{', '.fx-shadow-dragon{', '@keyframes fxDragonPass',
+    '.fx-rift{', '@keyframes fxRift', '.fx-godrays{', '.fx-storm{', '.fx-sucked', '@keyframes fxSuck'])
     assert.ok(css.includes(marker), `Effekt-Animationen: CSS fehlt: ${marker}`);
-  console.log('OK Client: Effekt-Animationen für Sonderkarten und Magier verdrahtet (inkl. Reduzieren-Option)');
+  for (const banned of ['.fx-fireball{', '.fx-maw{', '.fx-vortex{'])
+    assert.ok(!css.includes(banned), `Effekt-Animationen: alte Comic-Klasse noch im CSS: ${banned}`);
+  console.log('OK Client: Kinoreife Effekt-Animationen für Sonderkarten und Magier verdrahtet (inkl. Reduzieren-Option)');
 }
 
 // Umbenennungen (eigene Namen statt übernommener Vorbilder): Sonderkarten

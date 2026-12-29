@@ -931,73 +931,118 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 }
 
 /* ---------- Effekt-Animationen (Sonderkarten + Magier) ----------
-   Kurze CSS/DOM-Effekte über dem Tisch (JS: playCardFx/observeFxState).
-   Die Ebene fängt keine Tipps ab; ein Tipp irgendwo löscht laufende
-   Effekte sofort. Bei „Animationen reduzieren“ startet der JS-Code
-   gar keine Effekte. */
+   Kinoreife Kurzeffekte im düsteren, realistischen Stil der
+   Kartenkunst: dunkles Licht, Schatten, Sog, Flammen, Nebel – keine
+   bunten Comic-Partikel, keine Spielzeug-Ästhetik (JS: playCardFx/
+   observeFxState + Canvas-Partikel-Engine). Die Ebene fängt keine
+   Tipps ab; ein Tipp irgendwo löscht laufende Effekte sofort. Bei
+   „Animationen reduzieren“ startet der JS-Code gar keine Effekte. */
 #fx-layer{position:fixed;inset:0;z-index:65;pointer-events:none;overflow:hidden}
+#fx-canvas{position:absolute;inset:0;width:100%;height:100%}
 .fx{position:absolute;transform:translate(-50%,-50%);pointer-events:none}
-.fx-p{width:9px;height:9px;border-radius:50%;background:var(--c);
-  box-shadow:0 0 9px 2px var(--c);opacity:0;animation-duration:1.7s;animation-timing-function:ease-out;animation-fill-mode:forwards}
-.fx-p-rise{animation-name:fxRise}
-.fx-p-fall{animation-name:fxFall}
-.fx-p-drift{border-radius:2px 60% 2px 60%;animation-name:fxDrift}
-@keyframes fxRise{0%{opacity:0;transform:translate(-50%,-50%) scale(.5)}
-  15%{opacity:1}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1.05) rotate(var(--rot))}}
-@keyframes fxFall{0%{opacity:0;transform:translate(-50%,-50%) scale(.6)}
-  15%{opacity:1}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(.85) rotate(var(--rot))}}
-@keyframes fxDrift{0%{opacity:0;transform:translate(-50%,-50%) rotate(0deg)}
-  18%{opacity:1}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) rotate(var(--rot))}}
-.fx-flash{width:120px;height:120px;border-radius:50%;
+.fx-glow{width:150px;height:150px;border-radius:50%;mix-blend-mode:screen;
   background:radial-gradient(circle,var(--c) 0%,transparent 65%);opacity:0;
-  animation:fxFlashA 1.5s ease-out forwards}
-.fx-flash.big{width:190px;height:190px}
-@keyframes fxFlashA{0%{opacity:0;transform:translate(-50%,-50%) scale(.35)}
-  25%{opacity:.55}100%{opacity:0;transform:translate(-50%,-50%) scale(1.25)}}
-.fx-fireball{width:74px;height:74px;border-radius:50%;
-  background:radial-gradient(circle at 50% 62%,#fff2b0 0%,#ffb03a 34%,#ff5722 62%,rgba(224,72,62,0) 74%);
-  filter:blur(1px);animation:fxFireball 1.7s ease-out forwards}
-@keyframes fxFireball{0%{opacity:0;transform:translate(-50%,-50%) scale(.3)}
-  30%{opacity:1;transform:translate(-50%,-58%) scale(1.15)}
-  60%{opacity:.95;transform:translate(-50%,-72%) scale(1.35)}
-  100%{opacity:0;transform:translate(-50%,-105%) scale(1.7)}}
-.fx-rays{width:210px;height:210px;border-radius:50%;opacity:0;
-  background:repeating-conic-gradient(from 0deg,rgba(255,217,104,.5) 0deg 9deg,transparent 9deg 24deg);
-  -webkit-mask-image:radial-gradient(circle,#000 0%,transparent 68%);mask-image:radial-gradient(circle,#000 0%,transparent 68%);
-  animation:fxRays 1.8s linear forwards}
-@keyframes fxRays{0%{opacity:0;transform:translate(-50%,-50%) rotate(0deg) scale(.5)}
-  25%{opacity:.8}100%{opacity:0;transform:translate(-50%,-50%) rotate(120deg) scale(1.15)}}
-.fx-vortex{width:190px;height:190px;border-radius:50%;opacity:0;
-  background:repeating-conic-gradient(from 0deg,rgba(88,44,140,.85) 0deg 14deg,rgba(16,8,28,.9) 14deg 30deg);
-  -webkit-mask-image:radial-gradient(circle,transparent 12%,#000 34%,transparent 72%);mask-image:radial-gradient(circle,transparent 12%,#000 34%,transparent 72%);
-  animation:fxVortex 1.9s ease-in forwards}
-.fx-vortex.pale{background:repeating-conic-gradient(from 0deg,rgba(140,160,190,.75) 0deg 14deg,rgba(30,36,50,.85) 14deg 30deg)}
-@keyframes fxVortex{0%{opacity:0;transform:translate(-50%,-50%) rotate(0deg) scale(.4)}
-  25%{opacity:.95}100%{opacity:0;transform:translate(-50%,-50%) rotate(430deg) scale(1.05)}}
-.fx-maw{width:158px;height:158px;border-radius:50%;overflow:hidden;
-  box-shadow:0 0 34px 10px rgba(194,46,46,.55),inset 0 0 22px rgba(0,0,0,.8);
-  animation:fxMaw 2s ease-out forwards}
-.fx-maw img{width:100%;height:100%;object-fit:cover;object-position:50% 22%;display:block}
-@keyframes fxMaw{0%{opacity:0;transform:translate(-50%,-50%) scale(.35)}
-  28%{opacity:1;transform:translate(-50%,-50%) scale(1.06)}
-  70%{opacity:1;transform:translate(-50%,-50%) scale(1)}
-  100%{opacity:0;transform:translate(-50%,-50%) scale(.82)}}
-.fx-fog{width:230px;height:96px;border-radius:50%;filter:blur(16px);opacity:0;
-  background:radial-gradient(ellipse at center,rgba(210,215,225,.75),rgba(160,168,185,0) 70%)}
-.fx-fog.a{animation:fxFogA 2.1s ease-in-out forwards}
-.fx-fog.b{animation:fxFogB 2.1s ease-in-out forwards}
+  animation:fxGlowA 1.8s ease-out forwards}
+.fx-glow.big{width:230px;height:230px}
+@keyframes fxGlowA{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}
+  22%{opacity:.85}100%{opacity:0;transform:translate(-50%,-50%) scale(1.2)}}
+/* Weltenfresser: Szene dunkelt ab (Vignette), als zöge etwas
+   Gewaltiges über die Welt. */
+.fx-cine{position:fixed;inset:0;transform:none;opacity:0;
+  background:radial-gradient(ellipse at 50% 42%,transparent 26%,rgba(2,2,6,.52) 72%,rgba(0,0,2,.84) 100%);
+  animation:fxCine 2s ease-in-out forwards}
+@keyframes fxCine{0%{opacity:0}18%{opacity:1}72%{opacity:1}100%{opacity:0}}
+/* Riesige, dunkle Drachen-Silhouette (Kartenkunst, fast schwarz,
+   weichgezeichnet) zieht langsam über das Bild. */
+.fx-shadow-dragon{width:155vmin;opacity:0;
+  filter:brightness(.1) contrast(1.4) saturate(.3) blur(2px) drop-shadow(0 0 46px rgba(170,36,8,.4));
+  animation:fxDragonPass 2s ease-in-out both}
+.fx-shadow-dragon img{width:100%;display:block}
+@keyframes fxDragonPass{0%{opacity:0;transform:translate(-72%,-46%) rotate(-3deg) scale(1.02)}
+  16%{opacity:.92}
+  55%{opacity:.95;transform:translate(6%,-54%) rotate(1deg) scale(1.1)}
+  82%{opacity:.8}
+  100%{opacity:0;transform:translate(46%,-58%) rotate(3deg) scale(1.14)}}
+/* Riss: gleißender, gezackter Realitätsriss mit Flackern und Schein. */
+.fx-rift{width:16px;height:54vmin;opacity:0;
+  background:linear-gradient(180deg,transparent 0%,rgba(216,196,255,.85) 14%,#fff 50%,rgba(206,182,255,.9) 86%,transparent 100%);
+  clip-path:polygon(38% 0,66% 9%,44% 21%,70% 34%,46% 47%,68% 60%,42% 73%,64% 86%,50% 100%,30% 88%,52% 74%,28% 59%,54% 45%,30% 31%,56% 18%,36% 7%);
+  box-shadow:0 0 34px 10px rgba(168,120,255,.5),0 0 110px 44px rgba(116,64,214,.32);
+  animation:fxRift 1.9s ease-out both}
+@keyframes fxRift{0%{opacity:0;transform:translate(-50%,-50%) scaleY(.25) scaleX(.5)}
+  10%{opacity:1;transform:translate(-50%,-50%) scaleY(1) scaleX(1)}
+  16%{opacity:.55}22%{opacity:1}47%{opacity:.8}52%{opacity:1}
+  78%{opacity:.9;transform:translate(-50%,-50%) scaleY(1) scaleX(1)}
+  100%{opacity:0;transform:translate(-50%,-50%) scaleY(.92) scaleX(.4)}}
+.fx-rift-glow{width:330px;height:330px;border-radius:50%;mix-blend-mode:screen;opacity:0;
+  background:radial-gradient(circle,rgba(178,132,255,.5) 0%,rgba(110,64,200,.22) 42%,transparent 68%);
+  animation:fxGlowA 1.9s ease-out forwards}
+/* Gelber Magier: weiche, gleißende Lichtstrahlen (God-Rays). */
+.fx-godrays{width:270px;height:270px;border-radius:50%;opacity:0;filter:blur(2px);
+  background:repeating-conic-gradient(from -12deg,rgba(240,214,140,.34) 0deg 7deg,transparent 7deg 21deg);
+  -webkit-mask-image:radial-gradient(circle,#000 0%,transparent 66%);mask-image:radial-gradient(circle,#000 0%,transparent 66%);
+  animation:fxGodRays 1.9s ease-out forwards}
+@keyframes fxGodRays{0%{opacity:0;transform:translate(-50%,-50%) rotate(0deg) scale(.55)}
+  25%{opacity:.75}100%{opacity:0;transform:translate(-50%,-50%) rotate(38deg) scale(1.12)}}
+/* Sturmwirbel: dunkler, verwischter Sturm statt Comic-Strudel. */
+.fx-storm{width:250px;height:250px;border-radius:50%;opacity:0;filter:blur(7px);
+  background:repeating-conic-gradient(from 0deg,rgba(96,112,134,.55) 0deg 16deg,rgba(18,22,30,.65) 16deg 34deg);
+  -webkit-mask-image:radial-gradient(circle,transparent 10%,#000 36%,transparent 72%);mask-image:radial-gradient(circle,transparent 10%,#000 36%,transparent 72%);
+  animation:fxStorm 2s ease-in forwards}
+@keyframes fxStorm{0%{opacity:0;transform:translate(-50%,-50%) rotate(0deg) scale(.5)}
+  22%{opacity:.95}100%{opacity:0;transform:translate(-50%,-50%) rotate(390deg) scale(1.12)}}
+.fx-fog{width:250px;height:104px;border-radius:50%;filter:blur(18px);opacity:0;
+  background:radial-gradient(ellipse at center,rgba(148,158,172,.5),rgba(90,98,112,0) 70%)}
+.fx-fog.a{animation:fxFogA 2.2s ease-in-out forwards}
+.fx-fog.b{animation:fxFogB 2.2s ease-in-out forwards}
 @keyframes fxFogA{0%{opacity:0;transform:translate(-72%,-50%)}35%{opacity:.85}100%{opacity:0;transform:translate(-30%,-50%)}}
 @keyframes fxFogB{0%{opacity:0;transform:translate(-28%,-50%)}35%{opacity:.8}100%{opacity:0;transform:translate(-68%,-50%)}}
-.fx-ring{width:120px;height:120px;border-radius:50%;border:3px solid #e6c877;
-  box-shadow:0 0 16px rgba(230,200,119,.7);opacity:0;animation:fxRing 1.6s ease-out forwards}
-.fx-ring.late{animation-delay:.28s}
-.fx-ring.spin{border-style:dashed;animation:fxRingSpin 1.5s ease-out forwards}
+/* Bannkreis/Umkehr: antike, matte Goldringe statt Neon-Gold. */
+.fx-ring{width:130px;height:130px;border-radius:50%;border:2px solid rgba(178,144,74,.85);
+  box-shadow:0 0 18px rgba(150,118,54,.35),inset 0 0 14px rgba(150,118,54,.25);opacity:0;animation:fxRing 1.9s ease-out forwards}
+.fx-ring.late{animation-delay:.3s}
+.fx-ring.spin{border-style:dashed;animation:fxRingSpin 1.8s ease-out forwards}
 @keyframes fxRing{0%{opacity:0;transform:translate(-50%,-50%) scale(.25)}
-  25%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(1.7)}}
+  25%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(1.8)}}
 @keyframes fxRingSpin{0%{opacity:0;transform:translate(-50%,-50%) scale(.3) rotate(0deg)}
-  25%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(1.45) rotate(300deg)}}
-.fx-thread{width:150px;height:3px;border-radius:2px;background:linear-gradient(90deg,transparent,#b48ce0,transparent);
-  box-shadow:0 0 8px rgba(180,140,224,.8);opacity:0;animation:fxThread 1.7s ease-in-out forwards}
+  25%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(1.5) rotate(300deg)}}
+/* Farbwechsel: Licht der neuen Farbe flutet kurz den Tisch. */
+.fx-wash{width:150vmin;height:150vmin;border-radius:50%;opacity:0;mix-blend-mode:screen;
+  background:radial-gradient(circle,var(--c) 0%,transparent 62%);
+  animation:fxWash 1.9s ease-out forwards}
+@keyframes fxWash{0%{opacity:0;transform:translate(-50%,-50%) scale(.3)}
+  30%{opacity:.34}100%{opacity:0;transform:translate(-50%,-50%) scale(1.25)}}
+/* Klingentänzer: kalte Klingen-Lichtstreifen. */
+.fx-slash{width:200px;height:3px;border-radius:2px;opacity:0;
+  background:linear-gradient(90deg,transparent,#e8f1f8 50%,transparent);
+  box-shadow:0 0 14px rgba(190,215,235,.75);
+  animation:fxSlash .55s ease-out both}
+@keyframes fxSlash{0%{opacity:0;transform:translate(-50%,-50%) rotate(var(--rot,0deg)) translateX(-46px)}
+  25%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) rotate(var(--rot,0deg)) translateX(46px)}}
+/* Dieb: ein dunkler Schatten streicht schnell vorbei. */
+.fx-streak{width:230px;height:30px;border-radius:50%;filter:blur(7px);opacity:0;
+  background:radial-gradient(ellipse at center,rgba(0,0,0,.75),transparent 70%);
+  animation:fxStreak .8s ease-in both}
+@keyframes fxStreak{0%{opacity:0;transform:translate(-50%,-50%) translateX(-52px)}
+  30%{opacity:.9}100%{opacity:0;transform:translate(-50%,-50%) translateX(52px)}}
+/* Mondbestie: kalter Mond bricht durch den Nebel. */
+.fx-moon{width:104px;height:104px;border-radius:50%;opacity:0;
+  background:radial-gradient(circle at 42% 38%,#f6f9fc 0%,#c3d2e2 46%,rgba(160,180,205,.35) 68%,transparent 74%);
+  box-shadow:0 0 44px 12px rgba(170,198,228,.35);
+  animation:fxMoon 2s ease-out forwards}
+@keyframes fxMoon{0%{opacity:0;transform:translate(-50%,-50%) scale(.7)}
+  25%{opacity:.95}100%{opacity:0;transform:translate(-50%,-50%) scale(1.05)}}
+/* Doppelgänger: dunkler zweiter Umriss löst sich aus der Karte. */
+.fx-ghost{width:86px;opacity:0;filter:brightness(.4) saturate(.45) blur(.4px);
+  animation:fxGhost 1.7s ease-in-out forwards}
+.fx-ghost img{width:100%;display:block;border-radius:7px}
+@keyframes fxGhost{0%{opacity:0;transform:translate(-50%,-50%)}
+  30%{opacity:.8;transform:translate(calc(-50% + 30px),-50%)}
+  62%{opacity:.8;transform:translate(calc(-50% + 30px),-50%)}
+  100%{opacity:0;transform:translate(-50%,-50%)}}
+/* Fluchweberin: dunkle, matte Fäden statt Neon-Lila. */
+.fx-thread{width:160px;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,rgba(122,84,168,.9),transparent);
+  box-shadow:0 0 9px rgba(96,60,140,.55);opacity:0;animation:fxThread 1.8s ease-in-out forwards}
 @keyframes fxThread{0%{opacity:0;transform:translate(-50%,-50%) rotate(var(--rot)) scaleX(.3)}
   30%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) rotate(var(--rot)) scaleX(1.25)}}
 .table-card.fx-sucked{animation:fxSuck 1.15s ease-in forwards;z-index:6}
