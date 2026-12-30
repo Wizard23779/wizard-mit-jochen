@@ -209,6 +209,10 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 #connbar-text{font-size:14px;font-weight:bold;color:#ffb59d;white-space:nowrap}
 #reconnect-btn{flex:0 0 auto;background:linear-gradient(#8a5a1d,#6b4210);color:#ffe9b0;border:1.5px solid #e6c877;border-radius:10px;font-size:14px;font-weight:bold;padding:8px 12px;cursor:pointer}
 #reconnect-btn:active{transform:scale(.97)}
+#reconnect-btn[disabled]{opacity:.55;cursor:wait}
+#reload-btn{flex:0 0 auto;background:linear-gradient(#7a2d1a,#5c2010);color:#ffd9c9;border:1.5px solid #c0532f;border-radius:10px;font-size:14px;font-weight:bold;padding:8px 12px;cursor:pointer}
+#reload-btn:active{transform:scale(.97)}
+#reload-btn.hidden{display:none}
 /* Freischalt-Overlay (Dennis): neue Erfolge/Belohnungen einmal als
    Erfolgs-Meldung zeigen – mit EINEM Tipp weg: großer „Alles klar!“-
    Knopf in der Karte oder Tipp auf den abgedunkelten Hintergrund.

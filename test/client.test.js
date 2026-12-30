@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v113'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=113') && swJs.includes('/style.css?v=113'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v114'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=114') && swJs.includes('/style.css?v=114'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -525,8 +525,14 @@ console.log('OK Client: Spielernamen am Tisch vollständig lesbar');
 
 // Kein kurzer Neustart beim Spielstart: kein Auto-Reload bei neuem
 // Service Worker, keine Menü-Reanimation nach dem Intro, veraltete
-// Polling-Antworten werfen den Bildschirm nicht zurück.
-assert.ok(!appJs.includes('location.reload'), 'Auto-Reload noch da (kurzer Neustart im Menü)');
+// Polling-Antworten werfen den Bildschirm nicht zurück. Einzige
+// erlaubte Reload-Stelle ist der bewusste Klick auf „Seite neu laden“
+// in der Verbindungs-Leiste (letzter Ausweg nach Fehl-Resets, v114) –
+// automatisch darf die Seite sich weiterhin NIE neu laden.
+const reloadUses = appJs.match(/location\.reload/g) || [];
+assert.strictEqual(reloadUses.length, 1, 'genau eine Reload-Stelle erlaubt (nur der Leisten-Knopf)');
+assert.ok(appJs.includes('lb.onclick = () => location.reload()'),
+  'die einzige Reload-Stelle muss der bewusste Leisten-Knopf sein');
 assert.ok(!appJs.includes('controllerchange'), 'controllerchange-Reload noch da');
 assert.ok(!appJs.includes("animateScreen('fade'); // Hauptmenü"),
   'Menü wird nach Intro erneut animiert');
@@ -1764,7 +1770,7 @@ for (const marker of ['function friendButtons', 'function bindFriendButtons', 'f
   'function updateDmNotice', 'function showDmToast', 'dm-toast', 'Neue Nachricht von', 'clearDmUnreadLocal',
   'id="menu-join"', 'function openGamesMenu', '/api/open-games', 'portalToJoin', 'data-open-join',
   'function loadLobbyInviteFriends', 'data-lobby2-invite', 'Freunde einladen',
-  'give-selected', 'give-badge', 'id="dieb-confirm"', 'let giveSelection',
+  'give-selected', 'give-badge', 'let giveSelection',
   'function suitChoiceBadge', 'suit-dot suit-', 'function choiceSuffix', 'data-zoom-choice',
   'function bannkreisNeedsChoice', 'excludeSuit', 'Aktueller Trumpf ist',
   'function sortHand', 'sortHand(me.hand, state.trump)'])
@@ -1788,6 +1794,57 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
     'Bestätigung über die Karten-Markierung fehlt');
   assert.ok(appJs.includes('Markierte Karte nochmal antippen = weitergeben'), 'Hinweiszeile zur Markierungs-Bestätigung fehlt');
   console.log('OK Client: Weitergabe markiert statt Zoom, Bestätigung per Karten-Markierung (kein großer Button)');
+}
+
+// Dieb-Tausch (Dennis): Der große „✓ Tauschen“-Button ist WEG – er war
+// der zweite, konkurrierende Bestätigungsweg neben der Karten-
+// Markierung und die Fehlerquelle beim Ausspielen. Jetzt gilt exakt
+// das Klingentänzer-Muster als EINZIGER Pfad: Ziel antippen, Karte
+// antippen = gold markieren (kleine „✓ Tauschen“-Markierung an der
+// Karte), markierte Karte nochmal antippen = Tausch ausführen. Die
+// Zielspieler-Auswahl bleibt unverändert.
+{
+  assert.ok(!appJs.includes('dieb-confirm'), 'Großer Dieb-Bestätigungs-Button noch da');
+  assert.ok(!appJs.includes('id="dieb-confirm"'), 'Dieb-Button noch im Render');
+  assert.ok(appJs.includes('Markierte Karte nochmal antippen = tauschen'), 'Dieb-Hinweiszeile zum Doppeltipp fehlt');
+  assert.ok(appJs.includes("state.phase==='diebChoice'?'✓ Tauschen':'✓ Weitergeben'"),
+    'Kleine Tauschen-Markierung an der Karte fehlt');
+  // Funktional in der VM: handTap führt den kompletten Doppeltipp-
+  // Ablauf aus – ohne Ziel nur Zoom-Hinweis, mit Ziel erst markieren
+  // (keine Aktion), dann mit dem zweiten Tipp genau EIN Tausch-Act.
+  const htSrc = appJs.slice(appJs.indexOf('function handTap'), appJs.indexOf('function choiceModal'));
+  const acts = [], zooms = [];
+  const hctx = {
+    CARDS: { 'rot-05': { kind: 'suit', suit: 'rot' } },
+    state: { phase: 'diebChoice', pending: { seat: 0 }, mySeat: 0, paused: false,
+      players: [{ name: 'Ich' }, { name: 'Ziel' }], legal: [], current: 1, trick: [] },
+    diebTarget: null, giveSelection: null,
+    cardZoom: (id, why) => zooms.push([id, why]),
+    sfxCard: () => {}, sfxOwnCard: () => {}, render: () => {},
+    act: body => acts.push(body),
+    displayName: p => p.name,
+    choiceModal: () => { throw new Error('choiceModal darf beim Dieb nicht öffnen'); },
+    bannkreisNeedsChoice: () => false,
+    showErr: () => {},
+  };
+  vm.runInNewContext(htSrc + '; this.tap = handTap;' +
+    ' this.sel = () => giveSelection; this.tgt = () => diebTarget;', hctx);
+  hctx.tap('rot-05'); // ohne Ziel: nur Hinweis-Zoom, keine Markierung
+  assert.strictEqual(zooms.length, 1, 'ohne Ziel muss der Zoom-Hinweis kommen');
+  assert.strictEqual(hctx.sel(), null, 'ohne Ziel darf nichts markiert sein');
+  assert.strictEqual(acts.length, 0, 'ohne Ziel keine Aktion');
+  hctx.diebTarget = 1; // Ziel gewählt (Ziel-Buttons wie bisher)
+  hctx.tap('rot-05'); // erster Tipp: nur markieren
+  assert.strictEqual(hctx.sel(), 'rot-05', 'erster Tipp muss die Karte markieren');
+  assert.strictEqual(acts.length, 0, 'erster Tipp darf noch nicht tauschen');
+  hctx.tap('rot-05'); // zweiter Tipp auf die markierte Karte: tauschen
+  assert.strictEqual(acts.length, 1, 'zweiter Tipp muss genau einen Tausch auslösen');
+  assert.strictEqual(acts[0].type, 'dieb', 'Aktions-Typ muss dieb sein');
+  assert.strictEqual(acts[0].target, 1, 'Tausch-Ziel muss das gewählte sein');
+  assert.strictEqual(acts[0].giveCardId, 'rot-05', 'Tauschkarte muss die markierte sein');
+  assert.strictEqual(hctx.sel(), null, 'Markierung nach dem Tausch zurückgesetzt');
+  assert.strictEqual(hctx.tgt(), null, 'Ziel nach dem Tausch zurückgesetzt');
+  console.log('OK Client: Dieb-Tausch nur per Doppeltipp auf die markierte Karte (kein großer Button)');
 }
 
 // --- Dennis/Sophia-Fixes: doppelte Anfrage-Buttons, späte Sozial-
@@ -2092,4 +2149,119 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.strictEqual(vctx.act(10, 10), 'apply', 'gleiche Version muss gelten');
   assert.strictEqual(vctx.act(7, 10), 'resync', 'zurückgesprungene Version muss Resync auslösen');
   console.log('OK Client: Verbindung mit Timeout, Resync, Gnadenfrist und Wiederverbinden-Knopf');
+}
+
+// Verbindungs-Rettung nach Hintergrund-Rückkehr (Dennis, 30.12. abends):
+// App kurz in den Hintergrund (WhatsApp) und zurück → rote Leiste
+// „Server antwortet nicht“, Wiederverbinden wirkungslos. Ursache: Die
+// Android-WebView friert im Hintergrund ein – die laufende Poll-
+// Anfrage samt Abbruch-Timer hängt, die Poll-Sperre löst sich nie, und
+// das alte Boot-resync startete nur das Intervall neu, das an der
+// Sperre abprallte. Jetzt: Rückkehr (sichtbar/Fokus) = Hart-Reset
+// (Anfrage abbrechen, Sperre lösen, Sitz neu binden, sofort frisch
+// pollen), Wachhund-Selbstheilung ab 6 s ohne erfolgreichen Poll,
+// Hintergrund-Fehlschläge zählen nicht als Fehler (Leiste erst nach
+// gescheiterter Gnaden-Anfrage), und nach 3 Fehl-Resets bietet die
+// Leiste „Seite neu laden“ als letzten Ausweg an.
+{
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  for (const marker of ['function hardResetConnection(', 'function resumeConnection(',
+    'function watchConnection(', 'function connRecoveryDecision(', 'let lastPollOkAt = 0',
+    'let hardResetFails = 0', 'setReconnectBusy(true)', "'Verbinde …'",
+    'if (resetPending) { resetPending = false; hardResetFails++; updateReloadBtn(); }',
+    'hardResetFails = 0; resetPending = false;',
+    "if (document.visibilityState !== 'visible') return;",
+    "window.addEventListener('focus', resync)", 'lb.onclick = () => location.reload()'])
+    assert.ok(appJs.includes(marker), `Rettung: Marker fehlt: ${marker}`);
+  for (const marker of ['id="reload-btn"', 'Seite neu laden'])
+    assert.ok(indexHtml.includes(marker), `Rettung: Reload-Knopf fehlt in index.html: ${marker}`);
+  for (const marker of ['#reload-btn{', '#reload-btn.hidden{display:none}', '#reconnect-btn[disabled]'])
+    assert.ok(css.includes(marker), `Rettung: CSS fehlt: ${marker}`);
+
+  // Wachhund-Entscheidung als echte Logik (VM): nur sichtbar + Tisch +
+  // letzter Erfolg > 6 s her + Reset-Abstand (wächst mit Fehlschlägen).
+  const dm = appJs.match(/function connRecoveryDecision\([\s\S]*?\n\}/);
+  assert.ok(dm, 'connRecoveryDecision in app.js gefunden');
+  const dctx = {};
+  vm.runInNewContext(dm[0] + '; this.decide = connRecoveryDecision;', dctx);
+  const D = dctx.decide;
+  assert.strictEqual(D(100000, 99000, 0, 0, true, true), 'none', 'frischer Poll: kein Reset');
+  assert.strictEqual(D(100000, 90000, 0, 0, false, true), 'none', 'unsichtbar: kein Reset');
+  assert.strictEqual(D(100000, 90000, 0, 0, true, false), 'none', 'ohne Tisch: kein Reset');
+  assert.strictEqual(D(100000, 0, 0, 0, true, true), 'none', 'noch kein Erfolg: kein Reset');
+  assert.strictEqual(D(100000, 90000, 0, 0, true, true), 'reset', 'über 6 s ohne Poll + kein Reset bisher: Reset');
+  assert.strictEqual(D(100000, 90000, 99000, 0, true, true), 'wait', 'Reset erst 1 s her (Abstand 8 s): warten');
+  assert.strictEqual(D(100000, 90000, 90000, 1, true, true), 'wait', '1 Fehlschlag: Abstand 16 s noch nicht um');
+  assert.strictEqual(D(100000, 90000, 80000, 0, true, true), 'reset', 'ohne Fehlschlag: Abstand 8 s um → Reset');
+  assert.strictEqual(D(100000, 90000, 30000, 5, true, true), 'reset', 'Abstand bei vielen Fehlschlägen auf 60 s gedeckelt');
+
+  // Eingefrorene Anfrage + Sichtbar-Werden: Der Rettungs-Block läuft
+  // mit Stubs in der VM – die eingefrorene Anfrage wird abgebrochen,
+  // die Sperre gelöst, der Sitz neu gebunden und sofort frisch
+  // gepollt, ganz ohne Klick auf den Knopf.
+  const block = appJs.match(/let lastPollOkAt = 0;[\s\S]*?function watchConnection\(\) \{[\s\S]*?\n\}/);
+  assert.ok(block, 'Rettungs-Block in app.js gefunden');
+  const calls = { polls: 0, seats: [], connEvents: [] };
+  const fakeCtrl = { aborted: false, abort() { this.aborted = true; } };
+  const rctx = {
+    document: { visibilityState: 'visible' },
+    $: () => null,
+    pollCtrl: fakeCtrl, pollOwner: 0, pollInFlight: true, pollGoneSince: 4242,
+    tableId: 't-frost', token: 'tok-frost',
+    saveSeat: (id, tok) => calls.seats.push([id, tok]),
+    startPolling: () => { calls.polls++; },
+    setConnLost: () => {},
+    reportConnEvent: kind => calls.connEvents.push(kind),
+  };
+  vm.runInNewContext(block[0] +
+    '; this.resume = resumeConnection; this.reconnect = reconnectNow;' +
+    ' this.state = () => ({ pollInFlight, pollOwner, resetPending, pollGoneSince });' +
+    ' this.resetResume = () => { lastResumeAt = 0; };', rctx);
+  rctx.resume(); // Sichtbar-Werden mit eingefrorener Anfrage
+  assert.strictEqual(fakeCtrl.aborted, true, 'eingefrorene Anfrage muss abgebrochen werden');
+  assert.strictEqual(rctx.state().pollInFlight, false, 'Poll-Sperre muss gelöst sein');
+  assert.strictEqual(rctx.state().pollOwner, 1, 'Sperr-Besitzer muss wechseln (Zombie-Abruf entmachtet)');
+  assert.strictEqual(rctx.state().resetPending, true, 'Reset-Ergebnis muss ausstehen');
+  assert.strictEqual(rctx.state().pollGoneSince, null, 'Gnadenfrist muss frisch starten');
+  assert.strictEqual(calls.polls, 1, 'sofort ein frischer Poll');
+  assert.deepStrictEqual(calls.seats, [['t-frost', 'tok-frost']], 'Sitz muss neu gebunden werden');
+  assert.deepStrictEqual(calls.connEvents, [], 'automatische Rettung zählt nicht als Hand-Klick');
+  rctx.resume(); // Fokus direkt hinterher: entprellt, kein Doppel-Reset
+  assert.strictEqual(calls.polls, 1, 'Sichtbar + Fokus zusammen nur ein Reset');
+  rctx.document.visibilityState = 'hidden'; rctx.resetResume();
+  rctx.resume(); // im Hintergrund passiert nichts
+  assert.strictEqual(calls.polls, 1, 'unsichtbar: kein Reset');
+  rctx.document.visibilityState = 'visible'; rctx.resetResume();
+  rctx.reconnect(); // Knopf bei hängender Anfrage: gleicher Hart-Reset
+  assert.strictEqual(calls.polls, 2, 'Wiederverbinden-Knopf muss frisch pollen');
+  assert.deepStrictEqual(calls.connEvents, ['reconnect'], 'Hand-Klick wird als Reconnect gezählt');
+  console.log('OK Client: Verbindungs-Rettung (Rückkehr-Reset, Wachhund, Reload-Ausweg nach Fehl-Resets)');
+}
+
+// Leave-Audit (Dennis): Verlassen darf NUR über die ausdrücklichen
+// Knöpfe passieren – kein Unload-/Pagehide-/Sichtbarkeits-Pfad darf
+// ein Spiel-Leave an den Server schicken, nur weil die App in den
+// Hintergrund geht oder die WebView neu lädt. Befund: So ein Pfad
+// existiert NICHT – die Präsenz-Abmeldung (leavePresence) geht nur an
+// /api/presence und meldet den Online-Status ab (serverseitig wird
+// kein Tisch-Platz angefasst); die beiden Spiel-Leave-Sendestellen
+// sitzen in leaveGame (Beenden-Dialog/Knöpfe) und
+// confirmLeaveSavedGame (Hauptmenü-✕ mit Rückfrage). Dieser Test
+// sichert den Befund gegen Wiedereinführung ab.
+{
+  assert.ok(!appJs.includes('beforeunload'), 'kein beforeunload-Handler erlaubt');
+  const lp = appJs.match(/function leavePresence\(\) \{[\s\S]*?\n\}/);
+  assert.ok(lp, 'leavePresence in app.js gefunden');
+  assert.ok(lp[0].includes("'/api/presence'"), 'leavePresence muss an /api/presence gehen');
+  assert.ok(!lp[0].includes('/api/tables') && !lp[0].includes("'leave'"),
+    'leavePresence darf kein Spiel-Leave senden');
+  assert.ok(appJs.includes("window.addEventListener('pagehide', leavePresence)"),
+    'pagehide darf nur die Präsenz-Abmeldung auslösen');
+  const leaveSends = appJs.match(/type: 'leave'/g) || [];
+  assert.strictEqual(leaveSends.length, 2, 'Spiel-Leave nur an genau zwei bewussten Sendestellen');
+  const lg = appJs.match(/function leaveGame\(ask = true\) \{[\s\S]*?\n\}/);
+  assert.ok(lg && lg[0].includes("type: 'leave'"), 'Sendestelle 1 muss in leaveGame sitzen');
+  const cl = appJs.match(/function confirmLeaveSavedGame\(cand\) \{[\s\S]*?\n\}/);
+  assert.ok(cl && cl[0].includes("type: 'leave'"), 'Sendestelle 2 muss in confirmLeaveSavedGame sitzen');
+  console.log('OK Client: Leave-Audit – kein automatisches Verlassen bei Hintergrund/Pagehide');
 }

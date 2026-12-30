@@ -4851,24 +4851,95 @@ function setConnLost(lost, msg) {
   if (lost && tableId) {
     const t = $('#connbar-text');
     if (t && msg) t.textContent = msg;
+    updateReloadBtn(); // nach mehreren Fehl-Resets: Reload-Ausweg zeigen
     bar.classList.remove('hidden');
   } else bar.classList.add('hidden');
 }
-function reconnectNow() {
-  // Aktiv neu verbinden (Dennis): hängenden Abruf abbrechen, Sitz aus
-  // dem Gerätespeicher neu binden und sofort einen frischen
-  // Spielstand holen – nicht erst auf den nächsten Polling-Takt warten.
-  reportConnEvent('reconnect');
+// --- Verbindungs-Rettung (Dennis-Befund 30.12., Rückkehr aus dem
+// Hintergrund): Geht die App kurz in den Hintergrund (WhatsApp & Co.),
+// friert Android die WebView ein – die laufende Poll-Anfrage und ihr
+// Abbruch-Timer bleiben hängen, die Poll-Sperre löst sich nie. Nach
+// dem Zurückkommen stand die rote Leiste da und selbst der
+// Wiederverbinden-Knopf griff ins Leere (Statistik: alle
+// Verbindungsprobleme des Tages nur in der App, Server war sauber).
+// Deshalb: Bei Rückkehr (sichtbar/Fokus) wird die Verbindung HART
+// zurückgesetzt statt auf den eingefrorenen Abruf zu warten, ein
+// Wachhund löst denselben Reset bei Bedarf von selbst aus, und nach
+// mehreren Fehlschlägen bietet die Leiste als letzten Ausweg einen
+// echten Seiten-Reload an (der Sitz wird danach aus dem Speicher neu
+// gebunden – der in v106 verifizierte Weg).
+let lastPollOkAt = 0;      // Zeitpunkt des letzten erfolgreichen Polls
+let lastHardResetAt = 0;   // Zeitpunkt des letzten Hart-Resets
+let hardResetFails = 0;    // Hart-Resets in Folge ohne Erfolg danach
+let resetPending = false;  // ein Hart-Reset wartet auf sein Ergebnis
+let lastResumeAt = 0;      // letzte Rückkehr in den Vordergrund
+let connWatchTimer = null; // Wachhund-Intervall (wird einmalig gestartet)
+function connRecoveryDecision(now, lastOkAt, lastResetAt, fails, visible, hasTable) {
+  // Reine Wachhund-Entscheidung (für Tests ausgelagert): 'reset', wenn
+  // die Seite sichtbar an einem Tisch hängt, der letzte erfolgreiche
+  // Poll über 6 s her ist und der letzte Reset mit wachsendem Abstand
+  // (8 s, 16 s, 32 s, max. 60 s) zurückliegt – sonst 'wait'/'none'.
+  if (!hasTable || !visible || !lastOkAt) return 'none';
+  if (now - lastOkAt <= 6000) return 'none';
+  const gap = Math.min(8000 * Math.pow(2, fails), 60000);
+  return now - lastResetAt >= gap ? 'reset' : 'wait';
+}
+function setReconnectBusy(busy) {
+  const rb = $('#reconnect-btn');
+  if (!rb) return;
+  rb.disabled = !!busy;
+  rb.textContent = busy ? 'Verbinde …' : '↻ Wiederverbinden';
+}
+function updateReloadBtn() {
+  const rb = $('#reload-btn');
+  if (rb) rb.classList.toggle('hidden', hardResetFails < 3);
+}
+function hardResetConnection() {
+  // Hart-Reset: hängende Anfrage abbrechen, Poll-Sperre lösen, Gnaden-
+  // Zähler frisch, Sitz aus dem Gerätespeicher neu binden und SOFORT
+  // einen frischen Spielstand holen – nicht auf den Timeout der
+  // eingefrorenen Anfrage warten.
   if (pollCtrl) { try { pollCtrl.abort(); } catch {} pollCtrl = null; }
   pollOwner++; // abgebrochener Abruf darf die neue Sperre nicht lösen
   pollInFlight = false;
   pollGoneSince = null;
-  setConnLost(false);
+  lastHardResetAt = Date.now();
+  resetPending = true;
+  setReconnectBusy(true);
   if (tableId && token) saveSeat(tableId, token);
   if (tableId) startPolling();
 }
+function resumeConnection() {
+  // Rückkehr in den Vordergrund: Hintergrund-Zeit zählt NICHT als
+  // Fehler – die Leiste wird erst einmal versteckt und erscheint nur
+  // wieder, wenn auch der frische Rückkehr-Abruf scheitert (Gnaden-
+  // Anfrage). Doppelte Signale (Sichtbar + Fokus fast gleichzeitig)
+  // werden zusammengefasst.
+  if (document.visibilityState !== 'visible') return;
+  const now = Date.now();
+  if (now - lastResumeAt < 1000) return;
+  lastResumeAt = now;
+  if (!tableId) return;
+  setConnLost(false);
+  hardResetConnection();
+}
+function reconnectNow() {
+  // Aktiv neu verbinden (Dennis): derselbe Hart-Reset wie bei der
+  // automatischen Rettung, nur von Hand per Knopf ausgelöst.
+  reportConnEvent('reconnect');
+  hardResetConnection();
+}
+function watchConnection() {
+  // Selbstheilung: Läuft die Seite sichtbar und gelingt über 6 s kein
+  // Poll, löst der Wachhund einen Hart-Reset von selbst aus – der
+  // Spieler soll gar nicht erst klicken müssen.
+  if (connRecoveryDecision(Date.now(), lastPollOkAt, lastHardResetAt,
+    hardResetFails, document.visibilityState === 'visible', !!tableId) === 'reset')
+    hardResetConnection();
+}
 function startPolling() {
   clearInterval(pollTimer);
+  if (!connWatchTimer) connWatchTimer = setInterval(watchConnection, 1000);
   const tick = async () => {
     if (pollInFlight) return; // kein Stapel hängender Abrufe aufbauen
     pollInFlight = true;
@@ -4890,6 +4961,12 @@ function startPolling() {
       }
       if (!shouldApplyPoll(seq, pollSeq, s.version, lastVersion)) return; // veraltet
       pollGoneSince = null;
+      // Verbindung steht: Rettungs-Buchhaltung zurücksetzen (Wachhund
+      // ruhig, Fehl-Reset-Zähler null, Knopf-Beschriftung normal,
+      // Reload-Ausweg wieder verstecken).
+      lastPollOkAt = Date.now();
+      hardResetFails = 0; resetPending = false;
+      setReconnectBusy(false); updateReloadBtn();
       setConnLost(false);
       if (s.mySeat !== null && s.mySeat !== undefined) saveSeat(tableId, token);
       // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
@@ -4900,6 +4977,16 @@ function startPolling() {
       pumpToast();
     } catch (e) {
       if (tickTable !== tableId || seq !== pollSeq) return; // veralteter Tick
+      // Im Hintergrund zählt ein Fehlschlag NICHT als Fehler: keine
+      // Leiste, keine Weg-Entscheidung, keine Gnadenfrist-Verbrennung.
+      // Die Rückkehr in den Vordergrund setzt hart zurück und holt
+      // einen frischen Stand – erst dessen Ergebnis zählt.
+      if (document.visibilityState !== 'visible') return;
+      // Ergebnis eines Hart-Resets verbuchen: Erfolg setzt den Zähler
+      // im Erfolgszweig zurück, Fehlschlag zählt hoch – ab drei
+      // Fehlschlägen in Folge bietet die Leiste den Seiten-Reload an.
+      if (resetPending) { resetPending = false; hardResetFails++; updateReloadBtn(); }
+      setReconnectBusy(false);
       if (e.status === 404 || /nicht gefunden/.test(e.message)) {
         // Erst Gnadenfrist: Server startet evtl. gerade neu und stellt das
         // Spiel wieder her. Solange im Spiel bleiben und weiter versuchen.
@@ -5479,10 +5566,13 @@ function renderGame() {
     // Tippziel – markierte Karte einfach nochmal antippen.
     html += `<div class="dieb-row"><span>Karte antippen = gold markieren. Markierte Karte nochmal antippen = weitergeben.</span></div>`;
   } else if (state.phase==='diebChoice' && state.pending.seat===state.mySeat) {
-    html += `<div class="dieb-row"><span>Mit wem tauschen? Dann deine Tauschkarte antippen (gold markiert):</span><div class="choice-row">${
+    // Wie beim Klingentänzer (Dennis): KEIN großer Bestätigungs-Button
+    // mehr – Ziel antippen, Karte antippen = gold markieren, markierte
+    // Karte nochmal antippen = tauschen. Nur EIN Ausführungsweg.
+    html += `<div class="dieb-row"><span>Mit wem tauschen? Ziel antippen:</span><div class="choice-row">${
       state.players.filter(p=>p.seat!==state.mySeat&&p.handCount>0).map(p=>
         `<button class="suit-blau" data-dieb-target="${p.seat}" ${diebTarget===p.seat?'style="outline:3px solid #f2c531"':''}>${esc(displayName(p))}</button>`).join('')}</div>
-      <button class="btn slim" id="dieb-confirm" ${diebTarget!==null && giveSelection?'':'disabled'}>✓ Tauschen</button></div>`;
+      <span>Karte antippen = gold markieren. Markierte Karte nochmal antippen = tauschen.</span></div>`;
   } else if (state.phase==='trickEnd') {
     html += `<button class="btn secondary slim" id="collect">Weiter</button>`;
   } else if (state.phase==='roundEnd') {
@@ -5533,7 +5623,7 @@ function renderGame() {
       <button class="hcard ${state.legal.includes(id)?'legal':''} ${giveSelection===id?'give-selected':''}" data-card="${id}" style="${i?`margin-left:${(step-cardW).toFixed(1)}px`:''}">
         <img class="${grayCardCls(id)}" src="${cardImg(id)}" alt="${esc(cardLabel(id))}">
         ${me.newCardId===id?'<span class="newbadge">NEU</span>':''}
-        ${giveSelection===id?'<span class="newbadge give-badge">✓ Weitergeben</span>':''}
+        ${giveSelection===id?`<span class="newbadge give-badge">${state.phase==='diebChoice'?'✓ Tauschen':'✓ Weitergeben'}</span>`:''}
       </button>`).join('')}</div>`;
   }
   app.innerHTML = html;
@@ -5618,11 +5708,6 @@ function bindGame() {
     diebTarget=+b.dataset.diebTarget;
     render();
   });
-  const dc=$('#dieb-confirm'); if (dc) dc.onclick=()=>{
-    if (diebTarget===null || !giveSelection) return;
-    const target=diebTarget, id=giveSelection; diebTarget=null; giveSelection=null;
-    sfxCard(); act({type:'dieb', target, giveCardId:id});
-  };
   const col=$('#collect'); if (col) col.onclick=()=>act({type:'collect'});
   const nx=$('#next'); if (nx) nx.onclick=()=>act({type:'nextRound'});
   const ag=$('#again'); if (ag) ag.onclick=()=>leaveGame(false);
@@ -5679,7 +5764,8 @@ function showHistory() {
 // gibt der zweite Tipp auf die markierte Karte sie ab – die kleine
 // „✓ Weitergeben“-Markierung an der Karte ist das Tippziel, einen
 // großen Bestätigungs-Button gibt es nicht mehr (Dennis). Beim Dieb
-// bleibt der „✓ Tauschen“-Button als Bestätigung.
+// gilt exakt dasselbe Muster (kleine „✓ Tauschen“-Markierung, zweiter
+// Tipp führt aus) – auch dort KEIN großer Bestätigungs-Button mehr.
 let giveSelection = null;
 function clientLedSuit() {
   for (const play of (state.trick || [])) {
@@ -5709,11 +5795,19 @@ function handTap(id) {
     }
     return;
   }
-  // Dieb-Tausch: Ziel gewählt -> Antippen markiert die Tauschkarte,
-  // getauscht wird erst mit dem Bestätigungs-Button. Kein Zoom.
+  // Dieb-Tausch: exakt das Klingentänzer-Muster (Dennis) – Ziel
+  // gewählt, erster Tipp markiert die Tauschkarte (gold + „✓ Tauschen“-
+  // Markierung), zweiter Tipp auf DIESELBE Karte führt den Tausch aus.
+  // Kein Zoom, kein Extra-Button – nur dieser eine Ausführungsweg.
   if (state.phase==='diebChoice' && state.pending.seat===state.mySeat) {
-    if (diebTarget!==null) { giveSelection = id; sfxCard(); render(); }
-    else cardZoom(id, 'Erst oben den Mitspieler wählen, mit dem du tauschst – dann Karte antippen.');
+    if (diebTarget===null) { cardZoom(id, 'Erst oben den Mitspieler wählen, mit dem du tauschst – dann Karte antippen.'); return; }
+    if (giveSelection === id) {
+      const target = diebTarget, giveId = id;
+      diebTarget = null; giveSelection = null; sfxCard();
+      act({type:'dieb', target, giveCardId: giveId});
+    } else {
+      giveSelection = id; sfxCard(); render();
+    }
     return;
   }
   const myTurn = state.phase==='playing' && state.current===state.mySeat;
@@ -5834,6 +5928,8 @@ function showIntro() {
   CARDS = await api('/cards.json', { timeoutMs: 45000 }).catch(()=>({}));
   const rb = $('#reconnect-btn'); // Wiederverbinden-Knopf der Verbindungs-Leiste
   if (rb) rb.onclick = () => reconnectNow();
+  const lb = $('#reload-btn'); // letzter Ausweg der Leiste: echter Reload
+  if (lb) lb.onclick = () => location.reload();
   if ('serviceWorker' in navigator) {
     // Neuer Service Worker wird aktiv, aber die Seite lädt NIE von selbst
     // neu: Das sah im Menü wie ein kurzer Neustart aus. HTML/JS/CSS sind
@@ -5842,11 +5938,16 @@ function showIntro() {
       .then(reg => reg.update()) // aktiv nach neuer Version schauen
       .catch(()=>{});
   }
-  // Handy gesperrt / App gewechselt / Verbindung zurück: sofort neu abgleichen
-  const resync = () => { if (tableId && document.visibilityState === 'visible') startPolling(); };
+  // Handy gesperrt / App gewechselt / Verbindung zurück: Die WebView
+  // kann im Hintergrund eingefroren sein (hängende Anfrage, Sperre
+  // löst sich nie) – deshalb bei jeder Rückkehr die Verbindung HART
+  // zurücksetzen (resumeConnection) statt nur das Polling neu zu
+  // starten, das an der alten Sperre abprallen würde.
+  const resync = () => { resumeConnection(); };
   document.addEventListener('visibilitychange', resync);
   window.addEventListener('pageshow', resync);
   window.addEventListener('online', resync);
+  window.addEventListener('focus', resync);
   applyReduceMotion();
   startPresence(); // auch per Einladungslink als online zählen
   noteAnonVisit(); // Seitenaufruf ohne Profil fürs Besuchs-Protokoll melden
