@@ -141,8 +141,9 @@ const CHAT_MAX_MESSAGES = 200;
 const CHAT_MAX_LENGTH = 240;
 const CHAT_MIN_INTERVAL_MS = 2500;
 const PRESENCE_TTL_MS = 15000;
+const VISITS_MAX = 200;
 function emptyStore() {
-  return { players: {}, countedGames: {}, daily: {}, friends: {}, friendRequests: [], invites: [], presence: {}, chat: [], chatSeq: 0, dms: {}, dmRead: {}, ladderVersion: LADDER_VERSION, storeEpoch: STORE_EPOCH };
+  return { players: {}, countedGames: {}, daily: {}, friends: {}, friendRequests: [], invites: [], presence: {}, chat: [], chatSeq: 0, dms: {}, dmRead: {}, visits: [], ladderVersion: LADDER_VERSION, storeEpoch: STORE_EPOCH };
 }
 function ensureStore(store) {
   if (!store || typeof store !== 'object') return emptyStore();
@@ -189,6 +190,7 @@ function ensureStore(store) {
   }
   store.dms = store.dms || {};
   store.invites = store.invites || []; store.presence = store.presence || {};
+  store.visits = Array.isArray(store.visits) ? store.visits.slice(-VISITS_MAX) : [];
   store.chat = Array.isArray(store.chat) ? store.chat.slice(-CHAT_MAX_MESSAGES) : [];
   store.chatSeq = Number.isFinite(store.chatSeq)
     ? store.chatSeq
@@ -716,6 +718,33 @@ function heartbeat(store, profile, now = Date.now(), opts = {}) {
     unreadDm: unreadDm(store, p.id),
     friendRequestsIn: (store.friendRequests || []).filter(r => r.to === p.id).length };
 }
+// --- Besuchs-Protokoll (für Dennis' verborgene Statistik-Seite) ---
+// Pro Eintrag nur: Profil-ID (leer = anonymer Besuch), Spielername,
+// Zeitpunkt und die serverseitig aufgelöste Region (z. B. „Hessen ·
+// Kassel“). Die rohe IP wird NIE gespeichert – sie dient nur kurz der
+// GeoIP-Auflösung im Server. Die Liste ist auf die letzten VISITS_MAX
+// Einträge begrenzt; Profil-Besuche trägt der Server höchstens einmal
+// pro Tag und Profil ein (hasProfileVisitOn).
+function cleanVisitText(v, max) { return String(v == null ? '' : v).trim().slice(0, max); }
+function recordVisit(store, entry, now = Date.now()) {
+  ensureStore(store);
+  const at = entry && Number.isFinite(entry.at) ? entry.at : now;
+  const e = {
+    profileId: cleanVisitText(entry && entry.profileId, 64),
+    name: cleanVisitText(entry && entry.name, 40),
+    at,
+    day: berlinDateKey(new Date(at)),
+    region: cleanVisitText(entry && entry.region, 80) || 'unbekannt',
+  };
+  store.visits.push(e);
+  if (store.visits.length > VISITS_MAX)
+    store.visits.splice(0, store.visits.length - VISITS_MAX);
+  return e;
+}
+function hasProfileVisitOn(store, profileId, dayKey) {
+  if (!profileId || !store || !Array.isArray(store.visits)) return false;
+  return store.visits.some(v => v && v.profileId === profileId && v.day === dayKey);
+}
 // --- Freundschaften nur mit Annahme ---
 // „Freund“ ist man erst, wenn eine Anfrage angenommen wurde. Anfragen
 // liegen in store.friendRequests ({from,to,at}); bestätigte Freunde
@@ -1105,4 +1134,4 @@ function leaderboard(store, profileId = '') {
   }
   return result;
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES };

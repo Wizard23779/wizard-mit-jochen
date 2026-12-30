@@ -1,8 +1,8 @@
 // SHADOWTRICK Service Worker
 // Strategie: HTML/JS/CSS/JSON network-first (immer frisch, Cache nur offline),
 // Kartenbilder/Icons cache-first (Dateinamen sind versioniert), API nie cachen.
-const CACHE = 'shadowtrick-v107';
-const CORE = ['/', '/index.html', '/app.js?v=107', '/style.css?v=107', '/cards.json',
+const CACHE = 'shadowtrick-v108';
+const CORE = ['/', '/index.html', '/app.js?v=108', '/style.css?v=108', '/cards.json',
   '/anleitung.html', '/manifest.webmanifest', '/icon-192-shadowtrick.png',
   '/icon-512-shadowtrick.png', '/cards/rueckseite-shadowtrick.webp', '/cards/rueck-urwyrm-v2.webp', '/cards/rueck-irrlicht-v2.webp', '/cards/rueck-mondbestie-v2.webp', '/cards/rueck-bannkreis-v2.webp', '/cards/rueck-feuerberge-v2.webp', '/cards/rueck-tiefsee-v2.webp', '/cards/rueck-waldgeist-v2.webp', '/cards/rueck-sphinx-v2.webp', '/menu-bg.webp', '/portal-start.webp', '/avatar-bg-feuerberge.webp',
   '/musik-dunkel.ogg', '/musik-intro-v2.ogg', '/jsqr.js'];
@@ -35,6 +35,7 @@ self.addEventListener('fetch', e => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return; // Spielstand immer frisch vom Server
   if (url.pathname === '/SHADOWTRICK.apk') return; // APK-Download: nie cachen, immer frisch vom Server
+  if (url.pathname === '/besucher.html') return; // Verborgene Statistik: nie cachen, Schlüsselprüfung läuft serverseitig
 
   if (isNetworkFirst(url, e.request)) {
     e.respondWith(

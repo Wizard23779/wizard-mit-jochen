@@ -130,6 +130,24 @@ Domainwechsel) und wird nur in der APK-Hülle selbst ausgeblendet
 deployt werden – sonst laden Besucher die alte Version herunter. Der
 Service Worker cached die APK bewusst nicht (Bypass in `public/sw.js`).
 
+## Besucher-Statistik (verborgen, nur für Dennis)
+
+Der Server führt ein Besuchs-Protokoll im Ranking-Store (`visits`,
+höchstens 200 Einträge): Profil-Besuche entstehen aus dem Presence-
+Heartbeat (höchstens ein Eintrag pro Tag und Profil), anonyme
+Seitenaufrufe ohne Profil meldet der Client einmal pro Tab-Sitzung an
+`POST /api/visit`. Gespeichert werden nur Zeitpunkt, ggf. Spielername
+und die per GeoIP aufgelöste Region im Format „Bundesland · Stadt“
+(z. B. „Hessen · Kassel“, ohne Stadt nur Bundesland/Land, sonst
+„unbekannt“) – **nie die rohe IP**.
+
+Anzeige über die nicht verlinkte Seite `/besucher.html?key=…`. Der
+Schlüssel wird gegen die Umgebungsvariable **`STATS_KEY`** geprüft;
+ist sie auf dem Render-Service nicht gesetzt, bleibt die Seite immer
+gesperrt (403). Zum Aktivieren `STATS_KEY` in den Render-Einstellungen
+des Services als Environment Variable setzen (beliebiger geheimer
+Wert) und danach die Seite mit `?key=<derselbe Wert>` aufrufen.
+
 ## Entwickler-Test-Werkzeug (Dev-Tool)
 
 Reines Prüf-Werkzeug, **kein Teil des Spiels**: Die Seite

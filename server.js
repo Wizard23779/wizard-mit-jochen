@@ -366,6 +366,136 @@ function leavePresence({ sessionId, deviceId, profileId }) {
   }
   removeProfilePresenceIfGone(profileId || (existing && existing.profileId));
 }
+// --- Besuchs-Protokoll (Dennis): Wer war wann aus welcher Region da? ---
+// Gespeichert wird nur die aufgelöste Region (Bundesland · Stadt, wenn
+// die GeoIP-Auflösung eine Stadt liefert, sonst Bundesland/Land) plus
+// Zeitpunkt und – bei Profilen – Name/ID. Die rohe IP wird NIE
+// gespeichert; sie dient nur der Auflösung und dem flüchtigen
+// Drossel-Zähler für anonyme Besuche. Profil-Besuche entstehen aus dem
+// Presence-Heartbeat, aber höchstens EIN Eintrag pro Tag und Profil
+// (nicht bei jedem Poll). Reine Seitenaufrufe ohne Profil meldet der
+// Client einmal pro Tab-Sitzung an /api/visit.
+const GEO_CACHE = new Map(); // ip -> { region, at } (nur im RAM)
+const GEO_CACHE_MAX = 500;
+const GEO_TTL_MS = 24 * 3600e3;
+let geoLookupImpl = null; // Test-Hook: ersetzt die echte GeoIP-Auflösung
+function clientIp(req) {
+  const fwd = String((req.headers && req.headers['x-forwarded-for']) || '').split(',')[0].trim();
+  const raw = fwd || (req.socket && req.socket.remoteAddress) || '';
+  return raw.replace(/^::ffff:/, '');
+}
+function isPrivateIp(ip) {
+  return !ip || ip === '::1' || ip.startsWith('127.') || ip.startsWith('10.')
+    || ip.startsWith('192.168.') || /^172\.(1[6-9]|2\d|3[01])\./.test(ip)
+    || ip.startsWith('169.254.') || ip.toLowerCase().startsWith('fe80:');
+}
+function formatRegion(geo) {
+  if (!geo) return 'unbekannt';
+  const region = String(geo.regionName || '').trim();
+  const country = String(geo.country || '').trim();
+  const city = String(geo.city || '').trim();
+  const parts = [];
+  if (region) parts.push(region); else if (country) parts.push(country);
+  if (city && city !== region && city !== country) parts.push(city);
+  return parts.length ? parts.join(' · ').slice(0, 80) : 'unbekannt';
+}
+async function defaultGeoLookup(ip) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 2500);
+  try {
+    const r = await fetch(`http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,country,regionName,city&lang=de`,
+      { signal: ctl.signal });
+    if (!r.ok) return 'unbekannt';
+    const d = await r.json();
+    if (!d || d.status !== 'success') return 'unbekannt';
+    return formatRegion(d);
+  } catch { return 'unbekannt'; }
+  finally { clearTimeout(timer); }
+}
+async function regionForIp(ip) {
+  if (isPrivateIp(ip)) return 'unbekannt';
+  const now = Date.now();
+  const hit = GEO_CACHE.get(ip);
+  if (hit && now - hit.at < GEO_TTL_MS) return hit.region;
+  let region = 'unbekannt';
+  try { region = (geoLookupImpl ? await geoLookupImpl(ip) : await defaultGeoLookup(ip)) || 'unbekannt'; }
+  catch { region = 'unbekannt'; }
+  if (GEO_CACHE.size >= GEO_CACHE_MAX) GEO_CACHE.clear();
+  GEO_CACHE.set(ip, { region: String(region).slice(0, 80), at: now });
+  return GEO_CACHE.get(ip).region;
+}
+async function noteProfileVisit(req, prof) {
+  try {
+    if (!prof || !prof.profileId) return false;
+    const day = berlinDateKey();
+    if (R.hasProfileVisitOn(ranking, prof.profileId, day)) return false;
+    const region = await regionForIp(clientIp(req));
+    // Nach der (ggf. langsamen) Auflösung erneut prüfen: Ein paralleler
+    // Heartbeat könnte den Eintrag schon gesetzt haben.
+    if (R.hasProfileVisitOn(ranking, prof.profileId, day)) return false;
+    R.recordVisit(ranking, { profileId: prof.profileId, name: prof.name, region });
+    saveRanking();
+    return true;
+  } catch { return false; }
+}
+const anonVisitSeen = new Map(); // IP-Hash -> Zeitpunkt (nur RAM, nie gespeichert)
+const ANON_VISIT_MIN_MS = 15 * 60e3;
+async function noteAnonVisit(req) {
+  try {
+    const ip = clientIp(req);
+    const hash = crypto.createHash('sha256').update('besuch:' + ip).digest('hex').slice(0, 16);
+    const now = Date.now();
+    if (now - (anonVisitSeen.get(hash) || 0) < ANON_VISIT_MIN_MS) return false;
+    anonVisitSeen.set(hash, now);
+    if (anonVisitSeen.size > 1000) anonVisitSeen.clear();
+    const region = await regionForIp(ip);
+    R.recordVisit(ranking, { profileId: '', name: '', region });
+    saveRanking();
+    return true;
+  } catch { return false; }
+}
+// Verborgene Statistik-Seite: nicht verlinkt, Zugang nur mit dem
+// Schlüssel aus der Umgebungsvariable STATS_KEY (?key=…). Ist kein
+// Schlüssel gesetzt, bleibt die Seite immer gesperrt.
+function statsKeyOk(given) {
+  const expected = process.env.STATS_KEY || '';
+  if (!expected || !given) return false;
+  const a = Buffer.from(String(given));
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function escHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+}
+function sendBesucherPage(req, res, url) {
+  if (!statsKeyOk(url.searchParams.get('key') || ''))
+    return send(res, 403, '<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Gesperrt</title></head>'
+      + '<body style="background:#0b0906;color:#e8dcc0;font-family:sans-serif;padding:2rem">'
+      + '<h1>🔒 Gesperrt</h1><p>Kein Zugang ohne Schlüssel.</p></body></html>', MIME['.html']);
+  const fmt = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin',
+    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const visits = Array.isArray(ranking.visits) ? ranking.visits : [];
+  const rows = [...visits].reverse().map(v => {
+    const when = v && Number.isFinite(v.at) ? fmt.format(new Date(v.at)) + ' Uhr' : '–';
+    const who = v && v.name ? escHtml(v.name) : 'Gast/Besucher';
+    const region = escHtml((v && v.region) || 'unbekannt');
+    return `<tr><td>${when}</td><td>${who}</td><td>${region}</td></tr>`;
+  }).join('');
+  const html = '<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    + '<title>SHADOWTRICK – Besucher</title></head>'
+    + '<body style="background:#0b0906;color:#e8dcc0;font-family:sans-serif;padding:1.2rem;max-width:44rem;margin:0 auto">'
+    + '<h1 style="color:#c9a35c">👁️ Besucher &amp; Logins</h1>'
+    + `<p>${visits.length} Einträge (neueste zuerst, höchstens ${R.VISITS_MAX}). Nur Region, keine IP-Adressen.</p>`
+    + '<table style="width:100%;border-collapse:collapse">'
+    + '<tr><th style="text-align:left;border-bottom:1px solid #8a713f;padding:.4rem">Zeit (Berlin)</th>'
+    + '<th style="text-align:left;border-bottom:1px solid #8a713f;padding:.4rem">Wer</th>'
+    + '<th style="text-align:left;border-bottom:1px solid #8a713f;padding:.4rem">Region</th></tr>'
+    + (rows || '<tr><td colspan="3" style="padding:.4rem">Noch keine Einträge.</td></tr>')
+    + '</table></body></html>';
+  return send(res, 200, html, MIME['.html']);
+}
 function lobbyPayload(profileId = '', opts = {}) {
   const now = Date.now();
   const presence = activePresence(now);
@@ -1239,7 +1369,17 @@ const server = http.createServer(async (req, res) => {
         // lokale Fortschritts-Sicherungen alter Generationen, statt
         // sie nach einem Komplett-Reset zurückzuspielen.
         if (out) out.storeEpoch = R.STORE_EPOCH;
+        // Besuchs-Protokoll: höchstens ein Eintrag pro Tag und Profil
+        // (die Funktion prüft das selbst und speichert bei Bedarf).
+        if (active && out) await noteProfileVisit(req, prof);
         saveRanking(); return json(res, 200, out);
+      }
+      // Anonyme Besuche (Seitenaufruf/Start ohne Profil): Der Client
+      // meldet sich einmal pro Tab-Sitzung hier; gespeichert werden
+      // nur Zeitpunkt + Region, keine IP (Drosselung im Server).
+      if (req.method === 'POST' && parts[1] === 'visit' && parts.length === 2) {
+        await noteAnonVisit(req);
+        return json(res, 200, { ok: true });
       }
       if (req.method === 'GET' && parts[1] === 'lobby' && parts.length === 2)
         return json(res, 200, lobbyPayload(url.searchParams.get('profileId') || '',
@@ -1511,6 +1651,11 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, 404, { error: 'Nicht gefunden.' });
     }
+    // Verborgene Besucher-Statistik (nur mit STATS_KEY-Schlüssel) –
+    // VOR den statischen Dateien, damit sie nie als Datei oder per
+    // SPA-Fallback ohne Schlüsselprüfung ausgeliefert wird.
+    if (req.method === 'GET' && url.pathname === '/besucher.html')
+      return sendBesucherPage(req, res, url);
     // Statische Dateien
     let file = url.pathname === '/' ? '/index.html' : url.pathname;
     const fp = path.normalize(path.join(PUBLIC, file));
@@ -1574,4 +1719,6 @@ server._maybeRecordRanking = maybeRecordRanking;
 server._tables = tables;
 server._presenceSessions = presenceSessions;
 server._berlinDateKey = berlinDateKey;
+server._setGeoLookupForTest = fn => { geoLookupImpl = fn || null; };
+server._formatRegion = formatRegion;
 module.exports = server;

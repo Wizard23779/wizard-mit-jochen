@@ -2651,6 +2651,21 @@ function leavePresence() {
       body, keepalive:true }).catch(() => {});
   } catch {}
 }
+// Anonyme Besuche (Seitenaufruf/Start OHNE Profil) einmal pro
+// Tab-Sitzung an den Server melden – für Dennis' Besuchs-Protokoll.
+// Gespeichert werden dort nur Zeitpunkt + Region, keine IP. Wer ein
+// Profil hat, wird stattdessen über den Presence-Heartbeat gezählt.
+let anonVisitNoted = false;
+function noteAnonVisit() {
+  if (anonVisitNoted) return;
+  try {
+    if (sessionStorage.getItem('wiz-visit-noted')) { anonVisitNoted = true; return; }
+  } catch {}
+  if (hasProfile()) return;
+  anonVisitNoted = true;
+  try { sessionStorage.setItem('wiz-visit-noted', '1'); } catch {}
+  post('/api/visit', {}).catch(() => {});
+}
 async function heartbeat() {
   // Intro/reiner Seitenaufruf zählt nicht als Spieler online. Erst nach
   // dem Tippen ins Hauptmenü oder direkt in Lobby/Spiel wird gemeldet.
@@ -5674,5 +5689,6 @@ function showIntro() {
   window.addEventListener('online', resync);
   applyReduceMotion();
   startPresence(); // auch per Einladungslink als online zählen
+  noteAnonVisit(); // Seitenaufruf ohne Profil fürs Besuchs-Protokoll melden
   if (tableId) startPolling(); else { home(); showIntro(); } // Intro nur beim ersten Laden
 })();
