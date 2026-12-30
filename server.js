@@ -163,7 +163,6 @@ function rotateRankingBackups() {
 }
 function serializeRanking() { return { ...ranking, presence:{} }; }
 function saveRanking() {
-  rankingSaveSeq++;
   if (RANKING_FILE) {
     try {
       rotateRankingBackups();
@@ -187,7 +186,26 @@ function saveRanking() {
 const rankingDb = DB.fromEnv(process.env, console);
 let dbActive = false;
 let dbReadyPromise = null;
-let rankingSaveSeq = 0; // zählt saveRanking()-Aufrufe (Dirty-Erkennung beim DB-Start)
+let dbReady = false; // true, sobald initDb durch ist (Erfolg ODER Fehler)
+// Reset-Signale („Profil unbekannt“) dürfen NUR aus dem geladenen,
+// führenden Store kommen. Läuft der DB-Start noch, ist der Speicher-
+// stand (frische Instanz = leer) nicht maßgeblich – Handler mit
+// Profil-Existenz-Prüfung warten darum auf das Ladeende, statt aus
+// dem leeren Fenster heraus echte Profile für unbekannt zu erklären
+// (genau das hat Dennis' Profil nach Deploys verwaist: Der Client
+// löschte auf das Reset-Signal seine lokale Identität samt Backup).
+async function ensureDbReady() {
+  if (dbReady || !dbReadyPromise) return;
+  // Großzügige Obergrenze als Notbremse: Hängt die Datenbank
+  // ausnahmsweise, warten Anfragen nicht ewig; die Reset-Zweige
+  // prüfen danach storeAuthoritative() und bleiben notfalls ohne
+  // Reset-Signal (lieber einmal „pending“ als ein falsches Löschen).
+  await Promise.race([dbReadyPromise,
+    new Promise(r => setTimeout(r, 15000))]);
+}
+// Ist der Speicherstand schon maßgeblich (DB geladen oder gar keine
+// DB konfiguriert)? Nur dann sind „unbekannt“-Urteile belastbar.
+const storeAuthoritative = () => dbReady || !rankingDb;
 const DB_SAVE_MS = Math.max(0, +process.env.SHADOWTRICK_DB_SAVE_MS || 300);
 let dbSaveTimer = null, dbSaveRunning = false, dbSaveAgain = false, lastDbErrorAt = 0;
 function scheduleDbSave() {
@@ -218,9 +236,52 @@ async function flushDbSaveNow() {
   if (!rankingDb || !dbActive) return;
   await rankingDb.saveRankingDoc(serializeRanking());
 }
+// Tiefkopie des aktuellen Speicherstands (ohne flüchtige Presence) –
+// Ausgangspunkt für den Fenster-Merge in initDb.
+function snapshotStore() {
+  try { return JSON.parse(JSON.stringify(serializeRanking())); }
+  catch { return null; }
+}
+// Änderungen, die WÄHREND des DB-Ladens im Speicher passiert sind
+// (z. B. ein anonymer Besuch per /api/visit oder ein Profil, das in
+// den ersten Sekunden angelegt wurde), auf den geladenen DB-Stand
+// übertragen: Was sich gegenüber dem Stand zu Ladebeginn geändert
+// hat oder neu ist, gewinnt – alles andere bleibt DB-Stand. So wird
+// das DB-Dokument NIE mit einem noch leeren/halben Speicherstand
+// überschrieben (das alte „laufender Stand gewinnt“ hat bei einem
+// unglücklichen Speichern im Ladefenster den kompletten DB-Store
+// mit dem leeren Startstand ersetzt und alle Profile gelöscht).
+function mergeWindowChanges(base, from, into) {
+  if (!base || !from || !into) return;
+  const changed = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
+  // Objekt-Sammlungen: neue/geänderte Einträge aus dem Speicher holen.
+  for (const key of ['players', 'countedGames', 'daily', 'friends', 'dms', 'dmRead', 'aiOnline']) {
+    const before = base[key] || {}, current = from[key] || {};
+    into[key] = into[key] || {};
+    for (const [id, val] of Object.entries(current))
+      if (changed(val, before[id])) into[key][id] = val;
+  }
+  // Listen: Einträge anhängen, die es zu Ladebeginn noch nicht gab
+  // (per Inhalt dedupliziert, danach wieder auf die Kappe kürzen).
+  for (const key of ['visits', 'chat', 'friendRequests', 'invites']) {
+    const before = new Set((base[key] || []).map(x => JSON.stringify(x)));
+    into[key] = Array.isArray(into[key]) ? into[key] : [];
+    const have = new Set(into[key].map(x => JSON.stringify(x)));
+    for (const item of Array.isArray(from[key]) ? from[key] : []) {
+      const s = JSON.stringify(item);
+      if (!before.has(s) && !have.has(s)) { into[key].push(item); have.add(s); }
+    }
+  }
+  if (Array.isArray(into.visits)) into.visits = into.visits.slice(-R.VISITS_MAX);
+  if (Array.isArray(into.chat)) into.chat = into.chat.slice(-R.CHAT_MAX_MESSAGES);
+}
 async function initDb() {
-  if (!rankingDb) return false;
-  const savesAtStart = rankingSaveSeq;
+  if (!rankingDb) { dbReady = true; return false; }
+  // Stand zu Ladebeginn merken: Alles, was sich ab hier im Speicher
+  // ändert, wird nach dem Laden in den DB-Stand gemergt (siehe
+  // mergeWindowChanges) – der Speicher darf den DB-Stand während des
+  // Ladens niemals ersetzen.
+  const windowBase = snapshotStore();
   try {
     await rankingDb.init();
     const doc = await rankingDb.loadRankingDoc();
@@ -237,23 +298,20 @@ async function initDb() {
       await rankingDb.saveRankingDoc(serializeRanking());
       saveRanking();
       console.log('Shadowtrick: Komplett-Reset – alter Store archiviert, Neustart mit leerem Store');
-      return true;
-    }
-    if (rankingSaveSeq !== savesAtStart) {
-      // Während des DB-Starts wurde schon gespeichert (z. B. Heartbeat):
-      // Der Speicherstand ist neuer als alles Geladene und gewinnt –
-      // nichts überschreiben, nur in die DB übernehmen.
-      dbActive = true;
-      await rankingDb.saveRankingDoc(serializeRanking());
-      console.log('Shadowtrick: Datenbank aktiv, laufender Stand übernommen');
+      dbReady = true;
       return true;
     }
     if (doc) {
-      // DB ist führend: Ihr Stand ersetzt den Datei-Stand im Speicher.
-      ranking = R.ensureStore(doc);
-      ranking.presence = {}; // Anwesenheit ist flüchtig, keine Geister
+      // DB ist führend: Ihr Stand wird geladen, die Änderungen aus
+      // dem Ladefenster werden darauf gemergt (nie umgekehrt).
+      const loaded = R.ensureStore(doc);
+      loaded.presence = {}; // Anwesenheit ist flüchtig, keine Geister
+      mergeWindowChanges(windowBase, ranking, loaded);
+      ranking = loaded;
       dbActive = true;
+      saveRanking(); // gemergten Stand in Datei + DB zurückschreiben
       console.log('Shadowtrick: Rangliste aus Datenbank geladen');
+      dbReady = true;
       return true;
     }
     // DB noch leer: vorhandene Datei-Daten einmalig in die DB
@@ -262,10 +320,12 @@ async function initDb() {
     dbActive = true;
     await rankingDb.saveRankingDoc(serializeRanking());
     console.log('Shadowtrick: Rangliste einmalig in die Datenbank migriert');
+    dbReady = true;
     return true;
   } catch (e) {
     dbActive = false;
     console.error('Datenbank nicht erreichbar – Datei-Fallback aktiv:', e.message);
+    dbReady = true;
     return false;
   }
 }
@@ -509,7 +569,9 @@ function lobbyPayload(profileId = '', opts = {}) {
       && (t.players || []).some(p => p.claimed && !p.isBot));
   const data = R.lobbyData(ranking, profileId, now);
   const onlineProfileIds = new Set(presence.identities.map(x => x.profileId).filter(Boolean));
-  for (const p of data.profiles) p.online = onlineProfileIds.has(p.id);
+  // KI-Bewohner (lebendige Welt) haben keine Presence-Session – ihr
+  // Online-Status kommt aus der Simulation (store.aiOnline).
+  for (const p of data.profiles) p.online = onlineProfileIds.has(p.id) || R.aiIsOnline(ranking, p.id);
   let guestNo = 0;
   const onlinePeople = presence.identities.map(x => {
     if (x.profileId) {
@@ -521,10 +583,17 @@ function lobbyPayload(profileId = '', opts = {}) {
     guestNo++;
     return { id:'guest-online-' + guestNo, name:'Gast', guest:true, online:true };
   }).sort((a,b) => Number(b.own||false)-Number(a.own||false) || a.name.localeCompare(b.name,'de'));
+  // Online-KI-Bewohner in die „Gerade online“-Liste aufnehmen und in
+  // der Online-Anzeige mitzählen (lebendige Welt).
+  for (const p of data.profiles) {
+    if (p.ai && p.online && !onlinePeople.some(x => x.id === p.id))
+      onlinePeople.push({ id:p.id, name:p.name, title:p.title, level:p.level, avatar:p.avatar,
+        avatarImg:p.avatarImg, color:p.color, own:false, guest:false, online:true, ai:true });
+  }
   const payload = {
     ...data,
     friendsOnline: data.profiles.filter(p => p.friend && p.online).length,
-    onlinePlayers: presence.total,
+    onlinePlayers: presence.total + R.aiOnlineIds(ranking).length,
     onlineProfiles: presence.profiles,
     onlineGuests: presence.guests,
     onlinePeople,
@@ -1248,8 +1317,15 @@ const server = http.createServer(async (req, res) => {
         // Profil-Formular (create:true). Ohne das Kennzeichen werden
         // nur bereits vorhandene Profile aktualisiert; eine unbekannte
         // ID bekommt das Reset-Signal statt einer leeren Hülle.
-        if (!profileKnown(prof.profileId) && b.create !== true)
+        // DB-Start abwarten: Läuft das Laden noch (Neustart-Fenster),
+        // ist „unbekannt“ kein belastbares Urteil – ein Reset-Signal
+        // darf nur aus dem geladenen, führenden Store kommen.
+        await ensureDbReady();
+        if (!profileKnown(prof.profileId) && b.create !== true) {
+          if (!storeAuthoritative())
+            return json(res, 200, { ok: true, pending: true, storeEpoch: R.STORE_EPOCH });
           return json(res, 200, resetSignal({ unknownProfile: true }));
+        }
         R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack });
         saveRanking();
         return json(res, 200, { ok: true, storeEpoch: R.STORE_EPOCH });
@@ -1282,6 +1358,9 @@ const server = http.createServer(async (req, res) => {
             progress: R.progressForXp(0), ladder: { ...freshSnap.ladder },
             snapshot: freshSnap });
         }
+        // DB-Start abwarten: Der Snapshot gehört in den führenden
+        // (DB-geladenen) Store gemergt, nicht ins leere Startfenster.
+        await ensureDbReady();
         R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack });
         const merged = R.mergeProgressSnapshot(ranking, snap) || ranking.players[prof.profileId];
         saveRanking();
@@ -1299,9 +1378,14 @@ const server = http.createServer(async (req, res) => {
         const prof = E.normalizeProfile(b.profile, b.name);
         if (!prof.profileId) return json(res, 400, { error: 'Profil-ID fehlt.' });
         // Anlage-Regel (Epoche 2): Mail-Kopplung setzt ein vorhandenes
-        // Profil voraus und legt keines an.
-        if (!profileKnown(prof.profileId))
+        // Profil voraus und legt keines an. Wie überall: „Unbekannt“
+        // erst nach dem DB-Start beurteilen (Neustart-Fenster).
+        await ensureDbReady();
+        if (!profileKnown(prof.profileId)) {
+          if (!storeAuthoritative())
+            return json(res, 200, { ok: true, pending: true, storeEpoch: R.STORE_EPOCH });
           return json(res, 200, resetSignal({ unknownProfile: true }));
+        }
         R.upsertProfile(ranking, { id: prof.profileId, name: prof.name, avatar: prof.avatar, avatarImg: prof.avatarImg, title: prof.title, color: prof.color, cardBack: prof.cardBack });
         const out = R.linkEmail(ranking, prof.profileId, b.email);
         if (!out.ok) return json(res, 400, { error: out.error });
@@ -1358,8 +1442,16 @@ const server = http.createServer(async (req, res) => {
         // Reset-Signal statt leerer Hülle; der Client verwirft seine
         // lokale Identität und bietet die Profil-Erstellung an.
         // Genau hier kam Dennis' Profil nach dem ersten Reset zurück.
-        if (!profileKnown(prof.profileId))
+        // ABER: Das Urteil darf erst fallen, wenn der führende Store
+        // geladen ist – im Neustart-Fenster (DB lädt noch) kennt der
+        // Server echte Profile kurzzeitig nicht; ein Reset-Signal
+        // von hier hat Dennis' Profil nach Deploys verwaist.
+        await ensureDbReady();
+        if (!profileKnown(prof.profileId)) {
+          if (!storeAuthoritative())
+            return json(res, 200, { ok:true, pending:true, storeEpoch: R.STORE_EPOCH, invites:[] });
           return json(res, 200, resetSignal({ unknownProfile: true, invites: [] }));
+        }
         if (active) notePresence({ sessionId, deviceId, profileId:prof.profileId });
         const out = R.heartbeat(ranking, { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack }, Date.now(), { presence:active });
         // Einladungen nur für noch lebende Lobbys ausliefern (Geister-Spiele
@@ -1391,7 +1483,9 @@ const server = http.createServer(async (req, res) => {
         if (!prof.profileId)
           return json(res, 403, { error:'Nur mit Profil kannst du im Lobby-Chat schreiben. Als Gast kannst du mitlesen.' });
         // Anlage-Regel (Epoche 2): Schreiben setzt ein vorhandenes
-        // Profil voraus – der Chat legt keines (wieder) an.
+        // Profil voraus – der Chat legt keines (wieder) an. Existenz
+        // erst nach dem DB-Start beurteilen (Neustart-Fenster).
+        await ensureDbReady();
         if (!profileKnown(prof.profileId))
           return json(res, 403, { error:'Profil unbekannt – bitte erst ein neues Profil erstellen.' });
         const message = R.addChatMessage(ranking,
@@ -1409,6 +1503,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && parts[1] === 'dm' && parts.length === 2) {
         const profileId = url.searchParams.get('profileId') || '';
         const friendId = url.searchParams.get('friendId') || '';
+        await ensureDbReady(); // Existenz erst nach dem DB-Start beurteilen
         if (!profileId || !ranking.players[profileId] || !ranking.players[friendId])
           return json(res, 400, { error: 'Profil oder Freund nicht gefunden.' });
         return json(res, 200, R.dmThread(ranking, profileId, friendId));
@@ -1418,6 +1513,8 @@ const server = http.createServer(async (req, res) => {
         if (!prof.profileId)
           return json(res, 403, { error: 'Nur mit Profil kannst du privat schreiben.' });
         // Anlage-Regel (Epoche 2): wie beim Chat kein Anlegen per DM.
+        // Existenz erst nach dem DB-Start beurteilen.
+        await ensureDbReady();
         if (!profileKnown(prof.profileId))
           return json(res, 403, { error: 'Profil unbekannt – bitte erst ein neues Profil erstellen.' });
         try {
@@ -1442,6 +1539,8 @@ const server = http.createServer(async (req, res) => {
         if (!prof.profileId) return json(res, 400, { error:'Profil-ID fehlt.' });
         // Anlage-Regel (Epoche 2): Freunde-Aktionen setzen ein
         // vorhandenes Profil voraus und legen keines (wieder) an.
+        // Existenz erst nach dem DB-Start beurteilen.
+        await ensureDbReady();
         if (!profileKnown(prof.profileId))
           return json(res, 400, { error:'Profil unbekannt – bitte erst ein neues Profil erstellen.' });
         R.upsertProfile(ranking, { id:prof.profileId, name:prof.name, avatar:prof.avatar, avatarImg:prof.avatarImg, title:prof.title, color:prof.color, cardBack:prof.cardBack });
@@ -1710,6 +1809,24 @@ if (require.main === module) {
     process.exit(0);
   });
   server.listen(PORT, () => console.log(`Shadowtrick-App läuft auf Port ${PORT}`));
+  // Lebendige Welt: Stamm-KI-Spieler seeden und alle paar Minuten
+  // einen Simulations-Takt laufen lassen (Online-Wechsel + Partien
+  // untereinander). Gespeichert wird nur bei Änderungen, damit die
+  // Simulation keine nennenswerte Schreib-/Server-Last erzeugt.
+  const AI_TICK_MS = Math.max(5000, +process.env.SHADOWTRICK_AI_TICK_MS || 3 * 60e3);
+  const runAiTick = () => {
+    try {
+      const r = R.aiWorldTick(ranking);
+      if (r.changed) saveRanking();
+    } catch (e) { console.error('KI-Welt-Takt fehlgeschlagen:', e.message); }
+  };
+  // Erster Takt erst, wenn die Datenbank (falls vorhanden) geladen
+  // ist – der DB-Stand ersetzt den Speicher und würde ein zu frühes
+  // Seeden sonst wieder verwerfen (der Takt seedet ohnehin laufend).
+  if (dbReadyPromise) dbReadyPromise.then(() => setTimeout(runAiTick, 5000));
+  else setTimeout(runAiTick, 5000);
+  const aiTimer = setInterval(runAiTick, AI_TICK_MS);
+  if (aiTimer.unref) aiTimer.unref();
 }
 server._ranking = () => ranking;
 server._dbReady = () => dbReadyPromise;
@@ -1720,5 +1837,10 @@ server._tables = tables;
 server._presenceSessions = presenceSessions;
 server._berlinDateKey = berlinDateKey;
 server._setGeoLookupForTest = fn => { geoLookupImpl = fn || null; };
+server._aiWorldTick = rand => {
+  const r = R.aiWorldTick(ranking, rand);
+  if (r.changed) saveRanking();
+  return r;
+};
 server._formatRegion = formatRegion;
 module.exports = server;

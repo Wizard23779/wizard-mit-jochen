@@ -190,6 +190,7 @@ function ensureStore(store) {
   }
   store.dms = store.dms || {};
   store.invites = store.invites || []; store.presence = store.presence || {};
+  store.aiOnline = store.aiOnline || {};
   store.visits = Array.isArray(store.visits) ? store.visits.slice(-VISITS_MAX) : [];
   store.chat = Array.isArray(store.chat) ? store.chat.slice(-CHAT_MAX_MESSAGES) : [];
   store.chatSeq = Number.isFinite(store.chatSeq)
@@ -644,7 +645,7 @@ function dailyLeaderboard(store, date) {
   ensureStore(store);
   pruneDaily(store, date); // nur der abgefragte (laufende) Tag bleibt
   const day = store.daily[date] || {};
-  return { date, list:Object.values(day).map(e=>{ const p=store.players[e.profileId]||{};
+  return { date, list:Object.values(day).filter(e=>{ const p=store.players[e.profileId]||{}; return !p.ai; }).map(e=>{ const p=store.players[e.profileId]||{};
     const progress = progressForXp(p.xp || 0);
     return { id:e.profileId, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'', xp:progress.xp, level:progress.level, league:leagueForPoints(p.ladder ? p.ladder.points : LADDER_START), score:e.score, games:e.games||1 };
   }).sort((a,b)=>b.score-a.score || a.name.localeCompare(b.name)) };
@@ -698,11 +699,12 @@ function publicProfile(store, id, now = Date.now()) {
   ensureProfileProgress(p);
   const progress = progressForXp(p.xp);
   return { id:p.id, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'',
-    accountLinked: !!p.email,
+    accountLinked: !!p.email, ai: !!p.ai,
     xp:progress.xp, level:progress.level, ladderPoints:p.ladder.points,
     league:leagueForPoints(p.ladder.points),
     ladderGames:p.ladder.games, ladderWins:p.ladder.wins,
-    online: seen > 0 && seen <= now + PRESENCE_TTL_MS && now - seen < PRESENCE_TTL_MS,
+    online: (seen > 0 && seen <= now + PRESENCE_TTL_MS && now - seen < PRESENCE_TTL_MS)
+      || aiIsOnline(store, id),
     achievements:Object.keys(p.achievements||{}).length };
 }
 function heartbeat(store, profile, now = Date.now(), opts = {}) {
@@ -768,6 +770,9 @@ function linkFriends(store, a, b) {
 }
 function requestFriend(store, profileId, friendId) {
   ensureStore(store);
+  // KI-Bewohner sind keine Freunde: keine Anfragen an sie oder von ihnen.
+  if ((store.players[profileId] || {}).ai || (store.players[friendId] || {}).ai)
+    return { ok:false, status:'invalid' };
   if (!profileId || !friendId || profileId === friendId || !store.players[friendId] || !store.players[profileId])
     return { ok:false, status:'invalid' };
   const state = friendState(store, profileId, friendId);
@@ -934,7 +939,8 @@ function dmThread(store, profileId, friendId) {
   if (!profileId || !friendId || profileId === friendId || !store.players[friendId])
     return { messages: [], canWrite: false };
   const thread = store.dms[dmKey(profileId, friendId)] || [];
-  const canWrite = ((store.friends || {})[profileId] || []).includes(friendId);
+  const canWrite = !((store.players[friendId] || {}).ai)
+    && ((store.friends || {})[profileId] || []).includes(friendId);
   if (!canWrite && !thread.length) return { messages: [], canWrite: false };
   // Lesen markiert den Verlauf für diesen Spieler als gelesen
   // (Benachrichtigungs-Zähler für ungelesene DMs geht zurück).
@@ -976,6 +982,8 @@ function sendDm(store, profile, friendId, text, now = Date.now()) {
   const prof = upsertProfile(store, profile);
   if (!prof || !friendId || !store.players[friendId])
     throw new Error('Freund nicht gefunden.');
+  if ((store.players[friendId] || {}).ai)
+    throw new Error('Mit dieser Person kannst du keine Nachrichten austauschen.');
   if (!((store.friends || {})[prof.id] || []).includes(friendId))
     throw new Error('Nur Freunden kannst du privat schreiben. Füge die Person zuerst als Freund hinzu.');
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
@@ -1103,7 +1111,7 @@ function leaderboard(store, profileId = '') {
   };
   const out = {
     ladder: Object.values(store.players || {})
-      .filter(p => { ensureProfileProgress(p); return p.ladder.games > 0; })
+      .filter(p => { ensureProfileProgress(p); return !p.ai && p.ladder.games > 0; })
       .map(p => ({ ...base(p), points:p.ladder.points, games:p.ladder.games,
         wins:p.ladder.wins, seconds:p.ladder.seconds, lasts:p.ladder.lasts,
         bestPlace:p.ladder.bestPlace, bestStreak:(p.categories.online || {}).bestStreak || 0,
@@ -1112,7 +1120,7 @@ function leaderboard(store, profileId = '') {
   };
   for (const cat of Object.keys(CATEGORIES)) {
     out[cat] = Object.values(store.players || {})
-      .filter(p => p.categories && p.categories[cat] && p.categories[cat].games > 0)
+      .filter(p => !p.ai && p.categories && p.categories[cat] && p.categories[cat].games > 0)
       .map(p => {
         const st = p.categories[cat];
         return { ...base(p), points:st.points, games:st.games, wins:st.wins,
@@ -1134,4 +1142,179 @@ function leaderboard(store, profileId = '') {
   }
   return result;
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES };
+// --- Lebendige Welt: Stamm-KI-Spieler (Dennis) ---
+// Feste KI-Bewohner mit ganz normalen Namen jüngerer Leute (bewusst
+// KEINE Fantasy-Namen wie die Tisch-Bots – eigene Namensliste) und
+// normalen Profil-Avataren. Sie haben echte, persistente Profile,
+// sind zeitweise „online“ und spielen untereinander Partien, damit
+// die Welt bewohnt wirkt. Harte Grenzen: Sie nehmen NIE an der
+// Menschen-Liga („Online gegen Spieler“) oder der Tages-Rangliste
+// teil (ihre Spiele laufen nur über aiStats + EP, nie über
+// recordGame/recordDaily/Ladder), Freundschaftsanfragen und private
+// Nachrichten mit ihnen sind nicht möglich, und am Tisch bleiben sie
+// wie bisher als BOT erkennbar (der Tisch-Bot-Pool bleibt unverändert).
+const AI_RESIDENTS = [
+  { name:'Leon K.', avatar:'rot-zauberer', color:'#e6c877' },
+  { name:'Lukas M.', avatar:'blau-zauberer', color:'#7a9cc6' },
+  { name:'Mia S.', avatar:'gruen-zauberer', color:'#8fd0a8' },
+  { name:'Emma L.', avatar:'gelb-zauberer', color:'#e0664f' },
+  { name:'Finn B.', avatar:'rot-narr', color:'#7a9cc6' },
+  { name:'Hanna R.', avatar:'blau-narr', color:'#b48ce0' },
+  { name:'Jonas W.', avatar:'gruen-narr', color:'#e6c877' },
+  { name:'Lea H.', avatar:'gelb-narr', color:'#8fd0a8' },
+  { name:'Tim G.', avatar:'rot-13', color:'#e0664f' },
+  { name:'Laura N.', avatar:'blau-13', color:'#b48ce0' },
+  { name:'Max F.', avatar:'gruen-13', color:'#e6c877' },
+  { name:'Sophie A.', avatar:'gelb-13', color:'#7a9cc6' },
+  { name:'Elias D.', avatar:'sonder-drache', color:'#e0664f' },
+  { name:'Marie P.', avatar:'sonder-fee', color:'#b48ce0' },
+];
+function aiResidentId(name) {
+  return 'ai-' + String(name || '').toLowerCase()
+    .replace(/[^a-zäöü]+/g, '-').replace(/^-+|-+$/g, '');
+}
+function emptyAiStats() {
+  return { games: 0, wins: 0, points: 0, streak: 0, bestStreak: 0, lossStreak: 0, bestLossStreak: 0 };
+}
+function ensureAiStats(prof) {
+  if (!prof.aiStats || typeof prof.aiStats !== 'object') prof.aiStats = emptyAiStats();
+  for (const f of Object.keys(emptyAiStats()))
+    if (!Number.isFinite(prof.aiStats[f])) prof.aiStats[f] = 0;
+  return prof.aiStats;
+}
+// Legt fehlende KI-Bewohner an (idempotent). Läuft beim Serverstart
+// und bei jedem Simulations-Takt – so entstehen die Profile nach
+// einem Komplett-Reset (neue Store-Generation) von selbst neu.
+function seedAiResidents(store) {
+  ensureStore(store);
+  store.aiOnline = store.aiOnline || {};
+  let created = 0;
+  for (const def of AI_RESIDENTS) {
+    const id = aiResidentId(def.name);
+    if (!store.players[id]) {
+      store.players[id] = { id, name: def.name, avatar: def.avatar, title: '',
+        color: def.color, categories: {}, ai: true };
+      created++;
+    }
+    const p = store.players[id];
+    p.ai = true;
+    if (!p.name) p.name = def.name;
+    if (!p.avatar) p.avatar = def.avatar;
+    if (!p.color) p.color = def.color;
+    ensureProfileProgress(p);
+    ensureAiStats(p);
+  }
+  for (const id of Object.keys(store.aiOnline))
+    if (!store.players[id] || !store.players[id].ai) delete store.aiOnline[id];
+  return created;
+}
+function aiProfiles(store) {
+  ensureStore(store);
+  return Object.values(store.players || {}).filter(p => p && p.ai);
+}
+function aiOnlineIds(store) {
+  ensureStore(store);
+  store.aiOnline = store.aiOnline || {};
+  return Object.keys(store.aiOnline)
+    .filter(id => store.players[id] && store.players[id].ai);
+}
+function aiIsOnline(store, id) {
+  return !!(id && store && store.aiOnline && store.aiOnline[id]
+    && store.players && store.players[id] && store.players[id].ai);
+}
+// Online-Rotation: Wer online ist, geht mit 30 % pro Takt wieder,
+// wer offline ist, kommt mit 25 % dazu. Das Band (2–8 von 14) hält
+// die Anzeige plausibel: nie leer, nie alle gleichzeitig da.
+const AI_ONLINE_MIN = 2, AI_ONLINE_MAX = 8;
+function aiRotateOnline(store, rand = Math.random) {
+  ensureStore(store);
+  store.aiOnline = store.aiOnline || {};
+  const residents = aiProfiles(store);
+  if (!residents.length) return false;
+  const before = aiOnlineIds(store).sort().join(',');
+  const online = new Set(aiOnlineIds(store));
+  for (const p of residents) {
+    if (online.has(p.id)) { if (rand() < 0.30) online.delete(p.id); }
+    else if (rand() < 0.25) online.add(p.id);
+  }
+  const ids = residents.map(p => p.id);
+  let guard = 0;
+  while (online.size < Math.min(AI_ONLINE_MIN, ids.length) && guard++ < 100) {
+    const id = ids[Math.floor(rand() * ids.length)];
+    if (!online.has(id)) online.add(id);
+  }
+  guard = 0;
+  while (online.size > AI_ONLINE_MAX && guard++ < 100) {
+    const arr = [...online];
+    online.delete(arr[Math.floor(rand() * arr.length)]);
+  }
+  store.aiOnline = {};
+  for (const id of online) store.aiOnline[id] = true;
+  return before !== aiOnlineIds(store).sort().join(',');
+}
+// Eine simulierte Partie unter KI-Bewohnern (3–6 Spieler, 6–15
+// Runden): Punkte aus einer plausiblen Verteilung (getroffene Ansage
+// +20 + 10 je Stich, daneben −10 je Stich Abweichung). Es wachsen
+// nur aiStats, EP/Level und passende Erfolge der Beteiligten –
+// keine Liga, keine Tages-Wertung, keine echten Spieler.
+function aiSimulateMatch(store, rand = Math.random) {
+  ensureStore(store);
+  const residents = aiProfiles(store);
+  if (residents.length < 3) return null;
+  const online = new Set(aiOnlineIds(store));
+  const pool = residents.slice().sort((a, b) =>
+    (online.has(b.id) ? 1 : 0) - (online.has(a.id) ? 1 : 0) || rand() - 0.5);
+  const count = 3 + Math.floor(rand() * Math.min(4, pool.length - 2)); // 3–6
+  const players = pool.slice(0, count);
+  const rounds = 6 + Math.floor(rand() * 10); // 6–15 Runden
+  const results = players.map(p => {
+    let score = 0;
+    for (let r = 0; r < rounds; r++) {
+      if (rand() < 0.45) score += 20 + 10 * Math.floor(rand() * 4);
+      else score -= 10 * (1 + Math.floor(rand() * 3));
+    }
+    return { id: p.id, score };
+  });
+  const top = Math.max(...results.map(r => r.score));
+  for (const r of results) {
+    const prof = store.players[r.id];
+    ensureProfileProgress(prof);
+    const st = ensureAiStats(prof);
+    const place = 1 + results.filter(x => x.score > r.score).length;
+    const won = r.score === top;
+    st.games += 1;
+    if (r.score > 0) st.points += r.score;
+    if (won) { st.wins += 1; st.streak += 1;
+      st.bestStreak = Math.max(st.bestStreak, st.streak); st.lossStreak = 0; }
+    else { st.streak = 0; st.lossStreak += 1;
+      st.bestLossStreak = Math.max(st.bestLossStreak, st.lossStreak); }
+    awardXp(prof, 20 + rounds * 2
+      + (place === 1 ? 50 : place === 2 ? 30 : place >= results.length ? 5 : 15));
+    const fresh = [];
+    if (st.wins >= 1) unlock(prof, 'first-win', fresh);
+    if (st.wins >= 10) unlock(prof, 'wins-10', fresh);
+    if (st.wins >= 25) unlock(prof, 'wins-25', fresh);
+    if (st.wins >= 50) unlock(prof, 'wins-50', fresh);
+    if (st.games >= 25) unlock(prof, 'games-25', fresh);
+    if (st.games >= 100) unlock(prof, 'games-100', fresh);
+    if (st.bestStreak >= 3) unlock(prof, 'streak-3', fresh);
+    if (st.bestStreak >= 5) unlock(prof, 'streak-5', fresh);
+    if (st.bestStreak >= 10) unlock(prof, 'streak-10', fresh);
+    if (st.bestLossStreak >= 3) unlock(prof, 'loss-3', fresh);
+    if (st.bestLossStreak >= 5) unlock(prof, 'loss-5', fresh);
+    if (st.bestLossStreak >= 10) unlock(prof, 'loss-10', fresh);
+    r.place = place; r.won = won;
+  }
+  return { players: results, rounds };
+}
+// Ein Simulations-Takt: Seeden (Selbstheilung nach Reset), Online-
+// Wechsel, mit 65 % eine Partie. Der Server ruft das alle paar
+// Minuten auf und speichert nur, wenn sich etwas geändert hat.
+function aiWorldTick(store, rand = Math.random) {
+  ensureStore(store);
+  const created = seedAiResidents(store);
+  const rotated = aiRotateOnline(store, rand);
+  const match = rand() < 0.65 ? aiSimulateMatch(store, rand) : null;
+  return { changed: created > 0 || rotated || !!match, created, match };
+}
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, emptyAiStats, ensureAiStats, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick };

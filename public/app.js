@@ -902,6 +902,68 @@ function noteStoreEpoch(v) {
     }
   } catch {}
 }
+// --- „Profil unbekannt“: erst Geduld, dann Heilung, erst dann Löschen ---
+// Meldet der Server im Heartbeat reset + unknownProfile, ist das KEIN
+// Beweis für einen Komplett-Reset: Startet der Server gerade neu
+// (Deploy), kennt er die Profile erst, wenn die Datenbank geladen ist.
+// Genau so ein Fenster hat Dennis' Identität gelöscht – der Client
+// wischte sofort, das Server-Profil verwaiste. Der Server fragt zwar
+// inzwischen erst die geladene Datenbank, bevor er „unbekannt“ meldet;
+// diese Client-Hürde ist die zweite Sicherung:
+// 1) GEDULD: Mehrere Heartbeats über ~15 s abwarten – Identität und
+//    Fortschritts-Sicherung bleiben in der Zeit unangetastet liegen.
+// 2) HEILUNG: Bleibt das Profil unbekannt, der Client besitzt aber
+//    eine vollständige lokale Identität (Profil erstellt, Name und
+//    Avatar gesetzt) und die Store-Generation stimmt überein,
+//    registriert er seine eigene ID mit den lokalen Daten neu
+//    (create:true) statt zu löschen. So heilt sich auch ein frisches
+//    Level-1-Profil ohne Spiele/EP – für das es gar keinen
+//    Fortschritts-Snapshot gibt (backupHasProgress wäre false).
+// 3) LÖSCHEN: Nur wenn keine heilbare Identität da ist. Bei einem
+//    echten Generationswechsel hat noteStoreEpoch die alte Identität
+//    schon verworfen, bevor es hierher kommt.
+let unknownStrikes = 0, unknownFirstAt = 0, unknownHealBusy = false;
+function localIdentityComplete() {
+  if (!hasProfile()) return false;
+  const p = getProfile();
+  return !!(p.name && (p.avatar || p.avatarImg));
+}
+async function handleUnknownProfile() {
+  const now = Date.now();
+  // Erstellungs-Rennen: Das Profil-Formular hat die Erstellung vor
+  // wenigen Sekunden erst abgeschickt – „unbekannt“ ist dann nur ein
+  // zeitliches Überholen, kein Reset (bestehender 10-s-Schutz).
+  if (now - lastProfileSaveAt < 10000) return 'wait';
+  if (!unknownFirstAt || now - unknownFirstAt > 60000) { unknownFirstAt = now; unknownStrikes = 0; }
+  unknownStrikes++;
+  const waited = now - unknownFirstAt;
+  if (!((unknownStrikes >= 3 && waited >= 12000) || waited >= 30000)) return 'wait';
+  if (unknownHealBusy) return 'wait';
+  if (!localIdentityComplete()) { wipeLocalProfileIdentity(); return 'wiped'; }
+  unknownHealBusy = true;
+  try {
+    const out = await post('/api/profile', { profile: getProfile(), storeEpoch: localStoreEpoch(), create: true });
+    if (out) noteStoreEpoch(out.storeEpoch);
+    unknownStrikes = 0; unknownFirstAt = 0;
+    if (out && out.reset) {
+      // Echter Generationswechsel: noteStoreEpoch hat die alte
+      // Identität bereits verworfen. Steht sie noch (gleiche
+      // Generation), war es ein Server-Fenster – Identität behalten,
+      // der nächste Heartbeat versucht es erneut.
+      return hasProfile() ? 'wait' : 'wiped';
+    }
+    // Neu registriert: Erstellungs-Rennen-Fenster erneuern (der
+    // nächste Heartbeat darf nicht sofort wieder zuschlagen) und den
+    // Fortschritts-Abgleich wieder zulassen.
+    lastProfileSaveAt = Date.now();
+    progressRestoreDone = false;
+    return 'healed';
+  } catch { return 'wait'; }
+  finally { unknownHealBusy = false; }
+}
+// Server kennt das Profil wieder (normaler Heartbeat): Gedulds-
+// Zähler der Unbekannt-Heilung zurücksetzen.
+function noteProfileKnown() { unknownStrikes = 0; unknownFirstAt = 0; }
 let lastProfileSaveAt = 0; // Rennen Heartbeat-Wipe vs. frische Erstellung abfedern
 function saveProfile(prof, isRetry) {
   lastProfileSaveAt = Date.now();
@@ -2680,18 +2742,22 @@ async function heartbeat() {
     }
     const out = await post('/api/presence', presencePayload());
     noteStoreEpoch(out.storeEpoch);
-    // Server meldet einen Komplett-Reset oder ein unbekanntes Profil:
-    // Die lokale Identität wird ausdrücklich verworfen (nicht nur bei
-    // Generationswechsel) – dieser Heartbeat ist damit erledigt, das
-    // alte Profil wird nicht weiter bedient oder wieder angemeldet,
-    // und unter „Profil“ erscheint die Erstellung. Ausnahme: Läuft
-    // gerade eine bewusste Erstellung (Formular-Speichern vor wenigen
-    // Sekunden), ist das „unbekannt“ nur ein Rennen und kein Reset.
+    // Server meldet einen Komplett-Reset oder ein unbekanntes Profil.
+    // Unbekannt-Signal (gleiche Generation): NICHT sofort verwerfen –
+    // erst Geduld (Server-Neustart-Fenster), dann Selbst-Heilung per
+    // Neu-Registrierung der eigenen ID; gelöscht wird nur ohne
+    // heilbare Identität (siehe handleUnknownProfile). Ein Reset
+    // OHNE Unbekannt-Kennzeichen ist ein echter Generationswechsel:
+    // Identität ausdrücklich verwerfen (noteStoreEpoch oben hat bei
+    // geänderter Generation bereits gewischt; der Wipe hier bleibt
+    // die ausdrückliche Sicherung) – unter „Profil“ erscheint dann
+    // die Erstellung.
     if (out.reset) {
-      if (!(out.unknownProfile && Date.now() - lastProfileSaveAt < 10000))
-        wipeLocalProfileIdentity();
+      if (out.unknownProfile) { await handleUnknownProfile(); return; }
+      wipeLocalProfileIdentity();
       return;
     }
+    noteProfileKnown();
     cacheOwnProgress(out.progress);
     if (out.snapshot) saveProgressBackup(out.snapshot);
     // Serverstand niedriger als die lokale Sicherung (z. B. nach
@@ -3034,6 +3100,9 @@ function dmBadgeFor(profileId) {
 }
 function friendButtons(p, opts = {}) {
   if (!p || p.own) return '<span class="chip">DU</span>';
+  // KI-Bewohner (lebendige Welt): sichtbar in den Listen, aber keine
+  // Freundschaftsanfrage und keine Nachrichten möglich.
+  if (p.ai) return '';
   const st = p.friendState || (p.friend ? 'friends' : 'none');
   const nm = esc(p.name || 'Freund');
   if (st === 'friends') {
