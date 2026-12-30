@@ -148,6 +148,36 @@ gesperrt (403). Zum Aktivieren `STATS_KEY` in den Render-Einstellungen
 des Services als Environment Variable setzen (beliebiger geheimer
 Wert) und danach die Seite mit `?key=<derselbe Wert>` aufrufen.
 
+## Spiel-Statistik (verborgen, nur für Dennis)
+
+Für die Tester-Auswertung im Chat erfasst der Server zusätzlich
+umfassende Statistiken im Ranking-Store – **keine Anzeige im Spiel**:
+
+- **Sitzungen** (`statsSessions`, höchstens 500): aus dem Presence-
+  Heartbeat abgeleitet – Spielername/Profil-ID oder Gast, Quelle
+  (App-Hülle per `ShadowtrickApp`-User-Agent oder Browser), grobe
+  Geräteklasse (Handy/Desktop), Region wie beim Besuchs-Protokoll,
+  Start + letztes Lebenszeichen (neue Sitzung nach >30 Min. Pause)
+  sowie Zähler für Verbindungsbalken und „Wiederverbinden“-Klicks
+  (Client meldet sie an `POST /api/conn-event`).
+- **Partien** (`statsGames`, höchstens 500): je Tisch genau ein
+  Eintrag – Dauer, Paket, Ansage-Modus, Twists (Einfarben-Fluch,
+  Großmagier, Turnier …), Spielerzahl, echte Spieler, Bot-Stärke,
+  Tages-Challenge (inkl. Variante), KI-Bewohner beteiligt
+  (Gastgeber/Beitritt), Ergebnis **beendet** oder **abgebrochen**
+  (mit Grund und gespielten von geplanten Runden) und Revanche-
+  Vermerke (Partie ist Revanche / auf die Partie folgte eine).
+- **Tages-Zähler** (`statsDays`, bis 120 Tage) bleiben länger als
+  die Roh-Listen erhalten. Simulierte KI-Partien untereinander und
+  Dev-/Tutorial-Spiele werden nicht gezählt. **Keine rohen IPs.**
+
+Abruf als JSON über `GET /api/stats?key=…` (gleicher `STATS_KEY`-
+Schutz wie die Besucher-Seite, ohne Schlüssel immer 403): fertige
+Aggregate (Spiele/Sitzungen pro Tag, Ø-Dauern, Abbruch- und
+Revanche-Quote, beliebteste Pakete/Modi/Stärken, App- vs.
+Browser- und Gast- vs. Profil-Anteil, Wiederkehrer,
+Verbindungsprobleme), die Tages-Zähler und die letzten Roh-Einträge.
+
 ## Entwickler-Test-Werkzeug (Dev-Tool)
 
 Reines Prüf-Werkzeug, **kein Teil des Spiels**: Die Seite

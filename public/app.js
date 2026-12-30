@@ -631,7 +631,8 @@ function identityFromField() {
 function guestChip(p) { return p && p.isGuest && !p.isBot ? '<span class="chip guest-chip">GAST</span>' : ''; }
 // Anzeige überall gleich: Titel vor dem Namen, Level hinter dem Namen,
 // z. B. „Magierjäger Dennis · Lv. 7“. Gäste nur Name + GAST-Badge,
-// Bots Titel + Name + BOT-Badge, ohne Level.
+// Füll-Bots Titel + Name + BOT-Badge, ohne Level. KI-Bewohner rendern
+// exakt wie Profil-Spieler (mit Level, ohne BOT-Badge).
 function displayName(p, opts = {}) {
   if (!p) return 'Spieler';
   const name = p.name || 'Spieler';
@@ -784,7 +785,7 @@ function leagueLogo(id, cls = '') {
   return `<span class="league-logo ${cls}" aria-hidden="true"><svg viewBox="0 0 48 48">${inner}</svg></span>`;
 }
 function leagueOf(p) {
-  if (!p || p.isGuest || p.isBot) return null;
+  if (!p || p.isGuest || (p.isBot && !p.aiResident)) return null;
   if (p.league && p.league.label) return p.league;
   if (Number.isFinite(p.ladderPoints)) return leagueForPoints(p.ladderPoints);
   return null;
@@ -3664,7 +3665,7 @@ async function openGamesMenu() {
     list.innerHTML = games.length ? games.map(g => `
       <div class="open-game-row">
         <span class="friend-name">${nameSpanHtml((g.hostTitle ? g.hostTitle + ' ' : '') + (g.hostName || ''))}
-        <small>${esc(modeText(g))} · ${g.humans} von ${g.playerCount} Plätzen besetzt · ${g.freeSeats} frei</small></span>
+        <small>${esc(modeText(g))} · ${g.occupied ?? (g.playerCount - g.freeSeats)} von ${g.playerCount} Plätzen besetzt · ${g.freeSeats} frei</small></span>
         <button class="btn slim" data-open-join="${esc(g.tableId)}">Beitreten</button>
       </div>`).join('')
       : '<div class="hint lobby-empty">Gerade wartet kein offenes Spiel. Starte selbst eins oder lade Freunde ein.</div>';
@@ -4770,8 +4771,26 @@ setInterval(() => {
 // Erscheint, sobald das Polling gestört ist – mit einem Knopf, der die
 // Verbindung AKTIV neu aufbaut, statt nur passiv weiter zu warten.
 let connLost = false;
+// Verbindungs-Ereignisse für Dennis' Spiel-Statistik melden
+// (Verbindungsbalken gezeigt / „Wiederverbinden“-Knopf gedrückt) –
+// zählt serverseitig auf die laufende Sitzung. Balken-Meldungen sind
+// auf eine pro Minute gedeckelt, damit ein Flackern nicht zählt wie
+// zwanzig Probleme.
+let lastConnBarReport = 0;
+function reportConnEvent(kind) {
+  try {
+    if (kind === 'connbar') {
+      const now = Date.now();
+      if (now - lastConnBarReport < 60e3) return;
+      lastConnBarReport = now;
+    }
+    post('/api/conn-event', presencePayload({ kind })).catch(() => {});
+  } catch {}
+}
 function setConnLost(lost, msg) {
+  const wasLost = connLost;
   connLost = !!lost;
+  if (lost && !wasLost) reportConnEvent('connbar');
   const bar = $('#connbar');
   if (!bar) return;
   if (lost && tableId) {
@@ -4784,6 +4803,7 @@ function reconnectNow() {
   // Aktiv neu verbinden (Dennis): hängenden Abruf abbrechen, Sitz aus
   // dem Gerätespeicher neu binden und sofort einen frischen
   // Spielstand holen – nicht erst auf den nächsten Polling-Takt warten.
+  reportConnEvent('reconnect');
   if (pollCtrl) { try { pollCtrl.abort(); } catch {} pollCtrl = null; }
   pollOwner++; // abgebrochener Abruf darf die neue Sperre nicht lösen
   pollInFlight = false;
@@ -5018,7 +5038,7 @@ function badge(p) {
     leader ? `<span class="chip leader-chip" title="${p.seat===state.mySeat ? 'Du spielst aus' : esc(displayName(p)) + ' spielt aus'}">▶ SPIELT AUS</span>` : '',
     state.dealer===p.seat ? '<span class="chip">🂠 GEBER</span>' : '',
   ].join('');
-  const identityChip = p.isBot ? '<span class="chip">BOT</span>' : guestChip(p);
+  const identityChip = p.isBot && !p.aiResident ? '<span class="chip">BOT</span>' : guestChip(p);
   return `<div class="badge ${turn?'turn':''} ${leader?'leader':''} ${leader && p.seat===state.mySeat?'own-leader':''}">
     ${playerAvatarHtml(p,'small')}
     <div class="bname ${badgeNameClass(displayName(p))}"><span class="bname-text" title="${esc(displayName(p))}">${softHyphenHtml(displayName(p))}</span></div>
@@ -5031,8 +5051,8 @@ function badge(p) {
 }
 function playerBox(p) { // Lobby-Kacheln
   return `<div class="player">${p.claimed ? playerAvatarHtml(p,'lobby') : ''}
-    <div class="pname ${badgeNameClass(displayName(p))}">${nameSpanHtml(displayName(p))}${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}${state && state.phase==='lobby' && p.claimed && !p.isBot && p.seat===(state.hostSeat ?? 0)?' <span class="chip">⭐ Gastgeber</span>':''}</div>
-    <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast · ohne EP/Punkte' : p.isBot ? 'Bot' : (p.ladderPoints ?? 20) + ' Punkte' + (p.league ? ' · ' + p.league.icon + ' ' + p.league.label : '')) : 'frei – Bot füllt auf'}</div></div>`;
+    <div class="pname ${badgeNameClass(displayName(p))}">${nameSpanHtml(displayName(p))}${p.isBot && !p.aiResident?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}${state && state.phase==='lobby' && p.claimed && (!p.isBot || p.aiResident) && p.seat===(state.hostSeat ?? 0)?' <span class="chip">⭐ Gastgeber</span>':''}</div>
+    <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast · ohne EP/Punkte' : (p.isBot && !p.aiResident) ? 'Bot' : (p.ladderPoints ?? 20) + ' Punkte' + (p.league ? ' · ' + p.league.icon + ' ' + p.league.label : '')) : 'frei – Bot füllt auf'}</div></div>`;
 }
 // ---------- Tutorial-Einblendungen ----------
 // Kleine Erklärungen, jede einmal pro Tutorial, wegklickbar.
@@ -5515,7 +5535,7 @@ function scoreTable() {
     <div class="score-scroll"><table class="scores score-table">
     <colgroup><col class="col-player"><col class="col-num"><col class="col-num"><col class="col-num"><col class="col-total"></colgroup>
     <thead><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Runde</th><th>Gesamt</th></tr></thead>
-    <tbody>${rows.map(p=>`<tr><td class="score-player"><span class="score-player-inner">${playerAvatarHtml(p,'small')}<span class="score-name">${esc(displayName(p))}</span>${p.isBot?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</span></td><td>${p.bid??'–'}</td><td>${p.tricks??'–'}</td><td class="${cls(roundPts[p.seat] ?? 0)}">${last?fmt(roundPts[p.seat] ?? 0):'–'}</td><td class="${cls(p.score)}"><b>${p.score}</b></td></tr>`).join('')}</tbody>
+    <tbody>${rows.map(p=>`<tr><td class="score-player"><span class="score-player-inner">${playerAvatarHtml(p,'small')}<span class="score-name">${esc(displayName(p))}</span>${p.isBot && !p.aiResident?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}</span></td><td>${p.bid??'–'}</td><td>${p.tricks??'–'}</td><td class="${cls(roundPts[p.seat] ?? 0)}">${last?fmt(roundPts[p.seat] ?? 0):'–'}</td><td class="${cls(p.score)}"><b>${p.score}</b></td></tr>`).join('')}</tbody>
     </table></div></div>`;
 }
 let diebTarget = null;
@@ -5593,7 +5613,7 @@ function showHistory() {
   const rounds = state.history || [];
   const roundHtml = rounds.length ? rounds.map(h=>`<h4>Runde ${h.round}</h4>
     <table class="scores history-table"><tr><th class="h-name">Spieler</th><th>Ans.</th><th>St.</th><th>Pkt.</th><th>Ges.</th></tr>
-    ${h.rows.map(r=>`<tr><td class="h-name">${esc(displayName(state.players[r.seat] || r))}${r.isBot?' <span class="chip">BOT</span>':(guestChip(r)?' '+guestChip(r):'')}</td><td>${r.bid}</td><td>${r.tricks}</td><td>${r.points>0?'+':''}${r.points}</td><td><b>${r.score}</b></td></tr>`).join('')}</table>`).join('')
+    ${h.rows.map(r=>`<tr><td class="h-name">${esc(displayName(state.players[r.seat] || r))}${r.isBot && !r.aiResident?' <span class="chip">BOT</span>':(guestChip(r)?' '+guestChip(r):'')}</td><td>${r.bid}</td><td>${r.tricks}</td><td>${r.points>0?'+':''}${r.points}</td><td><b>${r.score}</b></td></tr>`).join('')}</table>`).join('')
     : '<div class="hint">Noch keine Runde fertig gespielt.</div>';
   modal(`<h3>📜 Spielverlauf</h3><div class="history-box">${roundHtml}</div>
     <button class="btn" onclick="closeModal()">Schließen</button>`, 'history-modal');

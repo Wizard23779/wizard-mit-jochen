@@ -255,7 +255,7 @@ function mergeWindowChanges(base, from, into) {
   if (!base || !from || !into) return;
   const changed = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
   // Objekt-Sammlungen: neue/geänderte Einträge aus dem Speicher holen.
-  for (const key of ['players', 'countedGames', 'daily', 'friends', 'dms', 'dmRead', 'aiOnline']) {
+  for (const key of ['players', 'countedGames', 'daily', 'friends', 'dms', 'dmRead', 'aiOnline', 'statsDays']) {
     const before = base[key] || {}, current = from[key] || {};
     into[key] = into[key] || {};
     for (const [id, val] of Object.entries(current))
@@ -274,6 +274,21 @@ function mergeWindowChanges(base, from, into) {
   }
   if (Array.isArray(into.visits)) into.visits = into.visits.slice(-R.VISITS_MAX);
   if (Array.isArray(into.chat)) into.chat = into.chat.slice(-R.CHAT_MAX_MESSAGES);
+  // Statistik-Listen per stabiler ID mergen (Sitzungen ändern sich
+  // nachträglich: lastSeen/Zähler – die Fenster-Version ist neuer).
+  for (const [key, idOf, cap] of [['statsSessions', x => x && x.id, R.STATS_SESSIONS_MAX],
+      ['statsGames', x => x && x.tableId, R.STATS_GAMES_MAX]]) {
+    const beforeIds = new Set((base[key] || []).map(idOf).filter(Boolean));
+    into[key] = Array.isArray(into[key]) ? into[key] : [];
+    const pos = new Map(into[key].map((x, i) => [idOf(x), i]));
+    for (const item of Array.isArray(from[key]) ? from[key] : []) {
+      const id = idOf(item);
+      if (!id) continue;
+      if (pos.has(id)) into[key][pos.get(id)] = item; // Fenster-Stand ist neuer
+      else if (!beforeIds.has(id)) { pos.set(id, into[key].length); into[key].push(item); }
+    }
+    if (into[key].length > cap) into[key] = into[key].slice(-cap);
+  }
 }
 async function initDb() {
   if (!rankingDb) { dbReady = true; return false; }
@@ -514,6 +529,36 @@ async function noteAnonVisit(req) {
     return true;
   } catch { return false; }
 }
+// --- Spiel-Statistik: Sitzungen aus dem Presence-Heartbeat ---
+// Quelle und Geräteklasse kommen aus dem User-Agent der Anfrage:
+// Die APK-Hülle meldet sich mit dem Marker „ShadowtrickApp“ im
+// User-Agent (alles andere ist Browser); Handy/Desktop ist nur eine
+// grobe Kategorie. Die Region wird wie beim Besuchs-Protokoll nur
+// beim Sitzungsstart aufgelöst und nachgetragen – keine rohe IP.
+function statsSourceFor(req) {
+  const ua = String((req.headers && req.headers['user-agent']) || '');
+  return /ShadowtrickApp/i.test(ua) ? 'app' : 'browser';
+}
+function statsDeviceFor(req) {
+  const ua = String((req.headers && req.headers['user-agent']) || '');
+  return /Android|webOS|iPhone|iPad|iPod|Mobile/i.test(ua) ? 'handy' : 'desktop';
+}
+function noteStatsSession(req, info) {
+  try {
+    const r = R.statsTouchSession(ranking, {
+      key: info.key, profileId: info.profileId || '', name: info.name || 'Spieler',
+      guest: !!info.guest, source: statsSourceFor(req), device: statsDeviceFor(req),
+    });
+    if (r && r.created) {
+      const id = r.session.id;
+      regionForIp(clientIp(req)).then(region => {
+        if (R.statsPatchSession(ranking, id, { region })) saveRanking();
+      }).catch(() => {});
+      saveRanking();
+    }
+    return r ? r.session : null;
+  } catch { return null; }
+}
 // Verborgene Statistik-Seite: nicht verlinkt, Zugang nur mit dem
 // Schlüssel aus der Umgebungsvariable STATS_KEY (?key=…). Ist kein
 // Schlüssel gesetzt, bleibt die Seite immer gesperrt.
@@ -635,7 +680,63 @@ function recordSeries(t) {
     }
   }
 }
+// --- Spiel-Statistik: Partie je Tisch genau einmal vermerken ---
+// Beim Spielstart werden Zeitpunkt, echte Spieler und eine etwaige
+// KI-Bewohner-Beteiligung auf dem Tisch festgehalten (flüchtige
+// _stats*-Felder). Beim Abschluss (reguläres Ende, Auflösung oder
+// Aufräum-Lauf) entsteht daraus genau ein Eintrag im Store. Reine
+// KI-Partien untereinander laufen nie über Tische und fehlen hier
+// darum vollständig; Dev-/Tutorial-Tische werden nicht gezählt.
+function stampStatsStart(t) {
+  if (!t || t.dev || t.tutorial) return;
+  t._statsStartedAt = Date.now();
+  t._statsHumans = (t.players || []).filter(p => p.claimed && !p.isBot)
+    .map(p => ({ name: p.name || 'Spieler', profileId: p.profileId || '', guest: !!p.isGuest }));
+  const resident = (t.players || []).find(p => p.aiResident);
+  t._statsAi = resident ? (t.aiHost ? 'host' : 'joined') : null;
+}
+function startGameTracked(t, rng) {
+  E.startGame(t, rng);
+  stampStatsStart(t);
+}
+function finalizeStatsGame(t, outcome, abortReason) {
+  if (!t || t.dev || t.tutorial || t._statsRecorded || !t._statsStartedAt) return;
+  if (!t._statsHumans || !t._statsHumans.length) return; // keine echten Spieler → keine Partie
+  t._statsRecorded = true;
+  const now = Date.now();
+  const twists = [];
+  if (t.einfarbig) twists.push('Einfarben-Fluch');
+  if (t.grossmagier) twists.push('Großmagier-Modus');
+  if (t.trumpFirstRound) twists.push('Runde 1 mit Trumpf');
+  if (t.tournament) twists.push('Schatten-Turnier');
+  R.statsRecordGameEntry(ranking, {
+    tableId: t.id, startedAt: t._statsStartedAt, endedAt: now,
+    durationMs: Math.min(Math.max(0, now - t._statsStartedAt), 6 * 3600e3),
+    pack: t.mode, packLabel: t.modeLabel,
+    bidMode: t.bidMode, bidModeLabel: t.bidModeLabel, plusMinus: !!t.plusMinus,
+    twists, playerCount: t.playerCount,
+    humans: t._statsHumans.map(h => h.name),
+    difficulty: t.difficulty, difficultyLabel: t.difficultyLabel,
+    daily: !!t.daily,
+    dailyVariant: t.daily ? (E.dailyVariant(t.dailyDate || berlinDateKey()).key || null) : null,
+    aiResident: t._statsAi || null,
+    outcome, abortReason: abortReason || null,
+    roundsPlayed: outcome === 'finished' ? (t.totalRounds || (t.history || []).length) : (t.history || []).length,
+    totalRounds: t.totalRounds || 0,
+    rematch: !!t._statsIsRematch,
+  });
+  saveRanking();
+}
 function maybeRecordRanking(t) {
+  // Spiel-Statistik zuerst: Das reguläre Spielende wird hier (über
+  // view()/Aktionen) zuverlässig zuerst bemerkt. Ist am Ende kein
+  // Mensch mehr am Tisch (z. B. letzter Spieler per Abstimmung
+  // rausgekickt, Bots haben zu Ende gespielt), zählt die Partie als
+  // abgebrochen statt als beendet.
+  if (t && t.phase === 'gameEnd') {
+    const humansStill = (t.players || []).some(p => p.claimed && !p.isBot);
+    finalizeStatsGame(t, humansStill ? 'finished' : 'aborted', humansStill ? null : 'alle-weg');
+  }
   // Entwickler-Testspiele (Dev-Tool) werden NIE gewertet: keine
   // Rangliste, keine Liga-Punkte, keine EP, keine Erfolge.
   if (t.dev) return null;
@@ -686,6 +787,9 @@ function cloneForRematch(old, requesterSeat, nextSeries) {
     tempo: old.tempo, announce: old.announce, series,
   });
   tables.set(t.id, t); touch(t);
+  // Spiel-Statistik: Revanche am alten Eintrag vermerken, neuen
+  // Tisch als Revanche kennzeichnen (Serien-Fortsetzung zählt nicht).
+  if (!nextSeries) { R.statsMarkRematch(ranking, old.id); t._statsIsRematch = true; saveRanking(); }
   old.rematchId = t.id; old.version++; saveSoon();
   return { tableId:t.id, token:hostToken, seat:0 };
 }
@@ -716,7 +820,10 @@ function createRematchTableMulti(old, yesSeats, nextSeries) {
     seats[s] = { token: tok, seat: joined.seat };
   }
   old.rematchId = t.id; old.version++;
-  E.startGame(t); // Bots füllen auf, Spiel läuft direkt los
+  // Spiel-Statistik: Revanche am alten Eintrag vermerken, neuen
+  // Tisch als Revanche kennzeichnen (Serien-Fortsetzung zählt nicht).
+  if (!nextSeries) { R.statsMarkRematch(ranking, old.id); t._statsIsRematch = true; saveRanking(); }
+  startGameTracked(t); // Bots füllen auf, Spiel läuft direkt los
   touch(t); saveSoon();
   return { tableId: t.id, seats };
 }
@@ -811,11 +918,14 @@ function view(t, seat) {
   maybeRecordRanking(t);
   const v = E.viewFor(t, seat);
   // Level/Ladder kommen aus dem serverseitigen Profil, nicht vom Client.
-  // Gäste und Bots haben kein Level; Bots behalten Titel + BOT-Badge.
+  // Gäste und Füll-Bots haben kein Level; Füll-Bots behalten Titel +
+  // BOT-Badge. KI-Bewohner dagegen rendern optisch exakt wie echte
+  // Profil-Spieler: Level/Punkte/Liga aus ihrem Profil, kein
+  // BOT-Vermerk (intern bleiben sie für die Wertung Bots).
   for (const vp of v.players) {
     const tp = t.players[vp.seat];
     const prof = tp && tp.profileId ? ranking.players[tp.profileId] : null;
-    if (tp && tp.profileId && !vp.isGuest && !vp.isBot) {
+    if (tp && tp.profileId && !vp.isGuest && (!vp.isBot || tp.aiResident)) {
       const progress = R.progressForXp(prof ? prof.xp || 0 : 0);
       vp.xp = progress.xp; vp.level = progress.level;
       vp.ladderPoints = prof && prof.ladder ? prof.ladder.points : R.LADDER_START;
@@ -1133,7 +1243,7 @@ function openGamesList() {
       const occupied = (t.players || []).filter(p => p.claimed).length;
       return { tableId: t.id, hostName: host.name || 'Spieler', hostTitle: host.title || '',
         hostProfileId: host.profileId || '', playerCount: t.playerCount,
-        humans, freeSeats: Math.max(0, t.playerCount - occupied),
+        humans, occupied, freeSeats: Math.max(0, t.playerCount - occupied),
         totalRounds: t.totalRounds, mode: t.mode, modeLabel: t.modeLabel,
         specials: t.specials, deckSize: t.deckSize, difficultyLabel: t.difficultyLabel || '' };
     })
@@ -1444,6 +1554,8 @@ const server = http.createServer(async (req, res) => {
           if (!deviceId) return json(res, 400, { error:'Profil-ID fehlt.' });
           if (!active) return json(res, 200, { ok:true, guest:true, ignored:true, invites:[] });
           notePresence({ sessionId, deviceId, profileId:'' });
+          noteStatsSession(req, { key:'guest:' + deviceId, profileId:'',
+            name: prof.name || 'Gast', guest:true });
           return json(res, 200, { ok:true, guest:true, invites:[] });
         }
         // Anlage-Regel (Epoche 2): Der Heartbeat legt KEIN Profil an.
@@ -1474,6 +1586,10 @@ const server = http.createServer(async (req, res) => {
         // Besuchs-Protokoll: höchstens ein Eintrag pro Tag und Profil
         // (die Funktion prüft das selbst und speichert bei Bedarf).
         if (active && out) await noteProfileVisit(req, prof);
+        // Spiel-Statistik: Sitzung fortschreiben (Quelle/Gerät aus
+        // dem User-Agent; neue Sitzung nach >30 Min. Pause).
+        if (active && out) noteStatsSession(req, { key:'profile:' + prof.profileId,
+          profileId: prof.profileId, name: prof.name, guest:false });
         saveRanking(); return json(res, 200, out);
       }
       // Anonyme Besuche (Seitenaufruf/Start ohne Profil): Der Client
@@ -1482,6 +1598,39 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && parts[1] === 'visit' && parts.length === 2) {
         await noteAnonVisit(req);
         return json(res, 200, { ok: true });
+      }
+      // Verbindungs-Ereignisse des Clients für die Spiel-Statistik:
+      // Verbindungsbalken wurde gezeigt („connbar“) oder der
+      // „Wiederverbinden“-Knopf gedrückt („reconnect“). Zählt auf die
+      // laufende Sitzung des Spielers/Gastes (wird bei Bedarf wie
+      // beim Heartbeat angelegt).
+      if (req.method === 'POST' && parts[1] === 'conn-event' && parts.length === 2) {
+        const b = await readBody(req);
+        const kind = b.kind === 'reconnect' || b.kind === 'connbar' ? b.kind : null;
+        if (!kind) return json(res, 400, { error: 'Unbekanntes Ereignis.' });
+        const prof = E.normalizeProfile(b.profile, b.name);
+        const deviceId = cleanPresenceId(b.deviceId || b.guestId);
+        const key = prof.profileId ? 'profile:' + prof.profileId
+          : (deviceId ? 'guest:' + deviceId : '');
+        if (!key) return json(res, 400, { error: 'Sitzung fehlt.' });
+        noteStatsSession(req, { key, profileId: prof.profileId || '',
+          name: prof.name || 'Gast', guest: !prof.profileId });
+        R.statsNoteConnEvent(ranking, key, kind);
+        saveRanking();
+        return json(res, 200, { ok: true });
+      }
+      // Umfassende Spiel-Statistik als JSON (nur mit STATS_KEY wie
+      // die Besucher-Seite; ohne gesetzten Schlüssel immer 403).
+      // Liefert fertige Aggregate, die Tages-Zähler und die letzten
+      // Roh-Einträge (Sitzungen/Partien) für die Auswertung im Chat.
+      if (req.method === 'GET' && parts[1] === 'stats' && parts.length === 2) {
+        if (!statsKeyOk(url.searchParams.get('key') || ''))
+          return json(res, 403, { error: 'Gesperrt.' });
+        return json(res, 200, { ok: true,
+          aggregates: R.statsAggregates(ranking),
+          history: ranking.statsDays || {},
+          sessions: [...(ranking.statsSessions || [])].slice(-200).reverse(),
+          games: [...(ranking.statsGames || [])].slice(-200).reverse() });
       }
       if (req.method === 'GET' && parts[1] === 'lobby' && parts.length === 2)
         return json(res, 200, lobbyPayload(url.searchParams.get('profileId') || '',
@@ -1661,6 +1810,10 @@ const server = http.createServer(async (req, res) => {
           // Wartefensters bestehen (der Sozial-Takt löst sie dann auf
           // oder startet sie bei einem neuen Beitritt).
           if (!humansLeft && !(t.aiHost && t.phase === 'lobby')) {
+            // Spiel-Statistik: Laufende Partie ohne Menschen ist
+            // abgebrochen; eine noch offene Lobby zählt gar nicht.
+            if (t.phase === 'gameEnd') finalizeStatsGame(t, 'finished');
+            else if (t.phase !== 'lobby') finalizeStatsGame(t, 'aborted', 'aufgeloest');
             clearTimeout(t._timer); t._timer = null; t._timerKind = null;
             tables.delete(t.id); saveSoon();
             return json(res, 200, { left: true, dissolved: true });
@@ -1705,7 +1858,7 @@ const server = http.createServer(async (req, res) => {
             // Einstellungen – direkt ins neue Spiel, kein Menü.
             const made = cloneForRematch(t, seat, b.type === 'nextSeries');
             const nt = tables.get(made.tableId);
-            if (nt && nt.phase === 'lobby') { E.startGame(nt); touch(nt); }
+            if (nt && nt.phase === 'lobby') { startGameTracked(nt); touch(nt); }
             return json(res, 200, { ...view(t, seat), rematch:made });
           }
           // Echte Mitspieler am Tisch: Die müssen die Revanche erst
@@ -1736,7 +1889,7 @@ const server = http.createServer(async (req, res) => {
           throw new Error('Einen Moment – die letzte Karte liegt noch.');
         const trickBefore = t.trick.length;
         switch (b.type) {
-          case 'start': if (seat !== (t.hostSeat ?? 0)) throw new Error('Nur der Gastgeber startet.'); E.startGame(t); break;
+          case 'start': if (seat !== (t.hostSeat ?? 0)) throw new Error('Nur der Gastgeber startet.'); startGameTracked(t); break;
           case 'chooseTrump': E.chooseTrump(t, seat, b.suit); break;
           case 'bid': E.bid(t, seat, b.n); break;
           case 'play': E.playCard(t, seat, b.cardId, b.choice); break;
@@ -1790,7 +1943,13 @@ const server = http.createServer(async (req, res) => {
 // ist und man per Token wieder einsteigen kann. Ist ein Mensch dran,
 // warten die Bots einfach (botStep zieht nur für Bots).
 setInterval(() => { const now = Date.now();
-  for (const [id,t] of tables) if (now - (t.lastSeen||0) > 24*3600e3) { clearTimeout(t._timer); tables.delete(id); saveSoon(); }
+  for (const [id,t] of tables) if (now - (t.lastSeen||0) > 24*3600e3) {
+    // Spiel-Statistik: Nie zu Ende gespielte Partie als abgebrochen
+    // vermerken, bevor der Tisch weggeräumt wird.
+    if (t.phase === 'gameEnd') finalizeStatsGame(t, 'finished');
+    else if (t.phase !== 'lobby') finalizeStatsGame(t, 'aborted', 'verwaist');
+    clearTimeout(t._timer); tables.delete(id); saveSoon();
+  }
 }, 3600e3).unref();
 // Zug-Uhr + Revanche-Abstimmungen: einmal pro Sekunde alle Tische
 // prüfen (Zeit um → Auto-Zug; Abstimmung abgelaufen → Revanche
@@ -1942,7 +2101,7 @@ function aiSocialStep(now = Date.now(), rand = Math.random) {
     if (humans > 0) {
       if (!t.aiHost.startAt) { t.aiHost.startAt = now + aiRandBetween(rand, AI_HOST_START_MS); touch(t); }
       else if (now >= t.aiHost.startAt) {
-        try { E.startGame(t); } catch {}
+        try { startGameTracked(t); } catch {}
         out.started.push(t.id); touch(t);
       }
     } else {

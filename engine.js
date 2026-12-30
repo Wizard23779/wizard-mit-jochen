@@ -914,7 +914,7 @@ function nextTrickOrRoundEnd(t, rng) {
     p.score += pts;
     if (diff === 0) { const st=p.stats||(p.stats={}); st.exactRounds=(st.exactRounds||0)+1;
       st.maxExactBid=Math.max(st.maxExactBid||0,p.bid); if (p.bid===0) st.exactZero=(st.exactZero||0)+1; }
-    return { seat:p.seat, name:p.name, isBot:!!p.isBot, isGuest:!!p.isGuest, bid:p.bid, tricks:p.tricks, points:pts, score:p.score };
+    return { seat:p.seat, name:p.name, isBot:!!p.isBot, isGuest:!!p.isGuest, aiResident:p.aiResident || null, bid:p.bid, tricks:p.tricks, points:pts, score:p.score };
   });
   t.history.push({ round:t.round, rows });
   t.phase = t.round >= t.totalRounds ? 'gameEnd' : 'roundEnd';
@@ -2484,6 +2484,7 @@ function viewFor(t, seat) {
       seat:p.seat, name:p.name, isBot:p.isBot, isGuest:!!p.isGuest, claimed:p.claimed,
       avatar:p.avatar || null, avatarImg:p.avatarImg || '', title:p.title || '', color:p.color || '', cardBack:p.cardBack || 'standard',
       profileId: p.seat===seat ? (p.profileId || null) : null,
+      aiResident: p.aiResident || null,
       // Verdeckt: fremde Ansagen erst nach dem Aufdecken. Geheim: erst am
       // Rundenende. Eigene Ansage sieht man immer.
       bid: knownBid(t, seat, p.seat), bidDone: p.bid !== null, tricks:knownTricks(t, seat, p.seat),
