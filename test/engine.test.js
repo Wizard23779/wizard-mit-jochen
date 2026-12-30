@@ -979,6 +979,83 @@ function scenario(hands, plays, trump='rot') {
   console.log('OK Stichwertung: aufgespielte Farbe/Trumpf/Gaukler-/Magier-Anspiel');
 }
 
+// Magier-Eröffnung (Dennis, Regel-Fix mit Live-Screenshot): Eröffnet ein
+// Magier den Stich, bleibt der GANZE Stich farbfrei – eine danach
+// gespielte Zahlenkarte setzt KEINE Bedienfarbe. Bisher setzte die
+// erste Zahlenkarte nach dem Magier die Farbe fest und zwang die
+// restlichen Spieler zum Bedienen (falsch).
+{
+  function magierTrick(hands, plays, trump = 'blau') {
+    const t = E.createTable({ playerCount: hands.length, hostToken: 'h' });
+    t.phase = 'playing'; t.round = 2; t.trump = trump;
+    t.leader = plays[0][0]; t.current = plays[0][0];
+    t.players.forEach((p, i) => { p.claimed = true; p.bid = 0; p.hand = [...hands[i]]; });
+    return t;
+  }
+  // (i) Magier eröffnet, Rot 8 fällt danach: Spieler mit Rot auf der
+  // Hand darf trotzdem eine fremde Farbe spielen (kein Bedienzwang).
+  const t1 = magierTrick(
+    [['rot-zauberer'], ['rot-08', 'gruen-05'], ['rot-03', 'gelb-13']],
+    [[0, 'rot-zauberer']]);
+  E.playCard(t1, 0, 'rot-zauberer', null, rng(3));
+  E.playCard(t1, 1, 'rot-08', null, rng(3));
+  assert.deepStrictEqual(E.legalCards(t1, 2).sort(), ['gelb-13', 'rot-03'],
+    'Magier-Eröffnung: Rot im Stich erzeugt keinen Bedienzwang');
+  E.playCard(t1, 2, 'gelb-13', null, rng(3)); // fremde Farbe ist legal
+  E.finishTrick(t1);
+  assert.strictEqual(t1.lastTrick.winner, 0, 'Magier-Eröffnung: erster Magier gewinnt weiterhin');
+
+  // (ii) Doppelgänger als Magier eröffnet: derselbe farbfreie Stich.
+  const t2 = magierTrick(
+    [['sonder-gestaltenwandler'], ['rot-08', 'gruen-05'], ['rot-03', 'gelb-13']],
+    [[0, 'sonder-gestaltenwandler']]);
+  E.playCard(t2, 0, 'sonder-gestaltenwandler', 'zauberer', rng(3));
+  E.playCard(t2, 1, 'rot-08', null, rng(3));
+  assert.deepStrictEqual(E.legalCards(t2, 2).sort(), ['gelb-13', 'rot-03'],
+    'Doppelgänger als Magier eröffnet: kein Bedienzwang');
+  E.playCard(t2, 2, 'gelb-13', null, rng(3));
+  E.finishTrick(t2);
+  assert.strictEqual(t2.lastTrick.winner, 0, 'Doppelgänger-Magier gewinnt als erster Magier');
+
+  // (iii) Gegenprobe Gaukler: Eröffnet ein Gaukler (oder Doppelgänger
+  // als Gaukler), setzt die nächste Zahlenkarte weiterhin die Farbe.
+  const t3 = magierTrick(
+    [['sonder-gestaltenwandler'], ['rot-08', 'gruen-05'], ['rot-03', 'gelb-13']],
+    [[0, 'sonder-gestaltenwandler']]);
+  E.playCard(t3, 0, 'sonder-gestaltenwandler', 'narr', rng(3));
+  E.playCard(t3, 1, 'rot-08', null, rng(3));
+  assert.deepStrictEqual(E.legalCards(t3, 2), ['rot-03'],
+    'Gaukler-Eröffnung: Rot bleibt Bedienfarbe (Gegenprobe)');
+
+  // Magier, der NICHT eröffnet, ändert nichts: Rot angespielt, Magier
+  // dazwischen – der Folgespieler muss weiter Rot bedienen.
+  const t4 = magierTrick(
+    [['rot-08', 'gruen-05'], ['blau-zauberer'], ['rot-03', 'gelb-13']],
+    [[0, 'rot-08']]);
+  E.playCard(t4, 0, 'rot-08', null, rng(3));
+  E.playCard(t4, 1, 'blau-zauberer', null, rng(3));
+  assert.deepStrictEqual(E.legalCards(t4, 2), ['rot-03'],
+    'Magier im Stich (nicht Eröffnung): Bedienzwang bleibt');
+
+  // (iv) Bots aller Stufen ziehen im Magier-Stich fehlerfrei und
+  // dürfen die fremde Farbe auch wirklich spielen (volle legale Liste).
+  for (const difficulty of ['lehrling', 'schatten', 'bannkreis', 'erzmagier']) {
+    const bt = E.createTable({ playerCount: 3, hostToken: 'h', difficulty });
+    bt.phase = 'playing'; bt.round = 2; bt.trump = 'blau'; bt.leader = 0; bt.current = 0;
+    bt.players.forEach((p, i) => { p.claimed = true; p.isBot = true; p.bid = 1;
+      p.hand = [['rot-zauberer'], ['rot-08', 'gruen-05'], ['rot-03', 'gelb-13', 'blau-02']][i]; });
+    E.playCard(bt, 0, 'rot-zauberer', null, rng(11));
+    E.playCard(bt, 1, 'rot-08', null, rng(11));
+    bt.current = 2;
+    assert.ok(E.legalCards(bt, 2).includes('gelb-13'),
+      difficulty + ': Bot darf nach Magier-Eröffnung fremde Farbe spielen');
+    E.botStep(bt, rng(11));
+    assert.strictEqual(bt.players[2].hand.length, 2,
+      difficulty + ': Bot zieht im Magier-Stich ohne Fehler');
+  }
+  console.log('OK Magier-Eröffnung: ganzer Stich farbfrei (auch Doppelgänger), Gaukler-Gegenprobe, Bots');
+}
+
 
 // Letzter Stich bleibt über den Rundenwechsel sichtbar (Dennis: zu Beginn
 // der nächsten Runde nicht „Noch kein Stich gespielt“, sondern Vorrunden-Stich).

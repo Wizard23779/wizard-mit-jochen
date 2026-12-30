@@ -187,31 +187,89 @@ function blankPlayer(seat) {
     isBot: false, claimed: false, token: null, tokens: [],
     hand: [], bid: null, tricks: 0, score: 0, newCardId: null };
 }
+// --- Tages-Challenge: rotierende Varianten (Dennis) ---
+// Statt jeden Tag dieselbe feste Konfiguration (4 Spieler, Großes
+// Ritual, 8 Runden, Aufsteiger) rotiert die Challenge deterministisch
+// nach dem Berlin-Datum durch diesen Pool: Paket, Spielerzahl, Runden,
+// Bot-Stärke und gelegentlich ein Modus-Twist wechseln täglich –
+// gleicher Tag = gleiche Variante für alle Spieler (Seed aus Datum).
+const DAILY_VARIANTS = [
+  { key:'klassik', title:'Der Klassiker', mode:'dennis', playerCount:4, totalRounds:8, difficulty:'schatten' },
+  { key:'grunddeck', title:'Grunddeck pur', mode:'basis', playerCount:4, totalRounds:10, difficulty:'schatten' },
+  { key:'pakt-zu-dritt', title:'Schattenpakt zu dritt', mode:'jubilaeum', playerCount:3, totalRounds:12, difficulty:'bannkreis' },
+  { key:'ritual-zu-sechst', title:'Großes Ritual zu sechst', mode:'dennis', playerCount:6, totalRounds:10, difficulty:'schatten' },
+  { key:'einfarben', title:'Einfarben-Fluch', mode:'dennis', playerCount:4, totalRounds:8, difficulty:'schatten', einfarbig:true },
+  { key:'grossmagier', title:'Großmagier-Runde', mode:'dennis', playerCount:5, totalRounds:8, difficulty:'bannkreis', grossmagier:true },
+  { key:'nebel', title:'Im Nebel angesagt', mode:'jubilaeum', playerCount:4, totalRounds:8, difficulty:'schatten', bidMode:'verdeckt' },
+  { key:'schweigen', title:'Schweigegelübde', mode:'dennis', playerCount:4, totalRounds:10, difficulty:'bannkreis', bidMode:'geheim' },
+  { key:'turnier', title:'Schatten-Turnier', mode:'basis', playerCount:4, rounds:'turnier', difficulty:'schatten' },
+  { key:'trumpfstart', title:'Trumpf von Anfang an', mode:'dennis', playerCount:5, totalRounds:10, difficulty:'schatten', trumpFirstRound:true },
+  { key:'mischung', title:'Wilde Mischung', mode:'custom', specials:['drache','fee','bombe','dieb','farbwechsel'], playerCount:4, totalRounds:8, difficulty:'lehrling' },
+  { key:'kurz', title:'Kurz & knackig', mode:'dennis', playerCount:3, totalRounds:5, difficulty:'bannkreis' },
+];
+function dailyVariant(dateKey) {
+  const idx = seedFromString('shadowtrick-daily-' + String(dateKey || '')) % DAILY_VARIANTS.length;
+  const v = DAILY_VARIANTS[idx];
+  const mode = normalizeMode(v);
+  const diff = normalizeDifficulty(v);
+  const bid = normalizeBidMode(v);
+  const twists = [];
+  if (v.einfarbig) twists.push('Einfarben-Fluch');
+  if (v.grossmagier) twists.push('Großmagier-Modus');
+  if (v.trumpFirstRound) twists.push('Runde 1 mit Trumpf');
+  if (v.rounds === 'turnier') twists.push('Schatten-Turnier-Leiter');
+  const parts = [mode.modeLabel, `${v.playerCount} Spieler`,
+    v.rounds === 'turnier' ? 'Turnier-Leiter' : `${v.totalRounds} Runden`,
+    `${diff.difficultyLabel}-Bots`];
+  if (bid.bidMode !== 'offen') parts.push(bid.bidModeLabel);
+  parts.push(...twists);
+  return { index: idx, key: v.key, title: v.title,
+    mode: v.mode, specials: mode.specials, modeLabel: mode.modeLabel,
+    playerCount: v.playerCount,
+    totalRounds: v.rounds === 'turnier' ? null : v.totalRounds,
+    rounds: v.rounds || null,
+    difficulty: diff.difficulty, difficultyLabel: diff.difficultyLabel,
+    bidMode: bid.bidMode, bidModeLabel: bid.bidModeLabel,
+    einfarbig: !!v.einfarbig, grossmagier: !!v.grossmagier,
+    trumpFirstRound: !!v.trumpFirstRound, twists,
+    description: parts.join(' · ') };
+}
 function createTable(opts = {}) {
   const tutorial = opts.tutorial === true;
   const daily = opts.daily === true;
-  const playerCount = (tutorial || daily) ? 4 : Math.min(6, Math.max(3, opts.playerCount || 4));
+  // Tages-Challenge: Die Tages-Variante (dailySpec vom Server, siehe
+  // dailyVariant) bestimmt Spielerzahl, Stärke, Runden und Twists.
+  // Ohne dailySpec gilt die alte feste Konfiguration (4/8/Aufsteiger).
+  const ds = daily && opts.dailySpec && typeof opts.dailySpec === 'object' ? opts.dailySpec : null;
+  const playerCount = tutorial ? 4
+    : daily ? Math.min(6, Math.max(3, (ds && ds.playerCount) || 4))
+    : Math.min(6, Math.max(3, opts.playerCount || 4));
   const { mode, modeLabel, specials, deckSize } = normalizeMode(opts);
   const { bidMode, bidModeLabel, plusMinus } = normalizeBidMode(opts);
-  const { difficulty, difficultyLabel } = normalizeDifficulty(tutorial ? { difficulty:'lehrling' } : daily ? { difficulty:'schatten' } : opts);
+  const { difficulty, difficultyLabel } = normalizeDifficulty(tutorial ? { difficulty:'lehrling' } : daily ? { difficulty: ds && DIFFICULTIES[ds.difficulty] ? ds.difficulty : 'schatten' } : opts);
   const { tempo, tempoFactor, announce, announceFactor } = normalizePaceOptions(opts);
   // Runden (Dennis): Standard nach Spielerzahl (3:20, 4:15, 5:12, 6:10),
   // schnell 5/8, Schatten-Turnier 10 Runden mit höherer Kartenzahl.
   // Nie mehr, als das Deck hergibt.
   const fullRounds = Math.floor(deckSize / playerCount);
   const standardRounds = Math.min({3:20,4:15,5:12,6:10}[playerCount] || fullRounds, fullRounds);
-  const tournament = opts.rounds === 'turnier' || opts.tournament === true;
-  const wanted = tutorial ? 3 : daily ? 8 : tournament ? 10 : (Number.isInteger(opts.totalRounds) ? opts.totalRounds : [5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
+  const tournament = opts.rounds === 'turnier' || opts.tournament === true || !!(ds && ds.rounds === 'turnier');
+  const wanted = tutorial ? 3 : daily ? (tournament ? 10 : (ds && Number.isInteger(ds.totalRounds) ? ds.totalRounds : 8)) : tournament ? 10 : (Number.isInteger(opts.totalRounds) ? opts.totalRounds : [5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
   const totalRounds = Math.min(wanted, fullRounds);
   // Schatten-Turnier: 2,3,…,11 Karten; wenn das Deck zu sechst nicht reicht
   // (Basis 60), Staffel 1,…,10.
   const tournamentStart = tournament ? Math.max(1, Math.min(2, fullRounds - 9)) : 1;
-  const einfarbig = opts.einfarbig === true;       // Einfarben-Fluch
-  const grossmagier = opts.grossmagier === true;   // Großmagier-Modus
+  // Twists (Einfarben-Fluch/Großmagier) kommen bei der Tages-Challenge
+  // nur aus der Tages-Variante, sonst aus den Erstell-Optionen.
+  const einfarbig = daily ? !!(ds && ds.einfarbig) : opts.einfarbig === true;
+  const grossmagier = daily ? !!(ds && ds.grossmagier) : opts.grossmagier === true;
   // Option „Runde 1 mit Trumpf“: Runde 1 läuft wie jede andere Runde
-  // (Trumpfkarte aufgedeckt, eigene Karte sichtbar). Tutorial und
-  // Tages-Challenge bleiben immer beim Standard (verdeckte Karte).
-  const trumpFirstRound = opts.trumpFirstRound === true && !tutorial && !daily;
+  // (Trumpfkarte aufgedeckt, eigene Karte sichtbar). Tutorial bleibt
+  // immer beim Standard (verdeckte Karte); bei der Tages-Challenge
+  // entscheidet die Tages-Variante (Twist „Runde 1 mit Trumpf“).
+  const trumpFirstRound = tutorial ? false
+    : daily ? !!(ds && ds.trumpFirstRound)
+    : opts.trumpFirstRound === true;
   const t = {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
     playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, trumpFirstRound, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, dev: opts.dev === true, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
@@ -487,7 +545,21 @@ function bid(t, seat, n) {
 }
 // --- Stichlogik ---
 function ledSuit(t) {
-  for (const play of (t.trick || [])) {
+  const plays = t.trick || [];
+  // Dennis-Regel: Eröffnet ein MAGIER den Stich (auch ein Doppelgänger,
+  // der als Magier gespielt wird), bleibt der ganze Stich farbfrei –
+  // keine danach gespielte Zahlenkarte setzt eine Bedienfarbe und
+  // niemand muss bedienen. (Ein Gaukler als erste Karte ist dagegen
+  // KEINE Ausnahme: Da bestimmt weiter die nächste Zahlenkarte die
+  // Farbe. Ein Magier, der nicht eröffnet, ändert nichts.)
+  const first = plays[0];
+  if (first) {
+    const fc = CARDS[first.cardId];
+    if (fc && (fc.kind === 'zauberer'
+      || (fc.special === 'gestaltenwandler' && first.choice === 'zauberer')))
+      return null;
+  }
+  for (const play of plays) {
     const c = CARDS[play.cardId];
     // Riss/Nebel sind farblos: Sie setzen keine Farbe und löschen eine
     // schon angespielte Farbe NICHT (Dennis-Regel): Gelb angespielt →
@@ -2424,5 +2496,6 @@ function viewFor(t, seat) {
   };
 }
 module.exports = { BOT_PROFILES, BOT_NAMES, pickBotProfiles, AVATARS, PROFILE_TITLES, PROFILE_COLORS, CARD_BACKS, EMOTES, sendEmote, seedFromString, tableRng, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, knownTricks, buildDeck, normalizeMode, CARDS, cardLabel, createTable, updateLobbySettings, joinTable, startGame, nextRound,
+  DAILY_VARIANTS, dailyVariant,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
   jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY, leaveTable };

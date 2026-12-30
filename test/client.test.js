@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v110'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=110') && swJs.includes('/style.css?v=110'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v111'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=111') && swJs.includes('/style.css?v=111'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -869,6 +869,17 @@ console.log('OK Client: Private Nachrichten an Freunde');
   // 6) Bannkreis mit eigener Farbwahl und normale Karten: keine Ableitung
   assert.strictEqual(dctx.info({ seat: 0, cardId: 'sonder-bannkreis', choice: 'rot' }, [], null, false), null, 'Bannkreis-Wahl bleibt eigenes Badge');
   assert.strictEqual(dctx.info({ seat: 0, cardId: 'rot-05', choice: null }, [], null, false), null, 'Zahlenkarte ohne Ableitung');
+  // 7) Magier eröffnet (Dennis-Regel, Engine-Spiegelung): Der Stich ist
+  // farbfrei – ein Dieb danach bleibt farblos, auch wenn schon eine
+  // Zahlenkarte im Stich liegt (sie setzt KEINE Bedienfarbe).
+  const trick7 = [{ seat: 0, cardId: 'rot-zauberer', choice: null },
+    { seat: 1, cardId: 'rot-05', choice: null }, { seat: 2, cardId: 'sonder-dieb', choice: null }];
+  info = dctx.info(trick7[2], trick7, null, false);
+  assert.ok(info && info.suit === null, 'Magier-Eröffnung: Dieb bleibt farblos trotz Zahlenkarte im Stich');
+  const trick8 = [{ seat: 0, cardId: 'sonder-gestaltenwandler', choice: 'zauberer' },
+    { seat: 1, cardId: 'rot-05', choice: null }, { seat: 2, cardId: 'sonder-dieb', choice: null }];
+  info = dctx.info(trick8[2], trick8, null, false);
+  assert.ok(info && info.suit === null, 'Doppelgänger als Magier eröffnet: Stich bleibt farbfrei');
   // Verdrahtung in Tischkarte, letztem Stich und Zoom (der Verlauf zeigt
   // seit Dennis' Korrektur keine Stich-Karten mehr – keine Verdrahtung dort).
   for (const marker of ['derivedSuitBadge(play, state.trick, state.trump, state.einfarbig)',

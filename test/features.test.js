@@ -14,6 +14,47 @@ function dailyHands(seed) {
 assert.deepStrictEqual(dailyHands('shadowtrick-daily-2026-12-28'), dailyHands('shadowtrick-daily-2026-12-28'));
 assert.strictEqual(dailyHands('x').rounds, 8);
 
+// Tages-Challenge-Varianten (Dennis): Rotation nach Datum – gleicher
+// Tag = gleiche Variante für alle, verschiedene Tage = Abwechslung.
+{
+  const v1 = E.dailyVariant('2027-03-05');
+  assert.deepStrictEqual(E.dailyVariant('2027-03-05'), v1, 'gleicher Tag = gleiche Variante');
+  assert.ok(v1.title && v1.description.includes(v1.modeLabel), 'Variante hat Titel + Beschreibung');
+  assert.ok(v1.description.includes(`${v1.playerCount} Spieler`), 'Beschreibung nennt Spielerzahl');
+  // Über einen Monat müssen mehrere verschiedene Varianten drankommen.
+  const keys = new Set();
+  for (let d = 1; d <= 31; d++) keys.add(E.dailyVariant(`2027-03-${String(d).padStart(2, '0')}`).key);
+  assert.ok(keys.size >= 6, 'Rotation bringt Abwechslung über den Monat: ' + keys.size + ' Varianten');
+  // Zwei konkrete, verschiedene Tage mit verschiedener Variante finden.
+  let pair = null;
+  for (let d = 1; d < 31 && !pair; d++) {
+    const a = E.dailyVariant(`2027-03-${String(d).padStart(2, '0')}`);
+    const b = E.dailyVariant(`2027-03-${String(d + 1).padStart(2, '0')}`);
+    if (a.key !== b.key) pair = [a, b];
+  }
+  assert.ok(pair, 'zwei verschiedene Tage liefern verschiedene Varianten');
+  // Jede Variante lässt sich als Daily-Tisch anlegen und stimmt mit
+  // ihrer Beschreibung überein (Spielerzahl, Runden, Stärke, Twists).
+  for (const key of keys) {
+    const v = [...Array(31)].map((_, i) => E.dailyVariant(`2027-03-${String(i + 1).padStart(2, '0')}`)).find(x => x.key === key);
+    const t = E.createTable({ daily: true, dailyDate: '2027-03-05', dailySpec: v, mode: v.mode, specials: v.specials, bidMode: v.bidMode, seed: 's', profile: { id: 'p1', name: 'Dennis' } });
+    assert.strictEqual(t.mode, v.mode, key + ': Paket');
+    assert.strictEqual(t.bidMode, v.bidMode, key + ': Ansage-Modus');
+    assert.strictEqual(t.playerCount, v.playerCount, key + ': Spielerzahl');
+    assert.strictEqual(t.difficulty, v.difficulty, key + ': Bot-Stärke');
+    assert.strictEqual(t.einfarbig, v.einfarbig, key + ': Einfarben-Fluch');
+    assert.strictEqual(t.grossmagier, v.grossmagier, key + ': Großmagier-Modus');
+    assert.strictEqual(t.trumpFirstRound, v.trumpFirstRound, key + ': Runde 1 mit Trumpf');
+    if (v.rounds === 'turnier') assert.strictEqual(t.tournament, true, key + ': Turnier-Leiter');
+    else assert.strictEqual(t.totalRounds, v.totalRounds, key + ': Runden');
+  }
+  // Ohne dailySpec bleibt die alte feste Konfiguration (4/8/Aufsteiger).
+  const fix = E.createTable({ daily: true, dailyDate: '2027-03-05', profile: { id: 'p1', name: 'Dennis' } });
+  assert.strictEqual(fix.playerCount, 4); assert.strictEqual(fix.totalRounds, 8);
+  assert.strictEqual(fix.difficulty, 'schatten');
+  console.log('OK Tages-Challenge: Varianten rotieren datums-deterministisch, Beschreibung passt zum Tisch');
+}
+
 // Emotes + Spam-Schutz
 {
   const t = E.createTable({ profile:{id:'p1',name:'Dennis'} });

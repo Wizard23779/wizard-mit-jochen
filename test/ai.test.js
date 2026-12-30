@@ -40,21 +40,50 @@ function mulberry32(seed) {
   for (const p of residents) {
     assert.strictEqual(p.ai, true, 'KI-Profil ist als ai markiert: ' + p.id);
     assert.ok(!fantasyNames.has(p.name), 'kein Fantasy-Name aus dem Bot-Pool: ' + p.name);
-    assert.ok(/^[A-ZÄÖÜ][a-zäöü]+ [A-Z]\.$/.test(p.name),
-      'normaler Name mit Nachnamen-Anfangsbuchstabe: ' + p.name);
+    assert.ok(/^[A-ZÄÖÜ][a-zäöü]+$/.test(p.name),
+      'reiner Vorname ohne Nachnamen-Anfangsbuchstabe: ' + p.name);
     assert.ok(E.AVATARS.includes(p.avatar), 'normales Profil-Avatar: ' + p.avatar);
     assert.ok(p.id.startsWith('ai-'), 'stabile KI-ID: ' + p.id);
     assert.deepStrictEqual(p.categories, {}, 'KI startet ohne Menschen-Kategorien');
     assert.strictEqual(p.ladder.games, 0, 'KI startet ohne Liga-Spiele');
   }
   const names = residents.map(p => p.name);
-  for (const n of ['Leon K.', 'Mia S.', 'Emma L.', 'Finn B.', 'Jonas W.', 'Lea H.', 'Marie P.'])
+  for (const n of ['Leon', 'Lukas', 'Mia', 'Emma', 'Finn', 'Hanna', 'Jonas', 'Lea', 'Tim', 'Laura', 'Max', 'Sophie', 'Elias', 'Marie'])
     assert.ok(names.includes(n), 'junger Normalname vorhanden: ' + n);
   // Nach einem Komplett-Reset (frischer Store) entstehen sie neu.
   const fresh = R.emptyStore();
   R.seedAiResidents(fresh);
   assert.strictEqual(R.aiProfiles(fresh).length, 14, 'nach Reset neu geseedet');
   console.log('OK KI-Welt: Seeden, normale junge Namen, ai-Markierung, Reset-Neuanlage');
+}
+
+// --- Umbenennung: Live-Bestand mit alten Namen („Leon K.“) wird über
+// die stabile KI-ID auf reine Vornamen umbenannt, Stats bleiben ---
+{
+  const store = R.emptyStore();
+  R.seedAiResidents(store);
+  // Live-Altbestand simulieren: Namen auf die alte Form mit
+  // Nachnamen-Anfangsbuchstabe zurücksetzen und Fortschritt anlegen.
+  const altNamen = { 'ai-leon-k': 'Leon K.', 'ai-lukas-m': 'Lukas M.', 'ai-mia-s': 'Mia S.',
+    'ai-emma-l': 'Emma L.', 'ai-finn-b': 'Finn B.', 'ai-hanna-r': 'Hanna R.',
+    'ai-jonas-w': 'Jonas W.', 'ai-lea-h': 'Lea H.', 'ai-tim-g': 'Tim G.',
+    'ai-laura-n': 'Laura N.', 'ai-max-f': 'Max F.', 'ai-sophie-a': 'Sophie A.',
+    'ai-elias-d': 'Elias D.', 'ai-marie-p': 'Marie P.' };
+  for (const p of R.aiProfiles(store)) p.name = altNamen[p.id];
+  const leon = store.players['ai-leon-k'];
+  leon.xp = 250;
+  leon.aiStats.games = 7; leon.aiStats.wins = 3; leon.aiStats.points = 180;
+  const created = R.seedAiResidents(store);
+  assert.strictEqual(created, 0, 'Umbenennung legt keine neuen Profile an');
+  assert.strictEqual(R.aiProfiles(store).length, 14, 'weiterhin genau 14 KI-Profile (keine Duplikate)');
+  for (const p of R.aiProfiles(store))
+    assert.ok(/^[A-ZÄÖÜ][a-zäöü]+$/.test(p.name), 'nach Seed reiner Vorname: ' + p.name);
+  assert.strictEqual(store.players['ai-leon-k'].name, 'Leon', 'Bestand wurde umbenannt');
+  assert.strictEqual(store.players['ai-leon-k'].xp, 250, 'EP bleibt bei Umbenennung erhalten');
+  assert.strictEqual(store.players['ai-leon-k'].aiStats.games, 7, 'KI-Spiele bleiben erhalten');
+  assert.strictEqual(store.players['ai-leon-k'].aiStats.wins, 3, 'KI-Siege bleiben erhalten');
+  assert.strictEqual(store.players['ai-marie-p'].name, 'Marie', 'auch letzter Bestand umbenannt');
+  console.log('OK KI-Welt: Umbenennung des Bestands über stabile IDs, Statistiken bleiben');
 }
 
 // --- Online-Simulation: plausibler Wechsel im Band 2–8 ---
@@ -177,6 +206,81 @@ function mulberry32(seed) {
     assert.ok(aiInList.filter(p => p.online).length === onlineCount, 'Online-Status in der Liste stimmt');
     assert.ok((data.onlinePeople || []).some(p => p.ai), 'KI-Bewohner in „Gerade online“');
     console.log('OK KI-Welt: Lobby-Online-Anzeige inklusive KI-Bewohner');
+
+    // --- KI-Lobbys: Bewohner als Gastgeber + Beitritte (Dennis) ---
+    const post = async (p, b) => { const r = await fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); return { status: r.status, data: await r.json() }; };
+    const zero = () => 0; // deterministisch: kleinste Zufallswerte
+    const now0 = Date.now();
+    // Ein Bewohner eröffnet eine offene Lobby (sichtbar wie eine Menschen-Lobby).
+    const step1 = server._aiSocialStep(zero, now0);
+    assert.ok(step1.hosted, 'KI-Lobby wurde eröffnet');
+    const aiLobby = server._tables.get(step1.hosted);
+    assert.ok(aiLobby && aiLobby.aiHost && aiLobby.phase === 'lobby', 'KI-Lobby wartet offen');
+    const hostSeat = aiLobby.players[0];
+    assert.ok(hostSeat.aiResident && hostSeat.isBot && hostSeat.claimed, 'Bewohner sitzt als Gastgeber');
+    assert.strictEqual(hostSeat.name, ranking.players[hostSeat.aiResident].name, 'Gastgeber-Name = Bewohner-Profil');
+    assert.ok(server._openGames().some(g => g.tableId === aiLobby.id && g.hostName === hostSeat.name),
+      'KI-Lobby steht in der offenen Liste');
+    // Immer nur eine KI-Lobby gleichzeitig.
+    server._aiSocialStep(zero, now0 + 1000);
+    assert.strictEqual([...server._tables.values()].filter(t => t.aiHost && t.phase === 'lobby').length, 1,
+      'nur eine KI-Lobby gleichzeitig');
+    // Ohne Beitritt löst sie sich nach dem Wartefenster auf (rand 0 → 3 Min).
+    const step2 = server._aiSocialStep(zero, now0 + 3 * 60e3 + 1000);
+    assert.ok(step2.dissolved.includes(aiLobby.id), 'KI-Lobby löst sich ohne Beitritt auf');
+    assert.ok(!server._tables.has(aiLobby.id), 'KI-Lobby ist nach dem Fenster weg');
+
+    // Neue Lobby: Mensch tritt bei → der Bewohner startet selbst.
+    const now1 = now0 + 10 * 60e3;
+    const step3 = server._aiSocialStep(zero, now1);
+    assert.ok(step3.hosted, 'zweite KI-Lobby eröffnet');
+    const aiLobby2 = server._tables.get(step3.hosted);
+    const humanProf = { id: 'ki-gast-1', name: 'Gastmensch', avatar: 'rot-zauberer', title: 'Schattenwanderer', color: '#e6c877', cardBack: 'standard' };
+    await post('/api/profile', { create: true, profile: humanProf });
+    const joined = await post(`/api/tables/${aiLobby2.id}/join`, { name: 'Gastmensch', profile: humanProf });
+    assert.strictEqual(joined.status, 200, 'Mensch kann der KI-Lobby beitreten');
+    server._aiSocialStep(zero, now1 + 1000); // setzt nur die Start-Verzögerung (rand 0 → 10 s)
+    assert.strictEqual(aiLobby2.phase, 'lobby', 'Spiel startet nicht sofort beim Beitritt');
+    const step4 = server._aiSocialStep(zero, now1 + 1000 + 10e3 + 1);
+    assert.ok(step4.started.includes(aiLobby2.id), 'KI-Gastgeber startet das Spiel von selbst');
+    assert.notStrictEqual(aiLobby2.phase, 'lobby', 'Spiel läuft nach dem KI-Start');
+    const resSeat = aiLobby2.players.find(p => p.aiResident);
+    assert.ok(resSeat && resSeat.isBot && resSeat.name === ranking.players[resSeat.aiResident].name,
+      'Bewohner spielt mit seiner Identität am Tisch');
+    const resProf = ranking.players[resSeat.aiResident];
+    assert.strictEqual(resProf.ladder.games, 0, 'Bewohner ohne Liga-Spiele');
+    assert.deepStrictEqual(resProf.categories, {}, 'Bewohner ohne Menschen-Kategorien');
+    assert.ok(!Object.values(ranking.daily || {}).some(d => d[resSeat.aiResident]),
+      'kein Tages-Eintrag für den Bewohner');
+    assert.ok(R.categoryOf(aiLobby2).startsWith('bots-'),
+      'Partie zählt für den Menschen als Bot-Partie: ' + R.categoryOf(aiLobby2));
+    console.log('OK KI-Welt: Bewohner-Lobby öffnet, wartet, startet bei Beitritt, löst sich sonst auf');
+
+    // Beitritte: Bewohner treten echten offenen Lobbys verzögert bei (max. 2).
+    const hostProf2 = { id: 'ki-gast-2', name: 'EchterGastgeber', avatar: 'blau-zauberer', title: 'Schattenwanderer', color: '#7a9cc6', cardBack: 'standard' };
+    await post('/api/profile', { create: true, profile: hostProf2 });
+    const created = await post('/api/tables', { name: 'EchterGastgeber', profile: hostProf2, playerCount: 5, rounds: 5, mode: 'basis' });
+    assert.strictEqual(created.status, 200, 'echte Lobby erstellt');
+    const humanLobby = server._tables.get(created.data.tableId);
+    const now2 = Date.now();
+    server._aiSocialStep(zero, now2); // plant den Beitritt (rand 0 → +20 s)
+    assert.strictEqual(humanLobby.players.filter(p => p.aiResident).length, 0, 'kein sofortiger Beitritt');
+    server._aiSocialStep(zero, now2 + 19e3);
+    assert.strictEqual(humanLobby.players.filter(p => p.aiResident).length, 0, 'Beitritt erst nach der Verzögerung');
+    const stepJ = server._aiSocialStep(zero, now2 + 21e3);
+    assert.strictEqual(stepJ.joined.filter(j => j.tableId === humanLobby.id).length, 1, 'Bewohner tritt verzögert bei');
+    const joinedSeat = humanLobby.players.find(p => p.aiResident);
+    assert.ok(joinedSeat.isBot && joinedSeat.name === ranking.players[joinedSeat.aiResident].name,
+      'Bewohner sitzt mit seiner Identität in der echten Lobby');
+    server._aiSocialStep(zero, now2 + 21e3 + 31e3);
+    assert.strictEqual(humanLobby.players.filter(p => p.aiResident).length, 2, 'zweiter Bewohner tritt später bei');
+    server._aiSocialStep(zero, now2 + 21e3 + 200e3);
+    assert.strictEqual(humanLobby.players.filter(p => p.aiResident).length, 2, 'höchstens 2 Bewohner je Lobby');
+    const started = await post(`/api/tables/${humanLobby.id}/action`, { token: created.data.token, type: 'start' });
+    assert.strictEqual(started.status, 200, 'Gastgeber startet mit Bewohnern am Tisch');
+    assert.notStrictEqual(humanLobby.phase, 'lobby', 'Spiel mit Bewohnern läuft');
+    assert.ok(R.categoryOf(humanLobby).startsWith('bots-'), 'auch hier Bot-Partie für den Menschen');
+    console.log('OK KI-Welt: Bewohner treten echten Lobbys verzögert bei (max. 2), Spielstart funktioniert');
   } finally {
     server.close();
   }

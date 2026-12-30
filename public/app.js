@@ -204,7 +204,18 @@ function choiceSuffix(play) {
 // welche Farbe die Karte gerade zählt (Dennis-Befund: Dieb ausgespielt,
 // keine Farbe erkennbar).
 function ledSuitOf(plays, trump, einfarbig) {
-  for (const play of (plays || [])) {
+  const all = plays || [];
+  // Dennis-Regel wie in der Engine: Eröffnet ein Magier den Stich
+  // (auch Doppelgänger als Magier), bleibt der Stich farbfrei – keine
+  // Zahlenkarte danach setzt eine Bedienfarbe.
+  const first = all[0];
+  if (first) {
+    const fc = CARDS[first.cardId];
+    if (fc && (fc.kind === 'zauberer'
+      || (fc.special === 'gestaltenwandler' && first.choice === 'zauberer')))
+      return null;
+  }
+  for (const play of all) {
     const c = CARDS[play.cardId];
     if (!c) continue;
     // Riss/Nebel sind farblos (Dennis-Regel wie in der Engine): Eine
@@ -3371,7 +3382,8 @@ async function achievementsMenu() {
 async function dailyMenu() {
   const prof = getProfile();
   menuShell('📅 Tägliche Herausforderung', `
-    <p>Jeden Tag dasselbe Spiel für alle: 4 Spieler, Das Große Ritual, 8 Runden, Aufsteiger-Bots, gleiche Kartenverteilung (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung). Es gibt jeden Tag genau eine neue Herausforderung – die vom Vortag verfällt, Nachholen geht nicht.</p>
+    <p>Jeden Tag eine andere Herausforderung für alle: Paket, Spielerzahl, Runden und Bot-Stärke wechseln täglich – von Lehrling über Aufsteiger-Bots bis zu Bannkreis-Meister und Erzmagier –, manchmal kommt ein Twist dazu. Die Kartenverteilung ist für alle gleich (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung). Es gibt jeden Tag genau eine neue Herausforderung – die vom Vortag verfällt, Nachholen geht nicht.</p>
+    <p class="daily-variant" id="daily-variant">Heutige Challenge: <span class="hint">Lade …</span></p>
     <button class="btn primary" id="daily-start">▶ Tages-Challenge spielen</button>
     <h3 class="menu-subheading">🏆 Tages-Rangliste</h3><div id="daily-list"><div class="hint">Lade …</div></div>
     <div class="err" id="err"></div>`);
@@ -3386,6 +3398,9 @@ async function dailyMenu() {
   };
   try {
     const data = await api('/api/daily' + (prof.id ? '?profileId=' + encodeURIComponent(prof.id) : ''));
+    const vel=$('#daily-variant');
+    if (vel && data.variant)
+      vel.innerHTML = `Heute: <b>${esc(data.variant.title)}</b> – ${esc(data.variant.description)}`;
     const el=$('#daily-list'); if(!el) return;
     el.innerHTML = data.list.length ? `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Versuche</th></tr>
       ${data.list.map((r,i)=>`<tr class="${r.id===prof.id?'own-row':''}"><td>${i+1}</td>

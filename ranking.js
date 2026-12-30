@@ -1153,21 +1153,26 @@ function leaderboard(store, profileId = '') {
 // recordGame/recordDaily/Ladder), Freundschaftsanfragen und private
 // Nachrichten mit ihnen sind nicht möglich, und am Tisch bleiben sie
 // wie bisher als BOT erkennbar (der Tisch-Bot-Pool bleibt unverändert).
+// Dennis will nur reine Vornamen (keine Nachnamen-Anfangsbuchstaben).
+// Die `id` ist deshalb FIX in der Liste verankert (nicht aus dem Namen
+// abgeleitet): Die Bewohner liefen live zunächst als „Leon K.“ usw. –
+// über die unveränderte ID erkennt der Seed den Bestand und benennt
+// ihn um, statt ein zweites Profil anzulegen.
 const AI_RESIDENTS = [
-  { name:'Leon K.', avatar:'rot-zauberer', color:'#e6c877' },
-  { name:'Lukas M.', avatar:'blau-zauberer', color:'#7a9cc6' },
-  { name:'Mia S.', avatar:'gruen-zauberer', color:'#8fd0a8' },
-  { name:'Emma L.', avatar:'gelb-zauberer', color:'#e0664f' },
-  { name:'Finn B.', avatar:'rot-narr', color:'#7a9cc6' },
-  { name:'Hanna R.', avatar:'blau-narr', color:'#b48ce0' },
-  { name:'Jonas W.', avatar:'gruen-narr', color:'#e6c877' },
-  { name:'Lea H.', avatar:'gelb-narr', color:'#8fd0a8' },
-  { name:'Tim G.', avatar:'rot-13', color:'#e0664f' },
-  { name:'Laura N.', avatar:'blau-13', color:'#b48ce0' },
-  { name:'Max F.', avatar:'gruen-13', color:'#e6c877' },
-  { name:'Sophie A.', avatar:'gelb-13', color:'#7a9cc6' },
-  { name:'Elias D.', avatar:'sonder-drache', color:'#e0664f' },
-  { name:'Marie P.', avatar:'sonder-fee', color:'#b48ce0' },
+  { id:'ai-leon-k', name:'Leon', avatar:'rot-zauberer', color:'#e6c877' },
+  { id:'ai-lukas-m', name:'Lukas', avatar:'blau-zauberer', color:'#7a9cc6' },
+  { id:'ai-mia-s', name:'Mia', avatar:'gruen-zauberer', color:'#8fd0a8' },
+  { id:'ai-emma-l', name:'Emma', avatar:'gelb-zauberer', color:'#e0664f' },
+  { id:'ai-finn-b', name:'Finn', avatar:'rot-narr', color:'#7a9cc6' },
+  { id:'ai-hanna-r', name:'Hanna', avatar:'blau-narr', color:'#b48ce0' },
+  { id:'ai-jonas-w', name:'Jonas', avatar:'gruen-narr', color:'#e6c877' },
+  { id:'ai-lea-h', name:'Lea', avatar:'gelb-narr', color:'#8fd0a8' },
+  { id:'ai-tim-g', name:'Tim', avatar:'rot-13', color:'#e0664f' },
+  { id:'ai-laura-n', name:'Laura', avatar:'blau-13', color:'#b48ce0' },
+  { id:'ai-max-f', name:'Max', avatar:'gruen-13', color:'#e6c877' },
+  { id:'ai-sophie-a', name:'Sophie', avatar:'gelb-13', color:'#7a9cc6' },
+  { id:'ai-elias-d', name:'Elias', avatar:'sonder-drache', color:'#e0664f' },
+  { id:'ai-marie-p', name:'Marie', avatar:'sonder-fee', color:'#b48ce0' },
 ];
 function aiResidentId(name) {
   return 'ai-' + String(name || '').toLowerCase()
@@ -1190,7 +1195,7 @@ function seedAiResidents(store) {
   store.aiOnline = store.aiOnline || {};
   let created = 0;
   for (const def of AI_RESIDENTS) {
-    const id = aiResidentId(def.name);
+    const id = def.id || aiResidentId(def.name);
     if (!store.players[id]) {
       store.players[id] = { id, name: def.name, avatar: def.avatar, title: '',
         color: def.color, categories: {}, ai: true };
@@ -1198,7 +1203,10 @@ function seedAiResidents(store) {
     }
     const p = store.players[id];
     p.ai = true;
-    if (!p.name) p.name = def.name;
+    // Name wird über die stabile ID mit der Liste abgeglichen und bei
+    // Abweichung umbenannt (Bestand „Leon K.“ → „Leon“); Statistiken,
+    // EP und Level des Profils bleiben dabei vollständig erhalten.
+    p.name = def.name;
     if (!p.avatar) p.avatar = def.avatar;
     if (!p.color) p.color = def.color;
     ensureProfileProgress(p);

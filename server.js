@@ -1120,18 +1120,20 @@ function schedule(t) {
   arm(step, firstDelay, 'step');
 }
 // Offene (wartende) Spiele: nur Lobbys, die noch nicht gestartet sind,
-// mit einem Gastgeber-Menschen. Keine Tokens oder privaten Daten.
+// mit einem Gastgeber-Menschen – oder einer KI-Lobby (Bewohner als
+// Gastgeber, t.aiHost). Keine Tokens oder privaten Daten.
 function openGamesList() {
   const now = Date.now();
   return [...tables.values()]
     .filter(t => !t.dev && t.phase === 'lobby' && now - (t.lastSeen || 0) < 30 * 60e3
-      && (t.players || []).some(p => p.claimed && !p.isBot))
+      && ((t.players || []).some(p => p.claimed && !p.isBot) || t.aiHost))
     .map(t => {
       const host = (t.players || [])[t.hostSeat ?? 0] || {};
       const humans = (t.players || []).filter(p => p.claimed && !p.isBot).length;
+      const occupied = (t.players || []).filter(p => p.claimed).length;
       return { tableId: t.id, hostName: host.name || 'Spieler', hostTitle: host.title || '',
         hostProfileId: host.profileId || '', playerCount: t.playerCount,
-        humans, freeSeats: Math.max(0, t.playerCount - humans),
+        humans, freeSeats: Math.max(0, t.playerCount - occupied),
         totalRounds: t.totalRounds, mode: t.mode, modeLabel: t.modeLabel,
         specials: t.specials, deckSize: t.deckSize, difficultyLabel: t.difficultyLabel || '' };
     })
@@ -1278,13 +1280,17 @@ const server = http.createServer(async (req, res) => {
         }
         const hostToken = token();
         const dailyDate = berlinDateKey();
+        // Tages-Challenge: Die Variante des Tages (deterministisch aus
+        // dem Datum) bestimmt Paket, Spielerzahl, Runden, Bot-Stärke
+        // und Twists – für alle Spieler am selben Tag gleich.
+        const dv = b.daily ? E.dailyVariant(dailyDate) : null;
         const t = E.createTable({ hostName: (b.name||'Spieler 1').slice(0,20), hostToken,
-          profile: b.profile, playerCount: b.playerCount, rounds: b.rounds, mode: b.daily ? 'dennis' : b.mode, specials: b.specials,
-          bidMode: b.daily ? 'offen' : b.bidMode, plusMinus: true,
-          einfarbig: b.daily ? false : b.einfarbig, grossmagier: b.daily ? false : b.grossmagier,
-          trumpFirstRound: b.daily ? false : b.trumpFirstRound === true,
-          difficulty: b.difficulty, tempo: b.tempo, announce: b.announce, tutorial: b.tutorial === true,
-          daily: b.daily === true, dailyDate, seed: b.daily ? 'shadowtrick-daily-' + dailyDate : null,
+          profile: b.profile, playerCount: b.daily ? dv.playerCount : b.playerCount, rounds: b.rounds, mode: b.daily ? dv.mode : b.mode, specials: b.daily ? dv.specials : b.specials,
+          bidMode: b.daily ? dv.bidMode : b.bidMode, plusMinus: true,
+          einfarbig: b.daily ? dv.einfarbig : b.einfarbig, grossmagier: b.daily ? dv.grossmagier : b.grossmagier,
+          trumpFirstRound: b.daily ? dv.trumpFirstRound : b.trumpFirstRound === true,
+          difficulty: b.daily ? dv.difficulty : b.difficulty, tempo: b.tempo, announce: b.announce, tutorial: b.tutorial === true,
+          daily: b.daily === true, dailyDate, dailySpec: dv, seed: b.daily ? 'shadowtrick-daily-' + dailyDate : null,
           seriesGames: b.seriesGames });
         tables.set(t.id, t); touch(t);
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
@@ -1400,7 +1406,11 @@ const server = http.createServer(async (req, res) => {
         if (R.pruneDaily(ranking, date)) saveRanking();
         const board = R.dailyLeaderboard(ranking, date);
         const status = R.dailyStatus(ranking, date, url.searchParams.get('profileId') || '');
-        return json(res, 200, { ...board, open: status.open, doneToday: status.done, myScore: status.score, myGames: status.games });
+        const dv = E.dailyVariant(date);
+        return json(res, 200, { ...board, open: status.open, doneToday: status.done, myScore: status.score, myGames: status.games,
+          variant: { key: dv.key, title: dv.title, description: dv.description, twists: dv.twists,
+            playerCount: dv.playerCount, totalRounds: dv.totalRounds, mode: dv.mode, modeLabel: dv.modeLabel,
+            difficulty: dv.difficulty, difficultyLabel: dv.difficultyLabel, bidMode: dv.bidMode, bidModeLabel: dv.bidModeLabel } });
       }
       if (req.method === 'GET' && parts[1] === 'achievements' && parts.length === 2)
         return json(res, 200, R.achievementsFor(ranking, url.searchParams.get('profileId') || ''));
@@ -1646,7 +1656,11 @@ const server = http.createServer(async (req, res) => {
           // Tisch aufgelöst.
           E.leaveTable(t, seat);
           const humansLeft = t.players.some(p => p.claimed && !p.isBot);
-          if (!humansLeft) {
+          // Ausnahme KI-Lobby: Verlässt der letzte Mensch eine noch
+          // wartende Bewohner-Lobby, bleibt sie bis zum Ablauf ihres
+          // Wartefensters bestehen (der Sozial-Takt löst sie dann auf
+          // oder startet sie bei einem neuen Beitritt).
+          if (!humansLeft && !(t.aiHost && t.phase === 'lobby')) {
             clearTimeout(t._timer); t._timer = null; t._timerKind = null;
             tables.delete(t.id); saveSoon();
             return json(res, 200, { left: true, dissolved: true });
@@ -1827,6 +1841,144 @@ if (require.main === module) {
   else setTimeout(runAiTick, 5000);
   const aiTimer = setInterval(runAiTick, AI_TICK_MS);
   if (aiTimer.unref) aiTimer.unref();
+  // Sozial-Takt der lebendigen Welt: KI-Lobbys eröffnen/verwalten und
+  // Bewohner in echte Lobbys setzen (alle 5 s, siehe aiSocialStep).
+  const aiSocialTimer = setInterval(() => {
+    try { aiSocialStep(Date.now(), Math.random); }
+    catch (e) { console.error('KI-Lobby-Takt fehlgeschlagen:', e.message); }
+  }, 5000);
+  if (aiSocialTimer.unref) aiSocialTimer.unref();
+}
+// --- Lebendige Welt: Bewohner als Lobby-Gastgeber & Gäste (Dennis) ---
+// Ein online seiender Bewohner macht gelegentlich eine offene Lobby
+// auf – sichtbar in der Liste der offenen Spiele wie die Lobby eines
+// Menschen, aber immer nur eine gleichzeitig. Die Lobby wartet 3–8
+// Minuten: Tritt ein echter Spieler bei, startet der Bewohner das
+// Spiel nach kurzer Verzögerung von selbst; kommt niemand (oder der
+// Gast geht vor dem Start wieder), löst sie sich leise auf.
+// Umgekehrt treten Bewohner auch offenen Lobbys echter Spieler bei –
+// verzögert (20–90 s) und höchstens 2 je Lobby, ohne Chat-Texte.
+// Am Tisch spielt der Bewohner mit Bot-Logik unter seiner eigenen
+// Identität (Name/Avatar aus seinem Profil). Weil sein Sitz isBot ist,
+// bleibt er von Menschen-Liga und Tages-Rangliste ausgeschlossen und
+// die Partie zählt für den Menschen als normale Bot-Partie.
+const AI_HOST_CHANCE = 0.05;                    // je Sozial-Takt, wenn keine KI-Lobby offen ist
+const AI_HOST_WINDOW_MS = [3 * 60e3, 8 * 60e3]; // Wartefenster einer KI-Lobby
+const AI_HOST_START_MS = [10e3, 20e3];          // Start-Verzögerung nach Beitritt eines Menschen
+const AI_JOIN_DELAY_MS = [20e3, 90e3];          // Beitritts-Verzögerung in echte Lobbys
+const AI_JOIN_CHANCE = 0.85;
+let aiHostCooldownUntil = 0;
+const aiRandBetween = (rand, [lo, hi]) => lo + rand() * (hi - lo);
+
+function aiBusyResidentIds() {
+  const busy = new Set();
+  for (const t of tables.values()) {
+    if (t.phase === 'gameEnd') continue;
+    for (const p of t.players || []) if (p.aiResident) busy.add(p.aiResident);
+  }
+  return busy;
+}
+function aiFreeOnlineResidents() {
+  const busy = aiBusyResidentIds();
+  return R.aiProfiles(ranking)
+    .filter(p => R.aiIsOnline(ranking, p.id) && !busy.has(p.id));
+}
+function seatAiResident(t, prof) {
+  const p = (t.players || []).find(x => !x.claimed);
+  if (!p) return null;
+  p.claimed = true; p.isBot = true; p.aiResident = prof.id;
+  if (t.joinSeq === undefined || t.joinSeq === null) t.joinSeq = 1;
+  p.joinedSeq = t.joinSeq++;
+  p.name = prof.name || 'Spieler'; p.profileId = prof.id; p.isGuest = false;
+  p.avatar = prof.avatar || null; p.avatarImg = ''; p.title = prof.title || '';
+  p.color = prof.color || ''; p.cardBack = prof.cardBack || 'standard';
+  p.token = null; p.tokens = [];
+  t.version++;
+  return p;
+}
+function createAiLobby(now, rand) {
+  const free = aiFreeOnlineResidents();
+  if (!free.length) return null;
+  const prof = free[Math.floor(rand() * free.length)];
+  const playerCount = 3 + Math.floor(rand() * 4); // 3–6 Spieler
+  const modes = ['dennis', 'jubilaeum', 'basis', 'dennis'];
+  const mode = modes[Math.floor(rand() * modes.length)];
+  const roundsPick = [5, 8, null][Math.floor(rand() * 3)]; // null = Standard-Runden
+  const difficulties = ['schatten', 'schatten', 'lehrling', 'bannkreis'];
+  const difficulty = difficulties[Math.floor(rand() * difficulties.length)];
+  const hostToken = token();
+  const t = E.createTable({ hostName: prof.name, hostToken,
+    profile: { id: prof.id, name: prof.name, avatar: prof.avatar, title: prof.title, color: prof.color, cardBack: prof.cardBack },
+    playerCount, mode, rounds: roundsPick === null ? undefined : roundsPick, difficulty });
+  const seat0 = t.players[0];
+  seat0.isBot = true; seat0.aiResident = prof.id;
+  seat0.title = prof.title || ''; // Identität exakt wie im Profil (kein Standard-Titel)
+  t.aiHost = { residentId: prof.id, openedAt: now,
+    closesAt: now + aiRandBetween(rand, AI_HOST_WINDOW_MS), startAt: null };
+  tables.set(t.id, t); touch(t);
+  return t;
+}
+function dissolveAiLobby(t) {
+  clearTimeout(t._timer); t._timer = null; t._timerKind = null;
+  tables.delete(t.id); saveSoon();
+}
+// Ein Sozial-Takt: KI-Lobbys verwalten (starten/auflösen), gelegentlich
+// eine neue eröffnen, fällige Beitritte zu echten Lobbys ausführen.
+function aiSocialStep(now = Date.now(), rand = Math.random) {
+  const out = { hosted: null, started: [], dissolved: [], joined: [] };
+  R.seedAiResidents(ranking);
+  // Sitzende Bewohner bleiben „online“ – die Online-Rotation darf sie
+  // nicht mitten aus einer Lobby werfen.
+  let onlineChanged = false;
+  for (const t of tables.values())
+    for (const p of t.players || [])
+      if (p.aiResident && ranking.aiOnline && !ranking.aiOnline[p.aiResident]) {
+        ranking.aiOnline[p.aiResident] = true; onlineChanged = true;
+      }
+  // 1) Bestehende KI-Lobbys verwalten.
+  for (const t of [...tables.values()]) {
+    if (!t.aiHost || t.phase !== 'lobby') continue;
+    const humans = t.players.filter(p => p.claimed && !p.isBot).length;
+    if (humans > 0) {
+      if (!t.aiHost.startAt) { t.aiHost.startAt = now + aiRandBetween(rand, AI_HOST_START_MS); touch(t); }
+      else if (now >= t.aiHost.startAt) {
+        try { E.startGame(t); } catch {}
+        out.started.push(t.id); touch(t);
+      }
+    } else {
+      if (t.aiHost.startAt) { t.aiHost.startAt = null; touch(t); }
+      if (now >= t.aiHost.closesAt) {
+        dissolveAiLobby(t); out.dissolved.push(t.id);
+        aiHostCooldownUntil = now + aiRandBetween(rand, [2 * 60e3, 5 * 60e3]);
+      }
+    }
+  }
+  // 2) Gelegentlich eine neue KI-Lobby eröffnen (immer nur eine).
+  const anyAiLobby = [...tables.values()].some(t => t.aiHost && t.phase === 'lobby');
+  if (!anyAiLobby && now >= aiHostCooldownUntil && rand() < AI_HOST_CHANCE) {
+    const t = createAiLobby(now, rand);
+    if (t) out.hosted = t.id;
+  }
+  // 3) Beitritte zu offenen Lobbys echter Spieler (max. 2 Bewohner).
+  for (const t of tables.values()) {
+    if (t.aiHost || t.dev || t.daily || t.tutorial || t.phase !== 'lobby') continue;
+    const host = t.players[t.hostSeat ?? 0];
+    if (!host || !host.claimed || host.isBot) continue; // echter Gastgeber nötig
+    if (!t.players.some(p => p.claimed && !p.isBot)) continue;
+    if (t.players.filter(p => p.aiResident).length >= 2) continue;
+    if (!t.players.some(p => !p.claimed)) continue;
+    if (!t._aiJoinAt) { t._aiJoinAt = now + aiRandBetween(rand, AI_JOIN_DELAY_MS); continue; }
+    if (now < t._aiJoinAt) continue;
+    if (rand() > AI_JOIN_CHANCE) { t._aiJoinAt = now + aiRandBetween(rand, [20e3, 40e3]); continue; }
+    const free = aiFreeOnlineResidents();
+    if (!free.length) { t._aiJoinAt = now + 30e3; continue; }
+    const prof = free[Math.floor(rand() * free.length)];
+    const seat = seatAiResident(t, prof);
+    if (seat) { out.joined.push({ tableId: t.id, residentId: prof.id, seat: seat.seat }); touch(t); }
+    t._aiJoinAt = now + aiRandBetween(rand, [30e3, 90e3]); // ggf. zweiter Bewohner später
+  }
+  if (onlineChanged) saveRanking();
+  return out;
 }
 server._ranking = () => ranking;
 server._dbReady = () => dbReadyPromise;
@@ -1842,5 +1994,8 @@ server._aiWorldTick = rand => {
   if (r.changed) saveRanking();
   return r;
 };
+server._aiSocialStep = (rand, now) => aiSocialStep(
+  now === undefined ? Date.now() : now, rand || Math.random);
+server._openGames = () => openGamesList();
 server._formatRegion = formatRegion;
 module.exports = server;

@@ -26,7 +26,14 @@ const server=require('../server');
  assert.strictEqual(friends.friends[0].ladderPoints,20,'Freund ohne Ladder-Start');
  const daily=await post('/api/tables',{name:'Dennis',profile:prof,daily:true});
  let v=await get(`/api/tables/${daily.tableId}?token=${daily.token}`);
- assert.strictEqual(v.daily,true); assert.strictEqual(v.totalRounds,8); assert.strictEqual(v.playerCount,4);
+ // Tages-Challenge folgt der Variante des Tages (Rotation nach Datum).
+ const E2=require('../engine');
+ const dvToday=E2.dailyVariant(server._berlinDateKey());
+ assert.strictEqual(v.daily,true);
+ assert.strictEqual(v.playerCount,dvToday.playerCount,'Daily-Spielerzahl = Tages-Variante');
+ assert.strictEqual(v.difficulty,dvToday.difficulty,'Daily-Stärke = Tages-Variante');
+ if (dvToday.rounds==='turnier') assert.strictEqual(v.tournament,true,'Daily-Turnier-Variante');
+ else assert.strictEqual(v.totalRounds,dvToday.totalRounds,'Daily-Runden = Tages-Variante');
  assert.strictEqual(v.players[0].level,1,'Eigenes Level fehlt in Spielansicht');
  assert.strictEqual(v.players[0].ladderPoints,20);
  const em=await post(`/api/tables/${daily.tableId}/action`,{token:daily.token,type:'emote',emoteId:'gg'});
@@ -109,6 +116,10 @@ const server=require('../server');
  assert.strictEqual(ach.achievementXp,50);
  assert.strictEqual(ach.progress.level,1);
  const day=await get('/api/daily'); assert.ok(day.date);
+ // Die Challenge-Beschreibung des Tages wird mit ausgeliefert.
+ assert.ok(day.variant && day.variant.title && day.variant.description,'Daily-Beschreibung fehlt');
+ assert.strictEqual(day.variant.key,dvToday.key,'Daily-Beschreibung = Variante des Tages');
+ assert.ok(day.variant.description.includes(day.variant.modeLabel),'Beschreibung nennt das Paket');
  // Genau eine offene Challenge pro Tag: Solange heute ungespielt,
  // meldet der Server die heutige Challenge als offen (Badge = 1).
  const dayMine=await get('/api/daily?profileId=p-http-1');
