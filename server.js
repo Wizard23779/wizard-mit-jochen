@@ -690,10 +690,27 @@ function recordSeries(t) {
 function stampStatsStart(t) {
   if (!t || t.dev || t.tutorial) return;
   t._statsStartedAt = Date.now();
-  t._statsHumans = (t.players || []).filter(p => p.claimed && !p.isBot)
-    .map(p => ({ name: p.name || 'Spieler', profileId: p.profileId || '', guest: !!p.isGuest }));
+  t._statsHumans = (t.players || []).map((p, i) => ({ p, seat: typeof p.seat === 'number' ? p.seat : i }))
+    .filter(x => x.p.claimed && !x.p.isBot)
+    .map(x => ({ seat: x.seat, name: x.p.name || 'Spieler', profileId: x.p.profileId || '', guest: !!x.p.isGuest }));
+  t._statsLeaves = [];
   const resident = (t.players || []).find(p => p.aiResident);
   t._statsAi = resident ? (t.aiHost ? 'host' : 'joined') : null;
+}
+// Spiel-Statistik: festhalten, wenn ein echter Spieler eine LAUFENDE
+// Partie verlässt (bewusst per „leave“ oder per Kick-Abstimmung) –
+// mit Runde und Phase in dem Moment. So zeigt der Abbruch-Eintrag
+// später, wer zuerst/zuletzt ging und wie weit die Partie war.
+// Muss VOR E.leaveTable laufen (danach ist der Platz ein Bot).
+function noteStatsLeave(t, seat, how) {
+  if (!t || t.dev || t.tutorial || !t._statsStartedAt) return;
+  if (t.phase === 'lobby') return;
+  const p = (t.players || [])[seat];
+  if (!p || !p.claimed || p.isBot) return;
+  if (!(t._statsHumans || []).some(h => h.seat === seat)) return;
+  (t._statsLeaves = t._statsLeaves || []).push(
+    { name: p.name || 'Spieler', seat, round: t.round || 0, phase: t.phase || '', how: how || 'leave' });
+  if (t._statsLeaves.length > 6) t._statsLeaves.splice(0, t._statsLeaves.length - 6);
 }
 function startGameTracked(t, rng) {
   E.startGame(t, rng);
@@ -709,6 +726,36 @@ function finalizeStatsGame(t, outcome, abortReason) {
   if (t.grossmagier) twists.push('Großmagier-Modus');
   if (t.trumpFirstRound) twists.push('Runde 1 mit Trumpf');
   if (t.tournament) twists.push('Schatten-Turnier');
+  // Vertiefte Ergebnis-Daten je echtem Spieler: Punkte und
+  // Platzierung (bei Abbruch der Stand in dem Moment), EP nur bei
+  // regulärem Ende (Formel der Engine-Wertung), Ansage-Treffer und
+  // der kumulative Punkteverlauf aus dem Spielverlauf (history-
+  // Zeilen tragen je Runde und Platz bid/tricks und den Punktestand
+  // nach der Runde). Dazu Aussteiger-Vermerke und die Punkte-
+  // Spannweite über alle Plätze (knapp vs. Kantersieg).
+  const placeMap = R.placements(t);
+  const leaves = Array.isArray(t._statsLeaves) ? t._statsLeaves : [];
+  const scores = (t._statsHumans || []).map(h => {
+    const p = (t.players || [])[h.seat];
+    const rows = [];
+    for (const hist of (t.history || [])) {
+      const row = (hist.rows || []).find(r => r.seat === h.seat);
+      if (row) rows.push(row);
+    }
+    return {
+      name: h.name, seat: h.seat, guest: !!h.guest,
+      points: p ? (p.score || 0) : (rows.length ? (rows[rows.length - 1].score || 0) : 0),
+      place: placeMap[h.seat] ? placeMap[h.seat].place : null,
+      xp: outcome === 'finished' && p ? R.gameXp(t, p, placeMap[h.seat]).total : null,
+      bidExact: rows.filter(r => r.bid === r.tricks).length,
+      bidRounds: rows.length,
+      progression: rows.map(r => r.score || 0),
+      left: leaves.some(l => l.seat === h.seat),
+    };
+  });
+  const allScores = (t.players || []).map(p => p.score || 0);
+  const descScores = [...allScores].sort((a, b) => b - a);
+  const lastLeave = leaves.length ? leaves[leaves.length - 1] : null;
   R.statsRecordGameEntry(ranking, {
     tableId: t.id, startedAt: t._statsStartedAt, endedAt: now,
     durationMs: Math.min(Math.max(0, now - t._statsStartedAt), 6 * 3600e3),
@@ -724,6 +771,14 @@ function finalizeStatsGame(t, outcome, abortReason) {
     roundsPlayed: outcome === 'finished' ? (t.totalRounds || (t.history || []).length) : (t.history || []).length,
     totalRounds: t.totalRounds || 0,
     rematch: !!t._statsIsRematch,
+    scores,
+    leaves: leaves.map(l => ({ name: l.name, round: l.round, phase: l.phase, how: l.how })),
+    leftFirst: leaves.length ? leaves[0].name : null,
+    leftLast: lastLeave ? lastLeave.name : null,
+    lastLeaveRound: lastLeave ? lastLeave.round : null,
+    lastLeavePhase: lastLeave ? lastLeave.phase : null,
+    scoreSpread: allScores.length ? Math.max(...allScores) - Math.min(...allScores) : null,
+    winMargin: descScores.length > 1 ? descScores[0] - descScores[1] : null,
   });
   saveRanking();
 }
@@ -1123,6 +1178,7 @@ function resolveKickVote(t, passed) {
     const name = p.name;
     t.kickedTokens = t.kickedTokens || {};
     for (const tok of [p.token, ...(p.tokens || [])]) if (tok) t.kickedTokens[tok] = seat;
+    noteStatsLeave(t, seat, 'kick'); // Statistik: Aussteiger-Vermerk (vor der Bot-Übernahme)
     E.leaveTable(t, seat);
     t.timeoutNote = { seat, name, at: Date.now(), text: `🗳️ ${name} wurde per Abstimmung wegen Inaktivität rausgekickt – ein Bot spielt weiter.` };
   } else if (p) {
@@ -1619,6 +1675,27 @@ const server = http.createServer(async (req, res) => {
         saveRanking();
         return json(res, 200, { ok: true });
       }
+      // Trichter-Ereignisse des Clients für die Spiel-Statistik:
+      // Schlüssel-Schritte des Besucher-Wegs (Spiel geöffnet, Profil
+      // erstellt, Lobby erstellt/beigetreten, Spiel gestartet/
+      // beendet, Tages-Challenge, Tutorial, Regeln, Rangliste).
+      // Landet als Ereignis auf der laufenden Sitzung und als
+      // Tages-Zähler; unbekannte Arten werden abgelehnt.
+      if (req.method === 'POST' && parts[1] === 'event' && parts.length === 2) {
+        const b = await readBody(req);
+        const kind = R.FUNNEL_KINDS.includes(b.kind) ? b.kind : null;
+        if (!kind) return json(res, 400, { error: 'Unbekanntes Ereignis.' });
+        const prof = E.normalizeProfile(b.profile, b.name);
+        const deviceId = cleanPresenceId(b.deviceId || b.guestId);
+        const key = prof.profileId ? 'profile:' + prof.profileId
+          : (deviceId ? 'guest:' + deviceId : '');
+        if (!key) return json(res, 400, { error: 'Sitzung fehlt.' });
+        noteStatsSession(req, { key, profileId: prof.profileId || '',
+          name: prof.name || 'Gast', guest: !prof.profileId });
+        const noted = R.statsNoteEvent(ranking, key, kind);
+        if (noted) saveRanking();
+        return json(res, 200, { ok: true, noted });
+      }
       // Umfassende Spiel-Statistik als JSON (nur mit STATS_KEY wie
       // die Besucher-Seite; ohne gesetzten Schlüssel immer 403).
       // Liefert fertige Aggregate, die Tages-Zähler und die letzten
@@ -1803,6 +1880,7 @@ const server = http.createServer(async (req, res) => {
           // Nachfolge nach Beitrittsreihenfolge; laufendes Spiel: Bot
           // übernimmt. Ist danach kein Mensch mehr am Tisch, wird der
           // Tisch aufgelöst.
+          noteStatsLeave(t, seat, 'leave'); // Statistik: Aussteiger-Vermerk (vor der Bot-Übernahme)
           E.leaveTable(t, seat);
           const humansLeft = t.players.some(p => p.claimed && !p.isBot);
           // Ausnahme KI-Lobby: Verlässt der letzte Mensch eine noch

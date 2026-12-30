@@ -2609,6 +2609,7 @@ async function startTutorial() {
     tutorialSeen.clear(); tutorialTableId = tableId;
     pushBackGuard('/?t=' + tableId);
     await post(`/api/tables/${tableId}/action`, { token, type:'start' });
+    reportFunnel('tutorial-started'); // Statistik-Trichter: Tutorial gestartet
     startPolling();
   } catch (e) { showErr(e); }
 }
@@ -2885,6 +2886,7 @@ function showFriendRequestToast(who) {
   setTimeout(() => { if (el.parentNode) el.remove(); }, 7000);
 }
 function startPresence() {
+  reportFunnel('app-opened', 'app-opened'); // Statistik-Trichter: Spiel geöffnet (einmal pro Seitenaufruf)
   heartbeat();
   clearInterval(presenceTimer);
   // 3 s statt 5 s: private Nachrichten, Einladungen und
@@ -3041,6 +3043,7 @@ async function inviteFriendFlow(friendId) {
   const ident = gameIdentity();
   const d = await post('/api/tables', { name:ident.name, profile:ident.profile, playerCount:4, rounds:8,
     mode:'dennis', difficulty:getOptions().difficulty, tempo:getOptions().tempo, announce:getOptions().announce });
+  reportFunnel('lobby-created'); // Statistik-Trichter: Lobby erstellt (Einladungs-Ablauf)
   await post('/api/friends', { profile:ident.profile, friendId, action:'invite', tableId:d.tableId });
   closeModal();
   tableId = d.tableId; token = d.token; saveSeat(tableId, token);
@@ -3395,6 +3398,7 @@ async function dailyMenu() {
       const d = await post('/api/tables', { name: ident.name, profile: ident.profile, daily:true, tempo:getOptions().tempo, announce:getOptions().announce });
       tableId=d.tableId; token=d.token; saveSeat(tableId,token); pushBackGuard('/?t='+tableId);
       await post(`/api/tables/${tableId}/action`, { token, type:'start' }); startPolling();
+      reportFunnel('daily-started'); // Statistik-Trichter: Tages-Challenge gestartet
     } catch(e) { showErr(e); }
   };
   try {
@@ -3933,6 +3937,7 @@ function profileEditMenu(isNew) {
   $('#prof-save').onclick = () => {
     if (!draft.name) { $('#prof-err').textContent = 'Bitte einen Namen eingeben.'; $('#prof-name').focus(); return; }
     saveProfile(draft);
+    if (isNew) reportFunnel('profile-created', 'profile-created'); // Statistik-Trichter: neues Profil
     profileMenu();
   };
   $('#prof-cancel').onclick = () => isNew ? mainMenu() : profileMenu();
@@ -4182,6 +4187,7 @@ function rankingHint(tab) {
 // oben der eigene Liga-Stand, darunter die Reiter mit allen Listen
 // und der Liga-Stufenübersicht.
 async function rankingMenu(tab) {
+  reportFunnelSoft('ranking-viewed'); // Statistik-Trichter: Rangliste angesehen
   clearInterval(pollTimer); pollTimer = null;
   app.className = 'home'; document.body.className = 'menu-bg';
   applyReduceMotion();
@@ -4548,6 +4554,7 @@ function setupMenu() {
       }
       tableId = d.tableId; token = d.token;
       saveSeat(tableId, token);
+      reportFunnel('lobby-created'); // Statistik-Trichter: Lobby erstellt
       pushBackGuard('/?t=' + tableId);
       startPolling();
     } catch (e) { showErr(e); }
@@ -4691,6 +4698,7 @@ function confirmLeaveSavedGame(cand) {
 }
 let rulesHtml = null;
 async function showRules() {
+  reportFunnelSoft('rules-opened'); // Statistik-Trichter: Regeln geöffnet
   if (!rulesHtml) {
     try { rulesHtml = await (await fetch('/anleitung.html')).text(); }
     catch { rulesHtml = '<p>Anleitung konnte nicht geladen werden.</p>'; }
@@ -4787,6 +4795,53 @@ function reportConnEvent(kind) {
     post('/api/conn-event', presencePayload({ kind })).catch(() => {});
   } catch {}
 }
+// Trichter-Ereignisse für Dennis' Spiel-Statistik (Funnel): Schlüssel-
+// Schritte des Besucher-Wegs – Spiel geöffnet, Profil erstellt, Lobby
+// erstellt/beigetreten, Spiel gestartet/beendet, Tages-Challenge,
+// Tutorial, Regeln, Rangliste. Der Client meldet sparsam an
+// /api/event; serverseitig landen die Ereignisse auf der laufenden
+// Sitzung und in den Tages-Zählern. Einmal-Ereignisse laufen über
+// einen Schlüssel (einmal pro Seitenaufruf bzw. pro Tisch), wieder-
+// holbare über eine weiche 60-s-Drossel wie beim Verbindungsbalken.
+const funnelOnceKeys = new Set();
+function reportFunnel(kind, onceKey) {
+  try {
+    if (onceKey) {
+      if (funnelOnceKeys.has(onceKey)) return;
+      funnelOnceKeys.add(onceKey);
+    }
+    post('/api/event', presencePayload({ kind })).catch(() => {});
+  } catch {}
+}
+const funnelSoftAt = {};
+function reportFunnelSoft(kind) {
+  try {
+    const now = Date.now();
+    if (now - (funnelSoftAt[kind] || 0) < 60e3) return;
+    funnelSoftAt[kind] = now;
+    reportFunnel(kind);
+  } catch {}
+}
+// Spielstart/-ende des eigenen Tischs aus dem Polling ableiten:
+// „game-started“, sobald der Tisch die Lobby-Phase verlässt (einmal
+// pro Tisch), „game-finished“ bzw. „tutorial-finished“ beim
+// Spielende. Tages-Challenge zählt als normales Spiel mit; ihr Start
+// wird zusätzlich am Challenge-Knopf als „daily-started“ gemeldet.
+const funnelStartedTables = new Set();
+const funnelEndedTables = new Set();
+function observeFunnelState(s) {
+  try {
+    if (!s || !s.id || s.dev) return;
+    if (!s.tutorial && s.phase !== 'lobby' && !funnelStartedTables.has(s.id)) {
+      funnelStartedTables.add(s.id);
+      reportFunnel('game-started');
+    }
+    if (s.phase === 'gameEnd' && !funnelEndedTables.has(s.id)) {
+      funnelEndedTables.add(s.id);
+      reportFunnel(s.tutorial ? 'tutorial-finished' : 'game-finished');
+    }
+  } catch {}
+}
 function setConnLost(lost, msg) {
   const wasLost = connLost;
   connLost = !!lost;
@@ -4840,7 +4895,7 @@ function startPolling() {
       // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
       if (!eventsReady) { eventsReady = true; for (const ev of s.events) shownEvents.add(ev.id); }
       else queueEvents(s);
-      if (s.version !== lastVersion) { lastVersion = s.version; state = s; observeAudioState(s); observeFxState(s); if (s.paused) freezeToast(); render(); }
+      if (s.version !== lastVersion) { lastVersion = s.version; state = s; observeAudioState(s); observeFxState(s); observeFunnelState(s); if (s.paused) freezeToast(); render(); }
       else state = s;
       pumpToast();
     } catch (e) {
@@ -4934,7 +4989,7 @@ async function act(body) {
     setConnLost(false);
     if (followRematch(s)) return; // Revanche startet – an den neuen Tisch wechseln
     state = s; lastVersion = state.version; queueEvents(state);
-    observeAudioState(state); observeFxState(state); if (state.paused) freezeToast(); render(); pumpToast();
+    observeAudioState(state); observeFxState(state); observeFunnelState(state); if (state.paused) freezeToast(); render(); pumpToast();
   } catch (e) {
     if (actTable === tableId) {
       if (!e.status) setConnLost(true, e.timeout ? 'Server antwortet nicht.' : 'Verbindung weg.');
@@ -5123,6 +5178,7 @@ function renderJoin() {
       const ident = identityFromField();
       const d = await post(`/api/tables/${tableId}/join`, { name: ident.name, profile: ident.profile });
       token = d.token; saveSeat(tableId, token);
+      reportFunnel('lobby-joined'); // Statistik-Trichter: Lobby beigetreten
       lastVersion = -1; eventsReady = false; startPolling();
     } catch (e) { showErr(e); }
   };

@@ -159,7 +159,14 @@ umfassende Statistiken im Ranking-Store – **keine Anzeige im Spiel**:
   Geräteklasse (Handy/Desktop), Region wie beim Besuchs-Protokoll,
   Start + letztes Lebenszeichen (neue Sitzung nach >30 Min. Pause)
   sowie Zähler für Verbindungsbalken und „Wiederverbinden“-Klicks
-  (Client meldet sie an `POST /api/conn-event`).
+  (Client meldet sie an `POST /api/conn-event`). Dazu eine
+  **Ereignisliste je Sitzung** (Trichter/Funnel, höchstens 40):
+  Der Client meldet Schlüssel-Schritte an `POST /api/event` –
+  Spiel geöffnet, Profil erstellt, Lobby erstellt/beigetreten,
+  Spiel gestartet/beendet, Tages-Challenge gestartet, Tutorial
+  gestartet/beendet, Regeln geöffnet, Rangliste angesehen
+  (unbekannte Arten lehnt der Server ab, Doppel-Meldungen in
+  kurzer Folge zählen einmal).
 - **Partien** (`statsGames`, höchstens 500): je Tisch genau ein
   Eintrag – Dauer, Paket, Ansage-Modus, Twists (Einfarben-Fluch,
   Großmagier, Turnier …), Spielerzahl, echte Spieler, Bot-Stärke,
@@ -167,16 +174,29 @@ umfassende Statistiken im Ranking-Store – **keine Anzeige im Spiel**:
   (Gastgeber/Beitritt), Ergebnis **beendet** oder **abgebrochen**
   (mit Grund und gespielten von geplanten Runden) und Revanche-
   Vermerke (Partie ist Revanche / auf die Partie folgte eine).
+  Dazu **Einzel-Stände je echtem Spieler**: Punkte und Platzierung
+  (beim Abbruch der Stand in dem Moment), EP (nur bei regulärem
+  Ende), Ansage-Trefferquote in % und der kumulative
+  **Punkteverlauf pro Runde**; beim Abbruch außerdem, wer zuerst
+  und zuletzt ging und in welcher Runde/Phase der letzte Mensch
+  ging, sowie Punkte-Spannweite und Sieg-Vorsprung der Partie.
 - **Tages-Zähler** (`statsDays`, bis 120 Tage) bleiben länger als
-  die Roh-Listen erhalten. Simulierte KI-Partien untereinander und
-  Dev-/Tutorial-Spiele werden nicht gezählt. **Keine rohen IPs.**
+  die Roh-Listen erhalten – inklusive Funnel-Zählern je Tag und
+  abgeschlossener Tages-Challenges. Simulierte KI-Partien
+  untereinander und Dev-/Tutorial-Spiele werden nicht gezählt
+  (Tutorial nur als Funnel-Ereignis). **Keine rohen IPs.**
 
 Abruf als JSON über `GET /api/stats?key=…` (gleicher `STATS_KEY`-
 Schutz wie die Besucher-Seite, ohne Schlüssel immer 403): fertige
 Aggregate (Spiele/Sitzungen pro Tag, Ø-Dauern, Abbruch- und
 Revanche-Quote, beliebteste Pakete/Modi/Stärken, App- vs.
-Browser- und Gast- vs. Profil-Anteil, Wiederkehrer,
-Verbindungsprobleme), die Tages-Zähler und die letzten Roh-Einträge.
+Browser- und Gast- vs. Profil-Anteil, Wiederkehrer inkl.
+Mehrtages-Anteil, Verbindungsprobleme, Ø Punkte-Spannweite/
+Sieg-Vorsprung, Ø Ansage-Trefferquote, Spiele pro Sitzung und der
+**Funnel**: Umwandlungsraten Besucher → Profil → Spielstart →
+Spielende, Ø Zeit bis zum ersten Spielstart, Tages-Challenge
+Start- vs. Abschluss-Quote und Tutorial-Abschlussquote – je Tag
+und gesamt), die Tages-Zähler und die letzten Roh-Einträge.
 
 ## Entwickler-Test-Werkzeug (Dev-Tool)
 

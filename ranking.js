@@ -146,6 +146,13 @@ const STATS_SESSIONS_MAX = 500;
 const STATS_GAMES_MAX = 500;
 const STATS_SESSION_GAP_MS = 30 * 60e3; // neue Sitzung nach >30 Min. ohne Lebenszeichen
 const STATS_DAYS_MAX = 120;
+const STATS_EVENTS_MAX = 40; // Trichter-Ereignisse je Sitzung (Deckel)
+// Trichter-Ereignisse (Funnel) des Clients: Schlüssel-Schritte vom
+// Öffnen des Spiels bis zur beendeten Partie. Nur diese Arten nimmt
+// der Server an (POST /api/event); alles andere wird verworfen.
+const FUNNEL_KINDS = ['app-opened', 'profile-created', 'lobby-created',
+  'lobby-joined', 'game-started', 'game-finished', 'daily-started',
+  'tutorial-started', 'tutorial-finished', 'rules-opened', 'ranking-viewed'];
 function emptyStore() {
   return { players: {}, countedGames: {}, daily: {}, friends: {}, friendRequests: [], invites: [], presence: {}, chat: [], chatSeq: 0, dms: {}, dmRead: {}, visits: [], statsSessions: [], statsGames: [], statsDays: {}, ladderVersion: LADDER_VERSION, storeEpoch: STORE_EPOCH };
 }
@@ -766,14 +773,23 @@ function hasProfileVisitOn(store, profileId, dayKey) {
 // die auf je STATS_*_MAX gedeckelten Roh-Listen. Es wird NIE eine
 // IP-Adresse gespeichert. Simulierte Partien der KI-Bewohner
 // untereinander erzeugen keine Tische und tauchen hier nicht auf.
+// Vertiefung: Partie-Einträge tragen zusätzlich die Einzel-Stände
+// der echten Spieler (Punkte/Platz/EP, Ansage-Trefferquote und der
+// Punkteverlauf pro Runde; beim Abbruch der Stand in dem Moment
+// plus Aussteiger-Vermerke), und der Client meldet Trichter-
+// Ereignisse (Funnel: geöffnet → Profil → Lobby → Spiel …) an
+// POST /api/event, die als Ereignisliste auf der Sitzung und als
+// Tages-Zähler im Funnel des Tages landen.
 function statsDayBucket(store, dayKey) {
   store.statsDays = store.statsDays && typeof store.statsDays === 'object' ? store.statsDays : {};
   if (!store.statsDays[dayKey])
     store.statsDays[dayKey] = { sessions: 0, players: [], games: 0, finished: 0,
-      aborted: 0, rematchFollowed: 0, dailyGames: 0,
+      aborted: 0, rematchFollowed: 0, dailyGames: 0, dailyFinished: 0, funnel: {},
       appSessions: 0, browserSessions: 0, guestSessions: 0, profileSessions: 0 };
   const b = store.statsDays[dayKey];
   b.players = Array.isArray(b.players) ? b.players : [];
+  if (typeof b.dailyFinished !== 'number') b.dailyFinished = 0;
+  if (!b.funnel || typeof b.funnel !== 'object') b.funnel = {};
   const keys = Object.keys(store.statsDays).sort();
   for (const k of keys.slice(0, Math.max(0, keys.length - STATS_DAYS_MAX)))
     delete store.statsDays[k];
@@ -795,6 +811,7 @@ function statsTouchSession(store, info, now = Date.now()) {
     if (info.name) open.name = cleanVisitText(info.name, 40);
     if (info.source) open.source = info.source === 'app' ? 'app' : 'browser';
     if (info.device) open.device = info.device === 'handy' ? 'handy' : 'desktop';
+    if (!Array.isArray(open.events)) open.events = []; // Alt-Einträge vor dem Funnel
     return { session: open, created: false };
   }
   const e = {
@@ -807,7 +824,7 @@ function statsTouchSession(store, info, now = Date.now()) {
     device: info.device === 'handy' ? 'handy' : 'desktop',
     region: cleanVisitText(info.region, 80) || 'unbekannt',
     start: now, lastSeen: now, day: berlinDateKey(new Date(now)),
-    connBars: 0, reconnects: 0,
+    connBars: 0, reconnects: 0, events: [],
   };
   list.push(e);
   if (list.length > STATS_SESSIONS_MAX) list.splice(0, list.length - STATS_SESSIONS_MAX);
@@ -844,6 +861,52 @@ function statsNoteConnEvent(store, key, kind, now = Date.now()) {
   else return false;
   return true;
 }
+// Trichter-Ereignis des Clients (z. B. „profile-created“,
+// „game-started“) auf die laufende Sitzung schreiben: als Eintrag in
+// ihrer Ereignisliste (gedeckelt auf STATS_EVENTS_MAX) und als
+// Zähler im Funnel des Tages-Zählers (der bleibt länger erhalten als
+// die Roh-Sitzungen). Dieselbe Art zweimal in kurzer Folge (Render-/
+// Polling-Schleifen des Clients) zählt nur einmal.
+function statsNoteEvent(store, key, kind, now = Date.now()) {
+  ensureStore(store);
+  if (!FUNNEL_KINDS.includes(kind)) return false;
+  const s = statsOpenSession(store, key, now);
+  if (!s) return false;
+  if (!Array.isArray(s.events)) s.events = [];
+  const last = s.events[s.events.length - 1];
+  if (last && last.k === kind && now - (last.at || 0) < 10000) return false;
+  s.events.push({ k: kind, at: now });
+  if (s.events.length > STATS_EVENTS_MAX)
+    s.events.splice(0, s.events.length - STATS_EVENTS_MAX);
+  const bucket = statsDayBucket(store, berlinDateKey(new Date(now)));
+  bucket.funnel[kind] = (bucket.funnel[kind] || 0) + 1;
+  return true;
+}
+// Einzel-Ergebnis eines echten Spielers in einem Partie-Eintrag:
+// End- bzw. Abbruch-Punktestand, Platzierung, EP (nur bei regulärem
+// Ende, sonst null), Ansage-Treffer (exakt getroffene Ansagen von
+// gespielten Runden, daraus hitPct in %) und der kumulative
+// Punkteverlauf pro Runde – kompakt und zahlenmäßig sauber gekappt.
+function cleanStatsScore(x) {
+  if (!x || typeof x !== 'object') return null;
+  const num = (v, lo, hi) => { const n = Number(v);
+    return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : null; };
+  const bidRounds = num(x.bidRounds, 0, 30) || 0;
+  const bidExact = Math.min(bidRounds, num(x.bidExact, 0, 30) || 0);
+  return {
+    name: cleanVisitText(x.name, 40) || 'Spieler',
+    seat: num(x.seat, 0, 5),
+    guest: !!x.guest,
+    points: num(x.points, -100000, 100000) || 0,
+    place: num(x.place, 1, 6),
+    xp: x.xp === null || x.xp === undefined ? null : num(x.xp, 0, 100000),
+    hitPct: bidRounds > 0 ? Math.round(100 * bidExact / bidRounds) : null,
+    bidExact, bidRounds,
+    progression: Array.isArray(x.progression)
+      ? x.progression.slice(0, 24).map(v => num(v, -100000, 100000) || 0) : [],
+    left: !!x.left,
+  };
+}
 function statsRecordGameEntry(store, entry, now = Date.now()) {
   ensureStore(store);
   if (!entry) return null;
@@ -868,6 +931,25 @@ function statsRecordGameEntry(store, entry, now = Date.now()) {
     roundsPlayed: Math.max(0, Math.floor(Number(entry.roundsPlayed) || 0)),
     totalRounds: Math.max(0, Math.floor(Number(entry.totalRounds) || 0)),
     rematch: !!entry.rematch, rematchFollowed: false,
+    // Vertiefte Ergebnis-Daten: Einzel-Stände je echtem Spieler
+    // (beim Abbruch der Stand in dem Moment), Aussteiger-Vermerke
+    // (wer ging zuerst/zuletzt, in welcher Runde/Phase der letzte
+    // Mensch ging) und die Punkte-Spannweite über alle Plätze.
+    scores: Array.isArray(entry.scores)
+      ? entry.scores.map(cleanStatsScore).filter(Boolean).slice(0, 6) : [],
+    leaves: Array.isArray(entry.leaves) ? entry.leaves.slice(0, 6).map(l => ({
+      name: cleanVisitText(l && l.name, 40),
+      round: Math.max(0, Math.floor(Number(l && l.round) || 0)),
+      phase: cleanVisitText(l && l.phase, 24),
+      how: cleanVisitText(l && l.how, 16),
+    })) : [],
+    leftFirst: entry.leftFirst ? cleanVisitText(entry.leftFirst, 40) : null,
+    leftLast: entry.leftLast ? cleanVisitText(entry.leftLast, 40) : null,
+    lastLeaveRound: Number.isFinite(entry.lastLeaveRound)
+      ? Math.max(0, Math.floor(entry.lastLeaveRound)) : null,
+    lastLeavePhase: entry.lastLeavePhase ? cleanVisitText(entry.lastLeavePhase, 24) : null,
+    scoreSpread: Number.isFinite(entry.scoreSpread) ? Math.round(entry.scoreSpread) : null,
+    winMargin: Number.isFinite(entry.winMargin) ? Math.round(entry.winMargin) : null,
   };
   store.statsGames.push(e);
   if (store.statsGames.length > STATS_GAMES_MAX)
@@ -875,7 +957,10 @@ function statsRecordGameEntry(store, entry, now = Date.now()) {
   const bucket = statsDayBucket(store, e.day);
   bucket.games += 1;
   if (e.outcome === 'aborted') bucket.aborted += 1; else bucket.finished += 1;
-  if (e.daily) bucket.dailyGames += 1;
+  if (e.daily) {
+    bucket.dailyGames += 1;
+    if (e.outcome !== 'aborted') bucket.dailyFinished += 1;
+  }
   return e;
 }
 // Auf ein beendetes Spiel folgte eine Revanche (neuer Tisch aus dem
@@ -920,6 +1005,89 @@ function statsAggregates(store, now = Date.now()) {
     d.games += 1; if (g.outcome === 'aborted') d.aborted += 1; else d.finished += 1;
     if (g.daily) d.daily += 1;
   }
+  // Spieler über die Tages-Zähler gerechnet (die bleiben bis zu
+  // STATS_DAYS_MAX Tage erhalten, die Roh-Sitzungen nur 500 Stück):
+  // Wer an mehreren Tagen da war, ist ein Wiederkehrer – auch dann
+  // noch sichtbar, wenn seine Sitzungen längst aus der Roh-Liste
+  // gefallen sind. Nur ohne Tages-Zähler (Alt-Bestand) zählt die
+  // Sitzungs-Rechnung von oben.
+  const dayBuckets = store.statsDays && typeof store.statsDays === 'object' ? store.statsDays : {};
+  const bucketDaysByPlayer = new Map();
+  for (const [day, b] of Object.entries(dayBuckets))
+    for (const key of (b && Array.isArray(b.players) ? b.players : [])) {
+      if (!bucketDaysByPlayer.has(key)) bucketDaysByPlayer.set(key, new Set());
+      bucketDaysByPlayer.get(key).add(day);
+    }
+  const nameOfKey = key => {
+    const s = [...sessions].reverse().find(x => x.key === key);
+    return s ? s.name : key;
+  };
+  const uniquePlayers = bucketDaysByPlayer.size ? bucketDaysByPlayer.size : daysByPlayer.size;
+  const returningKeys = bucketDaysByPlayer.size
+    ? [...bucketDaysByPlayer.entries()].filter(([, d]) => d.size > 1).map(([k]) => k)
+    : returning.map(([k]) => k);
+  // Trichter (Funnel): Ereignis-Zähler je Art aus den Tages-Zählern,
+  // dazu die sitzungsbezogene Umwandlung (Besucher → Profil erstellt
+  // → erstes Spiel gestartet → erstes Spiel beendet) und die Zeit
+  // bis zum ersten Spielstart je Sitzung.
+  const evCount = (s, kind) => (Array.isArray(s.events) ? s.events : [])
+    .filter(e => e && e.k === kind).length;
+  const hasEv = (s, kind) => evCount(s, kind) > 0;
+  const gamesStartedTotal = sessions.reduce((a, s) => a + evCount(s, 'game-started'), 0);
+  const sessionsWithGame = sessions.filter(s => hasEv(s, 'game-started')).length;
+  const funnelEvents = {};
+  for (const kind of FUNNEL_KINDS) funnelEvents[kind] = 0;
+  let dailyFinishedTotal = 0;
+  const funnelPerDay = {};
+  for (const [day, b] of Object.entries(dayBuckets)) {
+    if (!b) continue;
+    dailyFinishedTotal += b.dailyFinished || 0;
+    const f = b.funnel || {};
+    for (const kind of FUNNEL_KINDS) funnelEvents[kind] += f[kind] || 0;
+    funnelPerDay[day] = {
+      sessions: b.sessions || 0,
+      profileCreated: f['profile-created'] || 0,
+      lobbyCreated: f['lobby-created'] || 0,
+      lobbyJoined: f['lobby-joined'] || 0,
+      gameStarted: f['game-started'] || 0,
+      gamesFinished: b.finished || 0,
+      dailyStarted: f['daily-started'] || 0,
+      dailyFinished: b.dailyFinished || 0,
+      tutorialStarted: f['tutorial-started'] || 0,
+      tutorialFinished: f['tutorial-finished'] || 0,
+      profileRate: ratio(f['profile-created'] || 0, b.sessions || 0),
+      dailyFinishRate: ratio(b.dailyFinished || 0, f['daily-started'] || 0),
+      tutorialFinishRate: ratio(f['tutorial-finished'] || 0, f['tutorial-started'] || 0),
+    };
+  }
+  const firstGameTimes = [];
+  for (const s of sessions) {
+    const ev = (Array.isArray(s.events) ? s.events : []).find(e => e && e.k === 'game-started');
+    if (ev && Number.isFinite(ev.at) && Number.isFinite(s.start))
+      firstGameTimes.push(Math.max(0, ev.at - s.start));
+  }
+  const cohort = {
+    visitors: sessions.length,
+    withProfile: sessions.filter(s => hasEv(s, 'profile-created')).length,
+    withGameStart: sessionsWithGame,
+    withGameFinish: sessions.filter(s => hasEv(s, 'game-finished')).length,
+  };
+  cohort.profileRate = ratio(cohort.withProfile, cohort.visitors);
+  cohort.gameStartRate = ratio(cohort.withGameStart, cohort.visitors);
+  cohort.finishRate = ratio(cohort.withGameFinish, cohort.visitors);
+  cohort.avgTimeToFirstGameMs = avg(firstGameTimes.reduce((a, x) => a + x, 0), firstGameTimes.length);
+  cohort.timedSessions = firstGameTimes.length;
+  // Ergebnis-Kennzahlen aus den Einzel-Ständen der Partien:
+  // Punkte-Spannweite und Sieg-Vorsprung am Spielende (knapp oder
+  // Kantersieg?) sowie die Ansage-Trefferquote über alle echten
+  // Spieler (nach gespielten Runden gewichtet).
+  const withSpread = finished.filter(g => typeof g.scoreSpread === 'number');
+  const withMargin = finished.filter(g => typeof g.winMargin === 'number');
+  let bidExactSum = 0, bidRoundsSum = 0;
+  for (const g of games)
+    for (const sc of (Array.isArray(g.scores) ? g.scores : [])) {
+      bidExactSum += sc.bidExact || 0; bidRoundsSum += sc.bidRounds || 0;
+    }
   return {
     generatedAt: now,
     sessions: {
@@ -933,6 +1101,10 @@ function statsAggregates(store, now = Date.now()) {
       desktop: sessions.filter(s => s.device !== 'handy').length,
       connBars: sessions.reduce((a, s) => a + (s.connBars || 0), 0),
       reconnects: sessions.reduce((a, s) => a + (s.reconnects || 0), 0),
+      gamesStarted: gamesStartedTotal,
+      withGame: sessionsWithGame,
+      avgGamesPerSession: ratio(gamesStartedTotal, sessions.length),
+      avgGamesPerActiveSession: ratio(gamesStartedTotal, sessionsWithGame),
       perDay: sPerDayOut,
     },
     games: {
@@ -943,6 +1115,9 @@ function statsAggregates(store, now = Date.now()) {
       rematchRate: ratio(finished.filter(g => g.rematchFollowed).length, finished.length),
       rematches: games.filter(g => g.rematch).length,
       avgDurationMs: avg(games.reduce((a, g) => a + (g.durationMs || 0), 0), games.length),
+      avgScoreSpread: avg(withSpread.reduce((a, g) => a + g.scoreSpread, 0), withSpread.length),
+      avgWinMargin: avg(withMargin.reduce((a, g) => a + g.winMargin, 0), withMargin.length),
+      avgBidHitPct: bidRoundsSum > 0 ? +(100 * bidExactSum / bidRoundsSum).toFixed(1) : null,
       daily: games.filter(g => g.daily).length,
       withAiResident: games.filter(g => g.aiResident).length,
       byPack: countBy(games, g => g.packLabel || g.pack),
@@ -951,12 +1126,18 @@ function statsAggregates(store, now = Date.now()) {
       perDay: gPerDay,
     },
     players: {
-      unique: daysByPlayer.size,
-      returning: returning.length,
-      returningNames: returning.map(([key]) => {
-        const s = [...sessions].reverse().find(x => x.key === key);
-        return s ? s.name : key;
-      }).slice(0, 50),
+      unique: uniquePlayers,
+      returning: returningKeys.length,
+      returningNames: returningKeys.map(nameOfKey).slice(0, 50),
+      multiDayShare: ratio(returningKeys.length, uniquePlayers),
+    },
+    funnel: {
+      events: funnelEvents,
+      dailyFinished: dailyFinishedTotal,
+      dailyFinishRate: ratio(dailyFinishedTotal, funnelEvents['daily-started']),
+      tutorialFinishRate: ratio(funnelEvents['tutorial-finished'], funnelEvents['tutorial-started']),
+      cohort,
+      perDay: funnelPerDay,
     },
   };
 }
@@ -1538,4 +1719,4 @@ function aiWorldTick(store, rand = Math.random) {
   const match = rand() < 0.65 ? aiSimulateMatch(store, rand) : null;
   return { changed: created > 0 || rotated || !!match, created, match };
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, STATS_SESSIONS_MAX, STATS_GAMES_MAX, STATS_SESSION_GAP_MS, statsTouchSession, statsPatchSession, statsOpenSession, statsNoteConnEvent, statsRecordGameEntry, statsMarkRematch, statsAggregates, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, emptyAiStats, ensureAiStats, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, STATS_SESSIONS_MAX, STATS_GAMES_MAX, STATS_SESSION_GAP_MS, STATS_EVENTS_MAX, FUNNEL_KINDS, statsTouchSession, statsPatchSession, statsOpenSession, statsNoteConnEvent, statsNoteEvent, statsRecordGameEntry, statsMarkRematch, statsAggregates, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, emptyAiStats, ensureAiStats, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick };
