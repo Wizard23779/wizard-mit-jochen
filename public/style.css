@@ -6,6 +6,8 @@ html,body{margin:0;padding:0;background:#0b0906;color:#f0e6d2;font-family:Georgi
 h1{font-size:28px;text-align:center;color:#d8b96a;letter-spacing:1px;margin:10px 0 2px}
 .sub{text-align:center;color:#b8a888;margin-bottom:8px;font-size:14px;line-height:1.35}
 .card-back-hero{display:block;width:104px;margin:6px auto;border-radius:10px;border:2px solid #8a713f}
+.weekly-reward-line{display:flex;align-items:center;gap:10px}
+.weekly-back-preview{height:56px;border-radius:6px;border:1px solid #8a713f;box-shadow:0 2px 8px rgba(0,0,0,.45)}
 .panel{background:#171208;border:1px solid #8a713f;border-radius:14px;padding:12px;margin:10px 0}
 label{display:block;margin:9px 0 4px;color:#d8b96a;font-size:14px}
 input,select{width:100%;padding:10px;font-size:17px;border-radius:10px;border:1px solid #8a713f;background:#241b0d;color:#f0e6d2}
@@ -289,9 +291,14 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
   padding:calc(64px + env(safe-area-inset-top,0px)) 12px 14px}
 #news-overlay.hidden{display:none}
 #news-overlay .news-card{width:min(92vw,400px);background:linear-gradient(#2b2008,#1a1206);border:1.5px solid #e6c877;border-radius:16px;
-  box-shadow:0 12px 34px rgba(0,0,0,.65),0 0 18px rgba(201,164,78,.35);padding:13px 15px 11px;text-align:left}
+  box-shadow:0 12px 34px rgba(0,0,0,.65),0 0 18px rgba(201,164,78,.35);padding:13px 15px 11px;text-align:left;
+  /* Lange Update-Listen komplett lesbar: Karte begrenzt hoch und
+     in sich scrollbar (Touch-Scrollen), Dennis 31.12. */
+  max-height:calc(100dvh - 96px);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 #news-overlay .news-title{font-size:17px;font-weight:bold;color:#f2d98c;text-align:center;letter-spacing:1.5px}
 #news-overlay .news-date{font-size:13.5px;font-weight:bold;color:#e6c877;letter-spacing:.6px;text-align:center;margin:3px 0 6px}
+#news-overlay .news-edition{font-size:15.5px;font-weight:bold;color:#f2d98c;letter-spacing:.8px;text-align:center;margin:0 0 7px;
+  text-shadow:0 0 10px rgba(201,164,78,.45)}
 #news-overlay .news-list{margin:0;padding-left:19px;color:#f5eeda;font-size:14.5px;line-height:1.35}
 #news-overlay .news-list li{padding:2.5px 0}
 #news-overlay .news-close{display:block;width:100%;margin:12px 0 2px;min-height:48px;font-size:16.5px}

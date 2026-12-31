@@ -1666,29 +1666,29 @@ function scenario(hands, plays, trump='rot') {
   console.log('OK Verlassen + Host-Nachfolge nach Beitrittsreihenfolge (Lobby frei, Spiel: Bot)');
 }
 
-{ // Verlassen mit Wiedereinstieg (v129, „Wer geht, wird ersetzt“):
-  // leaveTable mit { away: true } in einer laufenden Partie – der
-  // Bot spielt den Platz weiter, aber Zugang + Profil-ID bleiben
-  // als Away-Vermerk erhalten (Server-Reclaim übernimmt ihn zurück).
+{ // Verlassen OHNE Wiedereinstieg (Dennis-Korrektur zu v129):
+  // Wer eine laufende Partie freiwillig verlässt, ist endgültig
+  // raus – der Bot übernimmt den Platz, es gibt KEINEN Away-Vermerk
+  // und der Zugang ist tot (auch wenn ein Aufrufer noch
+  // { away: true } übergibt – die Option existiert nicht mehr).
   const t = E.createTable({ playerCount: 3, hostName: 'Morrigan', hostToken: 'h1',
     profile: { id: 'p-m', name: 'Morrigan' } });
   E.startGame(t);
   const p0 = t.players[0];
-  const tokBefore = p0.token;
   assert.strictEqual(E.leaveTable(t, 0, { away: true }), true);
-  assert.strictEqual(p0.isBot, true, 'Away-Platz wird vom Bot gespielt');
-  assert.strictEqual(p0.away, true, 'Away-Vermerk fehlt');
-  assert.strictEqual(p0.awayProfileId, 'p-m', 'Away-Profil-ID fehlt');
-  assert.strictEqual(p0.profileId, null, 'Away-Platz trägt keine aktive Profil-ID (keine Wertung)');
-  assert.strictEqual(p0.token, tokBefore, 'Away-Zugang muss für den Wiedereinstieg gültig bleiben');
-  // Ohne away (Standard) bleibt alles wie bisher: Zugang tot.
+  assert.strictEqual(p0.isBot, true, 'Bot übernimmt den Platz des Aussteigers');
+  assert.strictEqual(p0.away, false, 'Kein Away-Vermerk mehr (kein Wiedereinstieg)');
+  assert.strictEqual(p0.awayProfileId, null, 'Keine Away-Profil-ID mehr');
+  assert.strictEqual(p0.profileId, null, 'Platz trägt keine aktive Profil-ID (keine Wertung)');
+  assert.strictEqual(p0.token, null, 'Zugang des Aussteigers muss tot sein');
+  assert.deepStrictEqual(p0.tokens, [], 'Keine gültigen Zugänge mehr am Platz');
   const t2 = E.createTable({ playerCount: 3, hostName: 'Vargrim', hostToken: 'h2',
     profile: { id: 'p-v', name: 'Vargrim' } });
   E.startGame(t2);
   E.leaveTable(t2, 0);
-  assert.strictEqual(t2.players[0].away, false, 'Standard-Verlassen darf keinen Away-Vermerk setzen');
+  assert.strictEqual(t2.players[0].away, false, 'Standard-Verlassen setzt keinen Away-Vermerk');
   assert.strictEqual(t2.players[0].token, null, 'Standard-Verlassen legt den Zugang tot');
-  console.log('OK Verlassen mit Wiedereinstieg: Away-Vermerk + Zugang bleibt, Standard unverändert');
+  console.log('OK Verlassen ohne Wiedereinstieg: Bot übernimmt, kein Away-Vermerk, Zugang tot');
 }
 
 // Lobby-Einstellungen nachträglich ändern (Dennis): Der Gastgeber geht

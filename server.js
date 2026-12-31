@@ -53,32 +53,6 @@ function seatInOtherGame(prof, excludeId) {
   }
   return null;
 }
-// Wiedereinstieg-Platz (v129, „Wer geht, wird ersetzt“): Ein Spieler,
-// der eine laufende Partie freiwillig verlassen hat, hat dort einen
-// Away-Platz (Bot spielt weiter, Zugang bleibt für den Wiedereinstieg
-// gültig). Findet der Tisch zu einem Profil.
-function seatWithAwayMark(prof, excludeId) {
-  if (!prof || !prof.profileId) return null;
-  for (const [id, t] of tables) {
-    if (id === excludeId || t.dev || t.phase === 'gameEnd') continue;
-    const p = t.players.find(x => x.away && x.awayProfileId === prof.profileId);
-    if (p) return { table: t, seat: p.seat };
-  }
-  return null;
-}
-// Away-Vermerk endgültig verwerfen (neues Spiel ersetzt altes,
-// endgültiges Aufgeben): Der Platz bleibt ein reiner Bot-Platz,
-// der alte Zugang wird tot gelegt.
-function dropAwaySeat(prof, excludeId) {
-  const found = seatWithAwayMark(prof, excludeId);
-  if (!found) return false;
-  const p = found.table.players[found.seat];
-  p.away = false; p.awayProfileId = null; p.awayGuest = false;
-  p.token = null; p.tokens = [];
-  found.table.version++;
-  touch(found.table);
-  return true;
-}
 // Neuanlage ersetzt altes Spiel (Dennis, v129): Wer ein neues Spiel
 // erstellt, während sein altes noch offen ist, gibt das alte auf –
 // Solo-/Bot-Tisch oder eigene Lobby wird gelöscht; sitzen noch
@@ -186,11 +160,7 @@ function sweepZombieTables(now = Date.now()) {
     } else if (t.phase === 'lobby') {
       drop = !t.aiHost && now - humanContactAt(t) > ZOMBIE_LOBBY_MS;
     } else {
-      // Ausnahme (v129): Ein Tisch mit Away-Platz gehört einem
-      // Spieler, der freiwillig gegangen ist und wieder einsteigen
-      // kann – der Bot spielt die Partie regulär zu Ende, der Tisch
-      // räumt sich danach über die gameEnd-Frist selbst ab.
-      drop = !t.players.some(p => p.away) && now - humanContactAt(t) > ZOMBIE_PLAYING_MS;
+      drop = now - humanContactAt(t) > ZOMBIE_PLAYING_MS;
       if (drop) finalizeStatsGame(t, 'aborted', 'verwaist');
     }
     if (drop) {
@@ -1285,11 +1255,6 @@ function view(t, seat) {
   v.myRematch = (seat !== null && seat !== undefined && t.rematchSeats && t.rematchSeats[seat])
     ? { tableId: t.rematchTableId, token: t.rematchSeats[seat].token, seat: t.rematchSeats[seat].seat } : null;
   v.rematchGone = !!t.rematchGone && !v.myRematch;
-  // Wiedereinstieg (v129): Gehört der anfragende Sitz zu einem
-  // Away-Platz (freiwillig verlassen, Bot spielt weiter), sagt die
-  // Ansicht das dem Client – der übernimmt den Platz dann per
-  // „reclaim“-Aktion vom Bot zurück.
-  v.awaySeat = (seat !== null && seat !== undefined && t.players[seat] && t.players[seat].away) ? seat : null;
   return v;
 }
 // Wartezeit für neue Ansagen: erst Karte auf dem Tisch sehen (delay),
@@ -1715,11 +1680,6 @@ const server = http.createServer(async (req, res) => {
           replaceExistingGame(existingGame, creatorProf);
           existingGame = null;
         }
-        // Auch ein Wiedereinstieg-Platz (freiwillig verlassene,
-        // laufende Partie) wird durch die Neuanlage ersetzt: Der
-        // Away-Vermerk fällt weg, die alte Partie läuft ohne ihn
-        // als reines Bot-Spiel zu Ende.
-        dropAwaySeat(creatorProf, null);
         const hostToken = token();
         const dailyDate = berlinDateKey();
         // Tages-Challenge: Die Variante des Tages (deterministisch aus
@@ -2098,26 +2058,11 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && parts.length === 3) {
         const tok = url.searchParams.get('token');
         let seat = seatOf(t, tok);
-        // Wiedereinstieg-Platz (v129): Der Away-Platz läuft intern
-        // als Bot – über seinen noch gültigen Token wird er hier
-        // trotzdem gefunden, damit die Ansicht dem Client per
-        // awaySeat den Wiedereinstieg anbieten kann.
-        if (seat === null && tok) {
-          const aw = t.players.find(p => p.away && (p.token === tok || (Array.isArray(p.tokens) && p.tokens.includes(tok))));
-          if (aw) seat = aw.seat;
-        }
         // Sondieren (probe=1, Wiedereinstiegs-Suche im Menü) ist KEINE
         // Anwesenheit: Es frischt weder lastSeen noch die Sitz-
         // Anwesenheit auf und startet keinen Bot-Takt – sonst hält
         // jede Menü-Prüfung einen Geister-Tisch ewig am Leben.
         const probe = url.searchParams.get('probe') === '1';
-        if (probe && t.players.some(p => p.away)) {
-          // Ausnahme (v129): An einem Tisch mit Away-Platz läuft eine
-          // echte Partie weiter, die der Aussteiger wieder übernehmen
-          // kann – der Bot-Takt darf dafür weiterlaufen (ohne
-          // Anwesenheits-Auffrischung).
-          schedule(t);
-        }
         if (!probe) {
           t.lastSeen = Date.now(); schedule(t); // Polling belebt den Bot-Takt wieder
           // Anwesenheit je Platz: Die Zug-Uhr friert ein, solange der
@@ -2141,9 +2086,6 @@ const server = http.createServer(async (req, res) => {
         const alreadyHere = t.players.some(p => p.claimed && !p.isBot && samePerson(p, joinProf));
         if (!alreadyHere && seatInOtherGame(joinProf, t.id))
           return json(res, 400, { error: 'Du bist schon in einem anderen Spiel. Verlasse es zuerst (im Hauptmenü über das rote ✕ daneben), dann kannst du hier beitreten.' });
-        // Beitritt ersetzt einen etwaigen Wiedereinstieg-Platz in
-        // einer verlassenen Partie (v129): Away-Vermerk dort fällt weg.
-        if (!alreadyHere) dropAwaySeat(joinProf, t.id);
         const tok = token();
         const p = E.joinTable(t, b.name, tok, b.profile);
         noteHumanContact(t); // Beitritt = echter Menschen-Kontakt (Geister-Frist)
@@ -2179,27 +2121,6 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && parts[3] === 'action') {
         const b = await readBody(req);
         let seat = seatOf(t, b.token);
-        // Wiedereinstieg in den eigenen Platz (v129): Wer eine
-        // laufende Partie freiwillig verlassen hat (Bot spielt
-        // seinen Platz weiter), übernimmt ihn hier vom Bot zurück.
-        // Der Platz wird über den noch gültigen Token oder über die
-        // Profil-ID im Away-Vermerk gefunden – auch wenn der normale
-        // Sitz-Check (claimed && !isBot) ihn nicht mehr als eigenen
-        // Platz zählt.
-        if (b.type === 'reclaim') {
-          let rSeat = seat;
-          if (rSeat === null && b.profileId) {
-            const idx = t.players.findIndex(p => p.away && p.awayProfileId === b.profileId);
-            if (idx >= 0) rSeat = idx;
-          }
-          const rp = rSeat !== null ? t.players[rSeat] : null;
-          if (!rp || !rp.away) return json(res, 400, { error: 'Kein Wiedereinstieg-Platz an diesem Tisch.' });
-          rp.isBot = false; rp.profileId = rp.awayProfileId; rp.isGuest = !!rp.awayGuest;
-          rp.away = false; rp.awayProfileId = null; rp.awayGuest = false;
-          noteHumanContact(t);
-          t.version++; touch(t); schedule(t);
-          return json(res, 200, view(t, rSeat));
-        }
         if (seat === null && b.type === 'leave') {
           // Leave hart machen (Geister-Befund): Passt der gespeicherte
           // Token nicht mehr zum Platz (alter/wiederhergestellter
@@ -2211,22 +2132,7 @@ const server = http.createServer(async (req, res) => {
             ? t.players.find(x => x.claimed && !x.isBot && x.profileId && x.profileId === String(b.profileId))
             : null;
           if (p) seat = p.seat;
-          else {
-            // Wiedereinstieg-Platz endgültig aufgeben (v129): Der
-            // Spieler sitzt nicht mehr selbst am Tisch (Bot spielt
-            // seinen Platz) – Leave löscht nur seinen Away-Vermerk,
-            // die Partie läuft als Bot-Partie weiter.
-            const aw = b.profileId
-              ? t.players.find(x => x.away && x.awayProfileId === String(b.profileId))
-              : null;
-            if (aw) {
-              aw.away = false; aw.awayProfileId = null; aw.awayGuest = false;
-              aw.token = null; aw.tokens = [];
-              t.version++; touch(t);
-              return json(res, 200, { left: true, gaveUp: true });
-            }
-            return json(res, 200, { left: true, noSeat: true });
-          }
+          else return json(res, 200, { left: true, noSeat: true });
         }
         if (seat === null) return json(res, 403, { error: 'Kein Platz in diesem Spiel.' });
         (t._seatSeen ||= {})[seat] = Date.now(); // Anwesenheit für die Zug-Uhr
@@ -2252,20 +2158,14 @@ const server = http.createServer(async (req, res) => {
           // Bewusstes Verlassen (Lobby-✕, Beenden, Hauptmenü-✕).
           // Lobby: Platz wird echt freigegeben (+ Führungs-Nachfolge
           // nach Beitrittsreihenfolge); ist danach kein Mensch mehr
-          // da, wird der Tisch aufgelöst. LAUFENDE Partie (v129,
-          // „Wer geht, wird ersetzt“): Ein Bot übernimmt den Platz,
-          // die Partie läuft weiter – auch wenn er der einzige
-          // Mensch war. Der Tisch bleibt bestehen und der Spieler
-          // kann über „Zurück ins Spiel“ wieder einsteigen
-          // (Aktion „reclaim“); kehrt er nicht zurück, zählt die
-          // Partie für ihn als Abbruch (Statistik-Vermerk unten),
-          // für andere Menschen am Tisch ganz normal.
+          // da, wird der Tisch aufgelöst. LAUFENDE Partie („Wer geht,
+          // wird ersetzt“): Ein Bot übernimmt den Platz und die
+          // Partie läuft für die anderen weiter – der Aussteiger ist
+          // aber endgültig raus, KEIN Wiedereinstieg (Dennis-
+          // Korrektur zu v129; Wiedereinstieg bleibt nur bei
+          // Verbindungsverlust/App-Schließen ohne Beenden). War er
+          // der einzige Mensch, wird der Tisch wie bisher aufgelöst.
           noteStatsLeave(t, seat, 'leave'); // Statistik: Aussteiger-Vermerk (vor der Bot-Übernahme)
-          if (t.phase !== 'lobby' && t.phase !== 'gameEnd') {
-            E.leaveTable(t, seat, { away: true });
-            touch(t); schedule(t);
-            return json(res, 200, { left: true, away: true });
-          }
           E.leaveTable(t, seat);
           const humansLeft = t.players.some(p => p.claimed && !p.isBot);
           // Ausnahme KI-Lobby: Verlässt der letzte Mensch eine noch

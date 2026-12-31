@@ -418,18 +418,15 @@ function joinTable(t, name, token, profile) {
 }
 // Bewusstes Verlassen (Dennis): In der Lobby wird der Platz komplett
 // frei; in einem laufenden Spiel übernimmt ein Bot den Platz (Name
-// bleibt, Profil-ID weg – keine Wertung für den Aussteiger). War der
-// Aussteiger Gastgeber, rutscht die Führung nach Beitrittsreihenfolge
-// nach vorne: Der am frühesten beigetretene verbliebene Mensch wird
-// neuer Gastgeber (Ersteller geht → Nr. 2 führt, dann Nr. 3, …).
-// Option „away“ (Dennis, v129): Beim freiwilligen Verlassen einer
-// LAUFENDEN Partie bleibt der Platz als Wiedereinstieg erhalten –
-// der Bot spielt ihn weiter, aber Zugang (Token) und Profil-ID
-// bleiben als Away-Vermerk am Platz, damit der Spieler über
-// „Zurück ins Spiel“ wieder einsteigen und seinen Platz vom Bot
-// zurückübernehmen kann (Server-Aktion „reclaim“). Ohne „away“
-// (Kick, Neuanlage ersetzt altes Spiel, endgültiges Aufgeben) wird
-// der Zugang wie bisher tot gelegt.
+// bleibt, Profil-ID weg – keine Wertung für den Aussteiger) und der
+// Zugang wird tot gelegt: Wer freiwillig geht, ist endgültig raus,
+// kein Wiedereinstieg in diese Partie (Dennis-Korrektur zu v129).
+// Wiedereinstieg gibt es nur bei Verbindungsverlust/App-Schließen
+// OHNE bewusstes Verlassen – dann bleibt der Platz unangetastet.
+// War der Aussteiger Gastgeber, rutscht die Führung nach
+// Beitrittsreihenfolge nach vorne: Der am frühesten beigetretene
+// verbliebene Mensch wird neuer Gastgeber (Ersteller geht → Nr. 2
+// führt, dann Nr. 3, …).
 function leaveTable(t, seat, opts = {}) {
   const p = t.players[seat];
   if (!p || !p.claimed || p.isBot) return false;
@@ -440,11 +437,6 @@ function leaveTable(t, seat, opts = {}) {
     p.away = false; p.awayProfileId = null; p.awayGuest = false;
     p.name = `Spieler ${seat + 1}`; p.avatar = null; p.avatarImg = ''; p.title = ''; p.color = ''; p.cardBack = 'standard';
     p.hand = []; p.bid = null; p.tricks = 0; p.score = 0; p.newCardId = null;
-  } else if (opts.away) {
-    p.away = true; p.awayProfileId = p.profileId || null; p.awayGuest = !!p.isGuest;
-    p.isBot = true; p.profileId = null; p.isGuest = false;
-    // Token bleibt gültig: darüber findet der Client seinen Platz
-    // für den Wiedereinstieg wieder (seatOf) und kann „reclaim“en.
   } else {
     p.isBot = true; p.profileId = null; p.isGuest = false;
     p.away = false; p.awayProfileId = null; p.awayGuest = false;

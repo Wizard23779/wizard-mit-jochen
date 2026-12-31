@@ -1954,7 +1954,7 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
     'function dmBadgeFor() { return ""; }',
     grabFn('displayName'), grabFn('softHyphenHtml'), grabFn('nameWordParts'),
     grabFn('nameSyllableParts'), grabFn('nameSpanHtml'), grabFn('friendButtons'),
-    grabFn('friendRequestsHtml'), grabFn('socialFriendRow'), grabFn('statusText'),
+    grabFn('friendRequestsHtml'), grabFn('socialFriendRow'), grabFn('playerStatusText'),
     '; this.friendButtons = friendButtons; this.friendRequestsHtml = friendRequestsHtml;',
     'this.socialFriendRow = socialFriendRow; this.nameSpanHtml = nameSpanHtml;'
   ].join('\n'), ctx);
@@ -2376,12 +2376,121 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.strictEqual(days[0].items[1], 'Neu: Wochen-Challenge – schaffst du alle 7 Tages-Challenges einer Woche, schaltest du einen exklusiven Kartenrücken und einen Titel frei. Was diese Woche zu holen ist, steht bei der Tages-Challenge – dazu gibt es eine Wochen-Rangliste.', 'v129 Punkt 2 (Wochen-Challenge)');
   assert.strictEqual(days[0].items[2], 'Rangliste neu sortiert: alle Spieler mit Punkten und Liga-Symbol in einer Liste. Die Bot-Statistiken findest du jetzt in deinem Profil.', 'v129 Punkt 3 (Rangliste)');
   assert.strictEqual(days[0].items[3], 'Neu: Bei Freunden und allen Spielern steht jetzt kurz dabei: „Spiel offen“, „Online“ oder „Im Spiel“.', 'v129 Punkt 4 (Spieler-Status)');
-  assert.strictEqual(days[0].items[4], 'Wer eine laufende Partie verlässt, wird durch einen Bot ersetzt – die Partie läuft für die anderen weiter, und du kannst über „Zurück ins Spiel“ wieder einsteigen.', 'v129 Punkt 5 (Bot-Ersatz)');
+  assert.strictEqual(days[0].items[4], 'Wer eine laufende Partie verlässt, wird durch einen Bot ersetzt – die Partie läuft für die anderen weiter.', 'v129 Punkt 5 (Bot-Ersatz, gekürzt: kein Wiedereinstieg mehr)');
+  // Vermerk „Neujahrs-Update 1.1“ (Dennis): Der Eintrag 129 trägt
+  // den sichtbaren Titel, die Tages-Gruppe reicht ihn durch.
+  assert.ok(appJs.includes("  129: { date: '2026-12-31', title: 'Neujahrs-Update 1.1'"), 'UPDATE_NOTES: Vermerk „Neujahrs-Update 1.1“ am Eintrag 129 fehlt');
+  assert.strictEqual(days[0].title, 'Neujahrs-Update 1.1', 'Tages-Gruppe trägt den Vermerk „Neujahrs-Update 1.1“');
   assert.strictEqual(days[0].items[5], 'Bluttrinker wirkt jetzt nur, wenn der Stich-Gewinner schon einen Stich hat.', 'v129 Punkt 6 (Bluttrinker)');
   assert.strictEqual(days[0].items[6], 'Fehler behoben: Ausgelöschte Sonderkarten zeigen keine Wirkung mehr.', 'v129 Punkt 7 (Ausgelöschte Karten)');
   assert.strictEqual(nctx.unseenFlag(128, 129), true, 'v129 ungesehen: roter Punkt an');
   assert.strictEqual(nctx.auto(128, 129, '2026-12-31'), true, 'v129 von heute: Overlay poppt auf');
   console.log('OK Client: Update-Infos – Tages-Zusammenfassung (nur jüngster Tag), Overlay nur bei Updates von heute, roter Punkt bis zum Öffnen, Gesehen erst beim Wegklicken');
+}
+{
+  // --- Fix-Paket zur v129 (Dennis-Befunde aus der Test-App):
+  // (1) „Schnelles Spiel“ startete keine Partie: quickPlay nutzte
+  //     den rohen api()-Weg, übernahm tableId/token NIE in die
+  //     globalen Variablen und sein Fehlerzweig rief die nicht
+  //     existierende Funktion flashButtonError auf – das Polling
+  //     lief gegen /api/tables/null (404), die serverseitig längst
+  //     gestartete Partie erschien nie. Jetzt läuft quickPlay über
+  //     denselben post()-Pfad wie Tutorial/Tages-Challenge.
+  const qpStart = appJs.indexOf('async function quickPlay()');
+  assert.ok(qpStart >= 0, 'quickPlay fehlt');
+  const qpBody = appJs.slice(qpStart, appJs.indexOf('\n}', qpStart));
+  assert.ok(qpBody.includes("post('/api/tables'"), 'quickPlay muss über post() erstellen');
+  assert.ok(qpBody.includes('tableId = d.tableId') && qpBody.includes('token = d.token'),
+    'quickPlay muss tableId/token aus der Antwort übernehmen (Bug: Polling gegen null)');
+  assert.ok(qpBody.includes('pushBackGuard'), 'quickPlay muss den Zurück-Schutz setzen');
+  assert.ok(qpBody.includes("type: 'start'"), 'quickPlay muss die Partie starten');
+  assert.ok(qpBody.includes('startPolling()'), 'quickPlay muss das Polling starten');
+  assert.ok(qpBody.includes('showErr(e)'), 'quickPlay-Fehler müssen sichtbar gemeldet werden');
+  assert.ok(!appJs.includes('flashButtonError'), 'flashButtonError existiert nicht und darf nirgends aufgerufen werden');
+  // Zufallsregeln (v129) unverändert in quickPlay (interne Schlüssel:
+  // basis/jubilaeum/dennis = die drei Pakete, Runden 5/8/0=Standard,
+  // vier Schwierigkeits-Schlüssel, bidMode 'offen' = Standard-Ansage):
+  for (const frag of ["['basis', 'jubilaeum', 'dennis']", '3 + Math.floor(Math.random() * 4)',
+    'pick([5, 8, 0])', "['lehrling', 'schatten', 'bannkreis', 'erzmagier']", "bidMode: 'offen'"])
+    assert.ok(qpBody.includes(frag), `quickPlay-Zufallsregel fehlt: ${frag}`);
+  // Gleiche Animation wie „Spiel erstellen“/„Spiel beitreten“:
+  assert.ok(appJs.includes("portalBurn(e.currentTarget, () => quickPlay())"),
+    'Schnelles Spiel muss über portalBurn laufen (gleiche Animation wie die anderen Menü-Knöpfe)');
+  console.log('OK Client: Schnelles Spiel – post()-Pfad mit Sitz-Übernahme, Polling, portalBurn-Animation, Zufallsregeln');
+}
+{
+  // (2) „Alle Profile“ hing ewig auf „Lade Spieler …“: Die in v129
+  //     neue Spieler-Status-Hilfsfunktion hieß statusText – genau
+  //     wie der Spiel-Kommentator weiter unten in app.js. Die
+  //     spätere Definition gewann, jede Profilzeile warf mit
+  //     state === null (Hauptmenü) eine TypeError, das Rendern
+  //     starb mitten in der Liste und der Platzhalter blieb stehen.
+  //     Schutz 1: Jede der beiden Funktionen existiert genau EINMAL
+  //     und unter eigenem Namen.
+  const count = (hay, needle) => hay.split(needle).length - 1;
+  assert.strictEqual(count(appJs, 'function statusText('), 1, 'Genau EIN Spiel-Kommentator statusText() erlaubt');
+  assert.strictEqual(count(appJs, 'function playerStatusText('), 1, 'Genau EIN Spieler-Status playerStatusText() erlaubt');
+  assert.ok(count(appJs, 'playerStatusText(p)') >= 5, 'Profil-/Freundes-Listen müssen playerStatusText(p) nutzen');
+  // Schutz 2: Die „Alle Profile“-Liste rendert funktional (vm) mit
+  // dem echten Lobby-Abschnitt aus app.js – inkl. Status-Spalte und
+  // Profilen mit/ohne activity-Feld, bei state === null wie im
+  // Hauptmenü (genau dort warf die Kollision).
+  const lobbyStart = appJs.indexOf('// ---------- Hauptmenü-Lobby: Online-Zähler, Chat, alle Profile ----------');
+  const lobbyEnd = appJs.indexOf('\nfunction openDm(');
+  assert.ok(lobbyStart >= 0 && lobbyEnd > lobbyStart, 'Lobby-Abschnitt in app.js gefunden');
+  const chunk = appJs.slice(lobbyStart, lobbyEnd);
+  const mkEl = () => ({ innerHTML: '', textContent: '', value: '', dataset: {},
+    scrollHeight: 0, scrollTop: 0, clientHeight: 0,
+    classList: { add() {}, remove() {}, toggle() {} },
+    setAttribute() {}, querySelector: () => null, querySelectorAll: () => [] });
+  const els = {};
+  const c = { console, setTimeout, clearTimeout, setInterval, clearInterval,
+    document: { querySelector: s => (els[s] ||= mkEl()), querySelectorAll: () => [],
+      getElementById: () => mkEl(), createElement: () => mkEl(), body: mkEl(), addEventListener() {} },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { origin: 'http://test', href: '' }, navigator: {}, URLSearchParams,
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+    state: null, currentScreen: 'main',
+    $: s => (els[s] ||= mkEl()), $$: () => [],
+    hasProfile: () => true, getProfile: () => ({ id: 'p-dennis' }),
+    knownOpenGames: [], esc: s => String(s ?? ''),
+    avatarHtml: () => '<span>A</span>', displayName: p => p.name,
+    nameSpanHtml: s => String(s ?? ''), leagueBadge: () => '',
+    refreshDailyBadge() {}, api: async () => ({}), showErr() {}, toast() {} };
+  c.window = c; c.globalThis = c;
+  vm.createContext(c);
+  vm.runInContext(chunk + '\nthis.__r = renderLobbyModal; this.__setTab = v => { lobbyTab = v; };', c);
+  c.__setTab('all');
+  const data = { profiles: [
+      { id: 'p-dennis', name: 'Dennis', level: 2, online: true, own: true, activity: 'playing', ladderPoints: 20 },
+      { id: 'p-luna', name: 'Luna', level: 5, online: true, activity: 'lobby', ladderPoints: 34 },
+      { id: 'p-ka05', name: 'Ka05', level: 4, online: true, ladderPoints: 20 },
+      { id: 'p-off', name: 'Weg', level: 1, online: false, ladderPoints: 20 },
+    ], chat: [], openGames: [], onlinePlayers: 3, onlineGames: 0,
+    runningGames: 0, waitingGames: 0, profileCount: 4, friendsOnline: 0 };
+  c.__r(data); // darf NICHT werfen (genau das war der Bug)
+  const html = els['#lobby-profile-list'].innerHTML;
+  assert.ok(html.includes('Alle Profile'), 'Alle-Profile-Überschrift fehlt');
+  for (const frag of ['Dennis', 'Luna', 'Ka05', 'Im Spiel', 'Spiel offen'])
+    assert.ok(html.includes(frag), `Alle-Profile-Liste: Inhalt fehlt: ${frag}`);
+  assert.ok(!html.includes('Lade Spieler'), 'Platzhalter „Lade Spieler …“ darf nach dem Rendern nicht stehen bleiben');
+  console.log('OK Client: „Alle Profile“ rendert (Status-Kollision statusText/playerStatusText abgesichert)');
+}
+{
+  // (3) Wochen-Challenge: kleine Kartenrücken-Vorschau bei der
+  //     „Diese Woche zu holen“-Zeile (Dennis-Wunsch, ohne
+  //     Update-Infos-Eintrag).
+  assert.ok(appJs.includes('weekly-back-preview'), 'Wochen-Vorschau-Klasse fehlt im Tages-Menü');
+  assert.ok(appJs.includes('cardBackImg(w.reward.back)'), 'Wochen-Vorschau muss den aktiven Wochen-Rücken zeigen');
+  assert.ok(css.includes('.weekly-back-preview'), 'Wochen-Vorschau-Stil fehlt in style.css');
+  // (4) Update-Infos-Overlay scrollbar (Dennis): Karte mit
+  //     Maximalhöhe + eigenem Scrollen inkl. Touch.
+  assert.ok(css.includes('max-height:calc(100dvh - 96px);overflow-y:auto;-webkit-overflow-scrolling:touch'),
+    'Update-Infos-Karte muss scrollbar sein (max-height + overflow-y:auto + Touch)');
+  // (5) Version bleibt 129 (Dennis): kein v130-Hochzählen.
+  assert.ok(swJs.includes("shadowtrick-v129"), 'SW-Cache muss shadowtrick-v129 bleiben');
+  assert.ok(!swJs.includes('v130'), 'SW-Cache darf nicht auf v130 hochgezählt sein');
+  console.log('OK Client: Wochen-Vorschau, scrollbares Update-Overlay, Version 129');
 }
 {
   // Anleitung komplett neu verfasst (Dennis): eigene Formulierungen,

@@ -83,7 +83,7 @@ function pollGoneDecision(firstGoneAt, now) {
   return now - firstGoneAt >= GONE_GRACE_MS ? 'gone' : 'wait';
 }
 let pollGoneSince = null;
-let reclaimTriedFor = null; // Tisch-ID, für die der Wiedereinstieg (reclaim) schon versucht wurde (v129)
+
 let pollInFlight = false; // kein Stapel überlappender Polling-Abrufe
 let pollOwner = 0; // Besitzer der Polling-Sperre (Reconnect übernimmt)
 let state = null, pollTimer = null, shownEvents = new Set(), toastQueue = [], toastBusy = false, toastTimer = null;
@@ -3078,7 +3078,12 @@ function chatTime(at) {
 // Spiel“ (sitzt in einer laufenden Partie), „Online“ (online ohne
 // Tisch). Offline → „Offline“ (in Listen, die nur Online-Spieler
 // zeigen, kommt das nicht vor). Der Server liefert p.activity.
-function statusText(p) {
+// ACHTUNG Name: NICHT „statusText“ nennen – so heißt weiter unten
+// schon die Kommentator-Zeile des Spiels (ohne Argument). Die
+// Doppelbelegung in v129 hat diese Funktion hier verdrängt und
+// alle Spieler-Listen im Sozialmenü/Freunde-Bereich mit einer
+// Ausnahme auf dem Lade-Platzhalter eingefroren (Fix in v129).
+function playerStatusText(p) {
   if (p && p.activity === 'lobby') return 'Spiel offen';
   if (p && p.activity === 'playing') return 'Im Spiel';
   return p && p.online ? 'Online' : 'Offline';
@@ -3117,7 +3122,7 @@ function renderLobbyModal(data) {
       + (onlinePeople.length ? onlinePeople.map(p => `
       <div class="friend-row lobby-profile-row">${p.guest ? '<span class="avatar small">👤</span>' : avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
         <span class="friend-name"><span class="online-dot on"></span>${nameSpanHtml(p.guest ? 'Gast (ohne Profil)' : displayName(p, { own:p.own }))}
-        <small>${statusText(p)}</small></span>${p.own ? '<span class="chip">DU</span>' : ''}</div>`).join('')
+        <small>${playerStatusText(p)}</small></span>${p.own ? '<span class="chip">DU</span>' : ''}</div>`).join('')
         : '<div class="hint lobby-empty">Gerade ist niemand online.</div>');
   } else if (profileList && lobbyTab === 'all') {
     // Nur eine Liste: alle angelegten Profile.
@@ -3125,7 +3130,7 @@ function renderLobbyModal(data) {
     profileList.innerHTML = '<h3 class="menu-subheading">Alle Profile</h3>' + (data.profiles.length ? data.profiles.map(p => `
       <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
         <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span>${nameSpanHtml(displayName(p, { own:p.own }))}${leagueBadge(p)}
-        <small>${statusText(p)} · ${p.ladderPoints ?? 20} Punkte</small></span>
+        <small>${playerStatusText(p)} · ${p.ladderPoints ?? 20} Punkte</small></span>
         ${p.own ? '<span class="chip">DU</span>' : !hasProfile() ? '' : friendButtons(p, { list:true })}
       </div>`).join('')
       : '<div class="hint lobby-empty">Noch keine Profile angelegt.</div>')
@@ -3181,7 +3186,7 @@ function renderFriendsOnlineList(data) {
   list.innerHTML = on.length ? on.map(p => { const og = openGameFor(p.id); return `
     <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
       <span class="friend-name"><span class="online-dot on"></span>${nameSpanHtml(displayName(p, { own:p.own }))}
-      <small>${statusText(p)}</small></span>
+      <small>${playerStatusText(p)}</small></span>
       <button class="btn slim" data-fo-dm="${esc(p.id)}">✉ Nachricht${dmBadgeFor(p.id)}</button>
       ${og ? `<button class="btn slim" data-fo-join="${esc(og.tableId)}">🎮 Beitreten</button>` : ''}
       <button class="btn slim" data-fo-invite="${esc(p.id)}">Einladen</button>
@@ -3270,7 +3275,7 @@ let lobbyFriendsData = null;
 function socialFriendRow(p) {
   return `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
     <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span>${nameSpanHtml(displayName(p))}${leagueBadge(p)}
-    <small>${statusText(p)} · ${p.ladderPoints ?? 20} Punkte</small></span>
+    <small>${playerStatusText(p)} · ${p.ladderPoints ?? 20} Punkte</small></span>
     ${friendButtons(p, { list:true })}</div>`;
 }
 async function loadLobbyFriends() {
@@ -3490,26 +3495,33 @@ async function achievementsMenu() {
 // Schwierigkeit (alle vier Stufen), Ansage-Modus immer Standard,
 // keine Twists. Läuft über den normalen Bot-Spiel-Startweg
 // (Tisch erstellen → starten → Polling), wie bei der Tages-Challenge.
-async function quickPlay(btn) {
+async function quickPlay() {
   try {
-    const { name, profile } = gameIdentity();
+    const ident = gameIdentity();
     const pick = arr => arr[Math.floor(Math.random() * arr.length)];
     const mode = pick(['basis', 'jubilaeum', 'dennis']);
     const playerCount = 3 + Math.floor(Math.random() * 4); // 3–6
     const rounds = pick([5, 8, 0]); // 0 = Standard-Rundenzahl
     const difficulty = pick(['lehrling', 'schatten', 'bannkreis', 'erzmagier']);
     const opts = getOptions();
-    const r = await api('/api/tables', { method:'POST', body: JSON.stringify({
-      name, profile, playerCount, rounds, mode, bidMode: 'offen',
+    const d = await post('/api/tables', {
+      name: ident.name, profile: ident.profile, playerCount, rounds, mode, bidMode: 'offen',
       plusMinus: localStorage.getItem('wiz-plusminus') !== '0',
-      difficulty, tempo: opts.tempo, announce: opts.announce }) });
-    if (r.error) throw new Error(r.error);
-    saveSeat(r.tableId, r.token, r.seat);
-    const s = await api(`/api/tables/${r.tableId}/action`, { method:'POST',
-      body: JSON.stringify({ token: r.token, type: 'start' }) });
-    if (s.error) throw new Error(s.error);
+      difficulty, tempo: opts.tempo, announce: opts.announce });
+    // Wie bei jedem anderen Einstieg (Tutorial/Tages-Challenge/Setup):
+    // Die globalen Tisch-Variablen MÜSSEN aus der Antwort gesetzt und
+    // der Poll-Zustand zurückgesetzt werden, bevor startPolling()
+    // läuft – sonst pollt der Client den alten (oder gar keinen)
+    // Tisch und die eben gestartete Partie erscheint nie (Bug v129:
+    // quickPlay setzte tableId/token nicht, die Partie lief
+    // serverseitig unsichtbar weiter).
+    tableId = d.tableId; token = d.token;
+    state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
+    saveSeat(tableId, token);
+    pushBackGuard('/?t=' + tableId);
+    await post(`/api/tables/${tableId}/action`, { token, type: 'start' });
     startPolling();
-  } catch (e) { if (btn) flashButtonError(btn, e.message); }
+  } catch (e) { showErr(e); }
 }
 
 async function dailyMenu() {
@@ -3543,7 +3555,7 @@ async function dailyMenu() {
       const w = data.weekly;
       wbox.innerHTML = `
         <h3 class="menu-subheading">🎁 Wochen-Challenge</h3>
-        <p>Diese Woche zu holen: <b>${esc(w.reward.backLabel)}</b> (Kartenrücken) + Titel <b>„${esc(w.reward.title)}“</b> – schaffst du alle 7 Tages-Challenges dieser Woche (Montag bis Sonntag), gehört beides dir, für immer.</p>
+        <p class="weekly-reward-line"><img class="weekly-back-preview" src="${cardBackImg(w.reward.back)}" alt=""><span>Diese Woche zu holen: <b>${esc(w.reward.backLabel)}</b> (Kartenrücken) + Titel <b>„${esc(w.reward.title)}“</b> – schaffst du alle 7 Tages-Challenges dieser Woche (Montag bis Sonntag), gehört beides dir, für immer.</span></p>
         <p>${w.unlocked ? '✅ Diese Woche schon geschafft – Belohnung ist in deinem Profil!' : `Du hast <b>${w.daysDone} von 7</b> Tagen dieser Woche geschafft.`}</p>
         <div id="weekly-list">${w.list.length ? `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Tage</th></tr>
           ${w.list.map((r,i)=>`<tr class="${r.id===prof.id?'own-row':''}"><td>${i+1}</td>
@@ -3584,7 +3596,7 @@ async function friendsMenu() {
   enterScreen('friends'); heartbeat();
   const row = p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
     <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span>${nameSpanHtml(displayName(p))}${leagueBadge(p)}
-    <small>${statusText(p)} · ${p.ladderPoints ?? 20} Punkte</small></span>
+    <small>${playerStatusText(p)} · ${p.ladderPoints ?? 20} Punkte</small></span>
     ${friendButtons(p, { list:true })}</div>`;
   const load = async () => {
     try {
@@ -3828,12 +3840,12 @@ const UPDATE_NOTES = {
   127: { date: '2026-12-31', items: [
     'Fehler bei Sonderkarte Bannkreis wurde behoben',
   ] },
-  129: { date: '2026-12-31', items: [
+  129: { date: '2026-12-31', title: 'Neujahrs-Update 1.1', items: [
     'Neu: „Schnelles Spiel“ im Hauptmenü – ein Tipp und die Partie startet mit zufälligen Einstellungen.',
     'Neu: Wochen-Challenge – schaffst du alle 7 Tages-Challenges einer Woche, schaltest du einen exklusiven Kartenrücken und einen Titel frei. Was diese Woche zu holen ist, steht bei der Tages-Challenge – dazu gibt es eine Wochen-Rangliste.',
     'Rangliste neu sortiert: alle Spieler mit Punkten und Liga-Symbol in einer Liste. Die Bot-Statistiken findest du jetzt in deinem Profil.',
     'Neu: Bei Freunden und allen Spielern steht jetzt kurz dabei: „Spiel offen“, „Online“ oder „Im Spiel“.',
-    'Wer eine laufende Partie verlässt, wird durch einen Bot ersetzt – die Partie läuft für die anderen weiter, und du kannst über „Zurück ins Spiel“ wieder einsteigen.',
+    'Wer eine laufende Partie verlässt, wird durch einen Bot ersetzt – die Partie läuft für die anderen weiter.',
     'Bluttrinker wirkt jetzt nur, wenn der Stich-Gewinner schon einen Stich hat.',
     'Fehler behoben: Ausgelöschte Sonderkarten zeigen keine Wirkung mehr.',
   ] },
@@ -3848,9 +3860,13 @@ function updateDayGroups(currentVersion, notes) {
   for (const v of Object.keys(src).map(Number).filter(v => v <= currentVersion).sort((a, b) => b - a)) {
     const entry = src[v];
     if (!entry || !entry.date || !Array.isArray(entry.items)) continue;
-    if (!byDate.has(entry.date)) byDate.set(entry.date, { date: entry.date, versions: [], items: [] });
+    if (!byDate.has(entry.date)) byDate.set(entry.date, { date: entry.date, versions: [], items: [], title: null });
     const g = byDate.get(entry.date);
     g.versions.push(v);
+    // Sichtbarer Vermerk des Tages (z. B. „Neujahrs-Update 1.1“):
+    // Es zählt der Titel der NEUESTEN Version des Tages (die
+    // Schleife läuft von neu nach alt, der erste Titel gewinnt).
+    if (!g.title && entry.title) g.title = entry.title;
     g.items.push(...entry.items);
   }
   return [...byDate.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
@@ -3939,6 +3955,7 @@ function showUpdateNewsOverlay(day) {
   if (!el) { el = document.createElement('div'); el.id = 'news-overlay'; document.body.appendChild(el); }
   el.innerHTML = `<div class="news-card"><div class="news-title">SHADOWTRICK Alpha</div>`
     + `<div class="news-date">Neues vom ${esc(formatUpdateDate(day.date))}</div>`
+    + (day.title ? `<div class="news-edition">${esc(day.title)}</div>` : '')
     + `<ul class="news-list">`
     + day.items.map(t => `<li>${esc(t)}</li>`).join('') + `</ul>`
     + `<button type="button" class="btn news-close">Alles klar</button></div>`;
@@ -4045,7 +4062,7 @@ function mainMenu() {
       <div class="err" id="err"></div>
       </div>
     </div>`;
-  $('#menu-quick').onclick = e => quickPlay(e.currentTarget);
+  $('#menu-quick').onclick = e => portalBurn(e.currentTarget, () => quickPlay());
   $('#menu-play').onclick = e => portalToSetup(e.currentTarget);
   $('#menu-join').onclick = e => portalToJoin(e.currentTarget);
   $('#menu-news').onclick = openUpdateNews;
@@ -5543,13 +5560,6 @@ function startPolling() {
       setConnLost(false);
       if (s.mySeat !== null && s.mySeat !== undefined) saveSeat(tableId, token);
       noteSessionTable(tickTable, s); // Tisch in dieser Sitzung bestätigt („bekannt vorhanden“)
-      // Wiedereinstieg (v129): Der eigene Platz ist ein Away-Platz
-      // (freiwillig verlassen, Bot spielt weiter) – per „reclaim“
-      // vom Bot zurückübernehmen, genau einmal je Tisch.
-      if (s.awaySeat !== null && s.awaySeat !== undefined && reclaimTriedFor !== tickTable) {
-        reclaimTriedFor = tickTable;
-        act({ type: 'reclaim' }).catch(() => {});
-      }
       // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
       if (!eventsReady) { eventsReady = true; for (const ev of s.events) shownEvents.add(ev.id); }
       else queueEvents(s);
@@ -5670,28 +5680,20 @@ async function act(body) {
 }
 // Spiel verlassen: Der Platz wird auch beim Server freigegeben
 // (Lobby: Platz frei + Führungs-Nachfolge; laufendes Spiel: Bot
-// übernimmt) – nicht nur lokal vergessen. Nur ein bewusstes Beenden
-// löst das aus; App schließen/Handy sperren behält den Platz (24 h).
-// Laufende Partie (v129, „Wer geht, wird ersetzt“): Der Server hält
-// den Platz als Wiedereinstieg (Antwort away: true) – dann bleibt
-// der gespeicherte Zugang lokal bestehen, damit im Hauptmenü
-// „Zurück ins Spiel“ steht und der Platz per „reclaim“ vom Bot
-// zurückübernommen werden kann. In der Lobby (oder bei gameEnd)
-// ist das Verlassen endgültig wie bisher.
+// übernimmt den Platz, der Aussteiger ist endgültig raus – kein
+// Wiedereinstieg nach bewusstem Verlassen) – nicht nur lokal
+// vergessen. Nur ein bewusstes Beenden löst das aus; App
+// schließen/Handy sperren oder Verbindungsverlust behält den
+// Platz (Wiedereinstieg über „Zurück ins Spiel“ bleibt dafür).
 function leaveGame(ask = true) {
   const go = async () => {
     const lt = tableId, lk = token;
-    let away = false;
     if (lt && lk) {
-      try {
-        const r = await post(`/api/tables/${lt}/action`, { token: lk, type: 'leave', profileId: myProfileId() });
-        away = !!(r && r.away);
-      } catch {}
+      try { await post(`/api/tables/${lt}/action`, { token: lk, type: 'leave', profileId: myProfileId() }); } catch {}
     }
     clearInterval(pollTimer); pollTimer = null;
-    if (!away) clearSeat(tableId);
+    clearSeat(tableId);
     tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
-    reclaimTriedFor = null;
     shownEvents.clear(); toastQueue = []; toastBusy = false; clearTimeout(toastTimer);
     audioPrev = null; audioPlayedKeys.clear(); fxPrev = null; fxPlayedKeys.clear(); fxSuckedTrickKey = null; clearCardFx();
     $('#toast').classList.add('hidden'); closeModal();
@@ -6008,7 +6010,7 @@ async function loadLobbyInviteFriends() {
     box.innerHTML = friends.length ? friends.map(p => `
       <div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
         <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>
-        <br><small>${statusText(p)}</small></span>
+        <br><small>${playerStatusText(p)}</small></span>
         <button class="btn slim" data-lobby2-invite="${esc(p.id)}">Einladen</button>
       </div>`).join('')
       : '<div class="hint">Noch keine Freunde – im Sozialmenü kannst du Freundschaftsanfragen schicken.</div>';
