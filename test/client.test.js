@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v118'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=118') && swJs.includes('/style.css?v=118'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v119'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=119') && swJs.includes('/style.css?v=119'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -1561,6 +1561,59 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   console.log('OK Client: Wiedereinstieg „Zurück ins Spiel“ direkt in der Setup-Ansicht');
 }
 
+// „Zurück ins Spiel“ als eigene, frei stehende Leiste ÜBER dem
+// Einstellungs-Panel (Dennis): Im Setup steht die Zeile außerhalb/
+// oberhalb des Panels, im Hauptmenü trägt sie dieselbe Leisten-
+// Klasse (konsistent). Dazu: Start-Countdown-Anzeige in der Lobby.
+{
+  const barAt = appJs.indexOf('function setupMenu()');
+  const barEnd = appJs.indexOf('async function checkSavedTable()', barAt);
+  const barSrc = appJs.slice(barAt, barEnd);
+  assert.ok(barSrc.indexOf('id="rejoin-row"') > -1
+    && barSrc.indexOf('id="rejoin-row"') < barSrc.indexOf('class="panel menu-panel"'),
+    'Rejoin-Zeile steht im Setup nicht ÜBER dem Panel');
+  assert.ok(barSrc.includes('rejoin-row rejoin-bar'), 'Rejoin-Zeile im Setup ohne Leisten-Klasse');
+  assert.strictEqual((appJs.match(/rejoin-row rejoin-bar/g) || []).length, 2,
+    'Leisten-Klasse muss in Setup + Hauptmenü auftauchen (konsistent)');
+  const cssBar = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
+  assert.ok(cssBar.includes('.rejoin-bar{'), 'Leisten-CSS (.rejoin-bar) fehlt');
+  assert.ok(cssBar.includes('.start-countdown{'), 'Countdown-CSS (.start-countdown) fehlt');
+  assert.ok(appJs.includes('id="start-countdown"') && appJs.includes('Spiel startet in'),
+    'Start-Countdown-Anzeige in der Lobby fehlt');
+  assert.ok(appJs.includes('state.startCountdown'), 'Lobby liest den Server-Countdown nicht');
+  console.log('OK Client: „Zurück ins Spiel“ als eigene Leiste über dem Panel + Countdown-Anzeige');
+}
+
+// Stich-Aufpopp-Fix (Dennis): Nach der Riss-Einzieh-Animation
+// bleiben die Karten abgeräumt – ein Re-Render/Poll mit demselben
+// Server-State darf den Stich nicht wieder in voller Größe zeigen.
+// Die Animation selbst (fx-sucked/fxSuck) bleibt unverändert, die
+// „Letzter Stich“-Ansicht läuft weiter über state.lastTrick.
+{
+  const keySrc = appJs.match(/function trickRenderKey\(s\) \{[\s\S]*?\n\}/);
+  assert.ok(keySrc, 'trickRenderKey in app.js gefunden');
+  const kctx = {};
+  vm.runInNewContext(keySrc[0] + '; this.key = trickRenderKey;', kctx);
+  const trickA = { round: 3, trick: [{ seat: 0, cardId: 'bombe' }, { seat: 1, cardId: 'r7' }] };
+  const trickA2 = { round: 3, trick: [{ seat: 0, cardId: 'bombe' }, { seat: 1, cardId: 'r7' }] };
+  const trickB = { round: 3, trick: [{ seat: 2, cardId: 'g5' }] }; // erster Stich des neuen Stichs
+  assert.strictEqual(kctx.key(trickA), kctx.key(trickA2),
+    'gleicher Stich → gleicher Schlüssel (Re-Render erkennt den abgeräumten Stich)');
+  assert.notStrictEqual(kctx.key(trickA), kctx.key(trickB),
+    'neuer Stich → neuer Schlüssel (Markierung hebt sich auf, Render normal)');
+  assert.strictEqual(kctx.key({ round: 3, trick: [] }), null, 'leerer Tisch → kein Schlüssel');
+  const suckSrc = appJs.match(/function suckTrickCards\(s\) \{[\s\S]*?\n\}/);
+  assert.ok(suckSrc, 'suckTrickCards in app.js gefunden');
+  assert.ok(suckSrc[0].includes('fxSuckedTrickKey = trickRenderKey(s)'),
+    'Einsauen markiert den Stich als abgeräumt');
+  assert.ok(!suckSrc[0].includes("classList.remove('fx-sucked')"),
+    'Einsauen entfernt die Klasse nicht mehr (das war die Aufpopp-Quelle)');
+  assert.ok(appJs.includes('const play = trickSucked ? null : playOf(p.seat);'),
+    'Render überspringt den abgeräumten Stich');
+  assert.ok(appJs.includes('const lt = state.lastTrick'), 'Letzter-Stich-Ansicht bleibt über lastTrick bestehen');
+  console.log('OK Client: Eingesaugter Stich bleibt abgeräumt (kein Aufpoppen bei Re-Render)');
+}
+
 // Lobby-Einstellungen im Setup ändern (Dennis): Hat der Spieler schon
 // eine eigene offene Lobby, heißt der große Button NICHT „Spiel
 // erstellen“, sondern „Änderungen übernehmen“ (Gastgeber, Wartephase)
@@ -2347,6 +2400,7 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
     vm.runInNewContext(graceSrc + '\n' + rejoinSrc[0] +
       '; this.check = checkSavedTable; this.attempt = rejoinAttempt;' +
       ' this.rejoinState = () => ({ search: rejoinSearch, notice: rejoinNotice, cand: rejoinCand });' +
+      ' this.noteTable = noteSessionTable;' +
       ' this.setHook = (fn) => { savedTableHook = fn; };' +
       ' this.hookCalls = () => hookCalls;', Object.assign(ctx, { hookCalls: calls.hooks }));
     return { ctx, els, calls, timers };
@@ -2442,5 +2496,59 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
       'klare Unerreichbar-Meldung statt Endlos-Suche');
     assert.ok(Object.values(timers).every(t => t === null), 'Such-Intervall ist gestoppt');
     console.log('OK Client: Wiedereinstieg – Server unerreichbar → Suche endet, Platz bleibt');
+  }
+
+  // Szenario 4: „Bekannt vorhanden“ (Dennis-Befund) – der Spieler
+  // war in dieser Sitzung gerade noch in seiner Lobby (Tisch-State
+  // geladen, tableId/state gesetzt) und geht per „← Zurück“ in die
+  // Erstellung. Der Eintrag erscheint sofort, OHNE Suche und OHNE
+  // den Such-/Server-Hinweis.
+  {
+    const clock = { now: 12000000 };
+    const seats = [{ tableId: 't-lobby', token: 'tok-lobby' }];
+    let apiCalls = 0;
+    const impl = async () => { apiCalls++; throw new Error('darf nicht gesucht werden'); };
+    const { ctx, els, calls, timers } = buildRejoinCtx(seats, impl, clock);
+    const hookArgs = [];
+    ctx.setHook((s, cand) => hookArgs.push([s, cand]));
+    const lobbyState = { mySeat: 0, phase: 'lobby',
+      players: [{ name: 'Dennis', claimed: true }, { name: 'Mia', claimed: true }] };
+    ctx.tableId = 't-lobby'; ctx.state = lobbyState; // Sitzung war gerade in der Lobby
+    await ctx.check(); await flush();
+    assert.strictEqual(apiCalls, 0, 'bekannt vorhandener Tisch wird nicht erneut gesucht');
+    assert.strictEqual(Object.keys(timers).length, 0, 'kein Such-Intervall für den bestätigten Tisch');
+    assert.ok(ctx.rejoinState().search && ctx.rejoinState().search.done === 'found',
+      'bestätigter Tisch gilt sofort als gefunden');
+    assert.strictEqual(els['#rejoin-row'].classList.contains('hidden'), false, 'Eintrag sichtbar');
+    assert.strictEqual(els['#rejoin-hint'].classList.contains('hidden'), true, 'KEIN Such-/Server-Hinweis');
+    assert.strictEqual(els['#rejoin-hint'].textContent, '', 'Hinweis-Text bleibt leer');
+    assert.strictEqual(hookArgs.length, 1, 'Setup-Hook über den vorhandenen Tisch informiert');
+    assert.strictEqual(hookArgs[0][0], lobbyState, 'Hook bekommt den Lobby-State dieser Sitzung');
+    els['#rejoin'].onclick();
+    assert.strictEqual(calls.polls, 1, 'Antippen steigt per Polling wieder ein');
+    console.log('OK Client: Wiedereinstieg – aus der Lobby zurück → Eintrag ohne Such-/Server-Hinweis');
+  }
+
+  // Szenario 5: Der Tisch wurde früher in dieser Sitzung per
+  // Polling bestätigt (noteSessionTable wie im Polling-Takt), der
+  // Spieler ist aktuell in keinem Tisch (tableId null) → trotzdem
+  // sofort „bekannt vorhanden“, keine Suche, kein Hinweis.
+  {
+    const clock = { now: 15000000 };
+    const seats = [{ tableId: 't-poll', token: 'tok-poll' }];
+    let apiCalls = 0;
+    const impl = async () => { apiCalls++; throw new Error('darf nicht gesucht werden'); };
+    const { ctx, els, timers } = buildRejoinCtx(seats, impl, clock);
+    const pollState = { mySeat: 1, phase: 'bidding',
+      players: [{ name: 'Mia', claimed: true }, { name: 'Dennis', claimed: true }] };
+    ctx.noteTable('t-poll', pollState); // wie der Polling-Takt nach erfolgreichem Laden
+    await ctx.check(); await flush();
+    assert.strictEqual(apiCalls, 0, 'per Polling bestätigter Tisch wird nicht erneut gesucht');
+    assert.strictEqual(Object.keys(timers).length, 0, 'kein Such-Intervall');
+    assert.ok(ctx.rejoinState().search && ctx.rejoinState().search.done === 'found',
+      'sofort als gefunden angeboten');
+    assert.strictEqual(els['#rejoin-row'].classList.contains('hidden'), false, 'Eintrag sichtbar');
+    assert.strictEqual(els['#rejoin-hint'].classList.contains('hidden'), true, 'KEIN Such-/Server-Hinweis');
+    console.log('OK Client: Wiedereinstieg – per Polling bestätigter Tisch ohne neue Suche');
   }
 })();

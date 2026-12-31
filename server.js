@@ -938,21 +938,79 @@ const humanSeats = t => t.players.filter(p => p.claimed && !p.isBot).map(p => p.
 // blockieren nichts. Serverseitig erzwungen, nicht nur im Client.
 const lobbyGuestsNotReady = t => (t.players || []).filter(p =>
   p.claimed && !p.isBot && p.seat !== (t.hostSeat ?? 0) && !p.ready);
-// Bewohner-Gastgeber: Er startet seine Lobby selbst – zeitnah, sobald
-// alle menschlichen Gäste bereit sind (kein Zwangs-Start nach Zeit,
-// kein Start, solange ein Gast nicht bereit ist). Geprüft wird bei
-// jedem auslösenden Ereignis (Beitritt, Bereit-Klick, Verlassen) und
-// zusätzlich als Wachhund bei jedem Sozial-Takt. Fehler werden
-// protokolliert statt verschluckt – der alte stille Fehlschlag im
-// Startversuch ließ Lobbys sonst endlos hängen.
-function maybeStartAiLobby(t) {
-  if (!t || !t.aiHost || t.phase !== 'lobby') return false;
-  if (!t.players.some(p => p.claimed && !p.isBot)) return false;
-  if (lobbyGuestsNotReady(t).length) return false;
+// --- Start-Countdown (Dennis) ---
+// Sobald alle menschlichen Gäste bereit sind (und mindestens einer
+// anwesend ist), läuft ein serverseitiger Countdown von 5 s – für
+// alle in der Lobby gleich sichtbar (View-Feld startCountdown mit
+// Restsekunden). Läuft er ungestört ab, startet die Partie
+// automatisch, genau einmal – der Gastgeber muss dann nicht mehr
+// selbst drücken (darf es aber vor Ablauf jederzeit, wie in v115).
+// Gilt für Menschen- und Bewohner-Gastgeber gleichermaßen. Bricht
+// die Bedingung weg (Gast nimmt „Bereit“ zurück) oder ändert sich
+// die Besetzung (Beitritt/Verlassen), wird der Countdown
+// abgebrochen und neu bewertet – niemand legt ungewollt los und
+// niemand hängt endlos (der 1-s-Takt pflegt alle Countdowns als
+// Wachhund, Fehler werden protokolliert statt verschluckt).
+// Sonderfall: Gastgeber ganz allein (keine menschlichen Gäste) –
+// kein Countdown, Direktstart per Knopf wie bisher.
+const START_COUNTDOWN_MS = +process.env.SHADOWTRICK_START_COUNTDOWN_MS || 5000;
+function startConditionMet(t) {
+  if (!t || t.phase !== 'lobby') return false;
+  const guests = (t.players || []).filter(p =>
+    p.claimed && !p.isBot && p.seat !== (t.hostSeat ?? 0));
+  return guests.length > 0 && guests.every(p => p.ready);
+}
+function refreshStartCountdown(t, now = Date.now()) {
+  if (!t) return;
+  if (!startConditionMet(t)) {
+    if (t.startCountdown) { t.startCountdown = null; t.version++; }
+    return;
+  }
+  if (!t.startCountdown) {
+    t.startCountdown = { endsAt: now + START_COUNTDOWN_MS };
+    t.version++;
+  }
+}
+// Besetzung hat sich geändert (Beitritt/Verlassen): laufenden
+// Countdown verwerfen und frisch bewerten – die Partie startet
+// frühestens einen vollen Countdown nach der letzten Änderung.
+function restartStartCountdown(t, now = Date.now()) {
+  if (t && t.startCountdown) { t.startCountdown = null; t.version++; }
+  refreshStartCountdown(t, now);
+}
+// Ablauf eines fälligen Countdowns: genau einmal starten (der
+// Countdown wird vorher gelöscht, die Phase wechselt – ein zweiter
+// Ablauf desselben Countdowns ist damit ausgeschlossen).
+function startCountdownTick(t, now = Date.now()) {
+  const cd = t && t.startCountdown;
+  if (!cd) return false;
+  if (!startConditionMet(t)) { t.startCountdown = null; t.version++; return false; }
+  if (now < cd.endsAt) return false;
+  t.startCountdown = null;
   try { startGameTracked(t); }
-  catch (e) { console.error('KI-Lobby-Start fehlgeschlagen:', e.message); return false; }
+  catch (e) { console.error('Auto-Start nach Countdown fehlgeschlagen:', e.message); return false; }
   touch(t);
   return true;
+}
+// Wachhund: Countdowns aller Lobbys pflegen und fällige starten –
+// fängt auch verlorene Auslöser-Ereignisse ab (1-s-Takt + Tests).
+function lobbyCountdownTick(now = Date.now()) {
+  for (const t of tables.values()) {
+    if (t.phase !== 'lobby') { if (t.startCountdown) t.startCountdown = null; continue; }
+    refreshStartCountdown(t, now);
+    startCountdownTick(t, now);
+  }
+}
+// Bewohner-Gastgeber: Er „startet“ seine Lobby über denselben
+// Countdown – sobald alle menschlichen Gäste bereit sind, läuft er
+// los, und der Ablauf startet die Partie (kein Sofort-Start mehr,
+// kein Zwangs-Start nach bloßer Zeit, kein Start bei unbereitem
+// Gast). Geprüft bei jedem Ereignis und als Wachhund im Sozial-Takt.
+function maybeStartAiLobby(t, now = Date.now()) {
+  if (!t || !t.aiHost || t.phase !== 'lobby') return false;
+  if (!t.players.some(p => p.claimed && !p.isBot)) return false;
+  refreshStartCountdown(t, now);
+  return startCountdownTick(t, now);
 }
 // Pausen, damit man jede Karte auf dem Tisch sehen kann (Dennis: kein
 // Instant-Verlieren): nach jeder gespielten Karte 1,4 s, am Stichende
@@ -1015,6 +1073,14 @@ function view(t, seat) {
   v.paceWaitMs = Math.max(0, (t._paceUntil || 0) - Date.now());
   const pc = pace(t);
   v.tempoFactor = pc.delayFactor; v.announceFactor = pc.announce;
+  // Start-Countdown (Bereit-System): Läuft, sobald alle
+  // menschlichen Gäste bereit sind; alle Clients sehen denselben
+  // Server-Zustand inkl. Restsekunden.
+  v.startCountdown = null;
+  if (t.phase === 'lobby' && t.startCountdown) {
+    v.startCountdown = { endsAt: t.startCountdown.endsAt,
+      seconds: Math.max(0, Math.ceil((t.startCountdown.endsAt - Date.now()) / 1000)) };
+  }
   // Zug-Uhr: nur in Spielen mit echten Mitspielern. Der Client zeigt
   // den Countdown für den Spieler, der dran ist.
   v.turnClock = null;
@@ -1849,7 +1915,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 400, { error: 'Du bist schon in einem anderen Spiel. Verlasse es zuerst (im Hauptmenü über das rote ✕ daneben), dann kannst du hier beitreten.' });
         const tok = token();
         const p = E.joinTable(t, b.name, tok, b.profile);
-        maybeStartAiLobby(t); // Wiederbeitritt eines bereiten Gastes kann den Bewohner-Start auslösen
+        restartStartCountdown(t); // Beitritt bricht einen laufenden Countdown ab und bewertet neu
         touch(t);
         return json(res, 200, { token: tok, seat: p.seat });
       }
@@ -1874,6 +1940,7 @@ const server = http.createServer(async (req, res) => {
           bidMode: b.bidMode, plusMinus: b.plusMinus, einfarbig: b.einfarbig, grossmagier: b.grossmagier,
           trumpFirstRound: b.trumpFirstRound === true, difficulty: b.difficulty, tempo: b.tempo,
           announce: b.announce, seriesGames: b.seriesGames });
+        refreshStartCountdown(t); // Einstellungen setzen „Bereit“ zurück → Countdown ggf. abbrechen
         touch(t);
         return json(res, 200, view(t, seat));
       }
@@ -1921,7 +1988,7 @@ const server = http.createServer(async (req, res) => {
             tables.delete(t.id); saveSoon();
             return json(res, 200, { left: true, dissolved: true });
           }
-          maybeStartAiLobby(t); // Bewohner-Lobby: Verlassen löst Neubewertung aus (Rest bereit → Start)
+          restartStartCountdown(t); // Verlassen bricht den Countdown ab und bewertet neu (Rest bereit → neuer Countdown)
           touch(t); schedule(t);
           return json(res, 200, { left: true });
         }
@@ -1997,6 +2064,7 @@ const server = http.createServer(async (req, res) => {
             if (seat !== (t.hostSeat ?? 0)) throw new Error('Nur der Gastgeber startet.');
             const missing = lobbyGuestsNotReady(t);
             if (missing.length) throw new Error('Noch nicht alle Gäste bereit – warte auf: ' + missing.map(p => p.name).join(', ') + '.');
+            t.startCountdown = null; // manueller Start ersetzt den Countdown
             startGameTracked(t); break;
           }
           case 'ready': {
@@ -2007,8 +2075,9 @@ const server = http.createServer(async (req, res) => {
             if (seat === (t.hostSeat ?? 0)) throw new Error('Als Gastgeber startest du das Spiel, sobald alle Gäste bereit sind.');
             const me = t.players[seat];
             if (!me || !me.claimed || me.isBot) throw new Error('Kein Platz in diesem Spiel.');
-            me.ready = b.ready === undefined ? !me.ready : !!b.ready;
-            maybeStartAiLobby(t); // Bewohner-Gastgeber startet, sobald alle Gäste bereit sind
+            const wantReady = b.ready === undefined ? !me.ready : !!b.ready;
+            if (me.ready !== wantReady) { me.ready = wantReady; t.version++; } // Wechsel für alle Clients sichtbar machen
+            refreshStartCountdown(t); // alle Gäste bereit → Countdown läuft (auch beim Bewohner-Gastgeber)
             break;
           }
           case 'chooseTrump': E.chooseTrump(t, seat, b.suit); break;
@@ -2082,6 +2151,7 @@ setInterval(() => { const now = Date.now();
       turnClockTick(t, now);
     } catch (e) { console.error('uhr', e.message); }
   }
+  try { lobbyCountdownTick(now); } catch (e) { console.error('countdown', e.message); }
 }, 1000).unref();
 
 loadState();
@@ -2136,21 +2206,23 @@ if (require.main === module) {
 // auf – sichtbar in der Liste der offenen Spiele wie die Lobby eines
 // Menschen, aber immer nur eine gleichzeitig. Die Lobby wartet 3–8
 // Minuten: Kommt niemand, löst sie sich leise auf. Tritt ein echter
-// Spieler bei, startet der Bewohner als Gastgeber, sobald alle
-// menschlichen Gäste „Bereit“ gedrückt haben (Bereit-System) – nie
+// Spieler bei, läuft der Start-Countdown, sobald alle menschlichen
+// Gäste „Bereit“ gedrückt haben (Bereit-System + Countdown) – nie
 // ungewollt und nie nach bloßer Zeit.
 // Umgekehrt treten Bewohner auch offenen Lobbys echter Spieler bei –
 // verzögert (30–90 s) und höchstens 2 je Lobby, ohne Chat-Texte.
-// Der Beitritt läuft nach dem Wachhund-Prinzip: Der Sozial-Takt
-// stellt bei JEDEM Lauf sicher, dass für jede wartende Menschen-
-// Lobby ein Beitritt unterwegs ist oder sofort geschieht – es gibt
-// keinen Würfel-Pfad mehr, der eine Lobby dauerhaft leer lassen
-// könnte (die alte 85-%-Chance mit Neu-Planung ist ersetzt). Ist
-// niemand frei online (früh morgens/nachts ist das Band 0–2 bzw. 0),
-// kommt nach 2–4 Minuten Wartezeit genau EIN Bewohner extra online
-// und tritt bei – wie ein echter Spieler, der für einen wartenden
-// Freund reinkommt. Ohne wartende Lobby bleiben die Uhrzeit-Bänder
-// unverändert (nachts weiter leer).
+// Das gilt für JEDE offene Menschen-Lobby, auch die von Gast-
+// Spielern ohne Profil. Der Beitritt läuft nach dem Wachhund-
+// Prinzip mit ZEITGARANTIE: Verfügbar ist jeder online Bewohner,
+// der nicht an einem echten Tisch mit Menschen sitzt – wer nur
+// eine eigene, noch menschenleere Lobby hostet, löst sie auf und
+// kommt rüber (Menschen-Lobby hat Vorrang). So steht der erste
+// Beitritt spätestens ~90 s nach Lobby-Erstellung, solange
+// irgendein Bewohner online ist. Ist wirklich niemand online
+// (früh morgens/nachts ist das Band 0–2 bzw. 0), wacht genau EIN
+// Bewohner extra auf und tritt bei – der Beitritt steht dann
+// spätestens nach ~2 Minuten. Ohne wartende Lobby bleiben die
+// Uhrzeit-Bänder unverändert (nachts weiter leer).
 // Am Tisch spielt der Bewohner mit Bot-Logik unter seiner eigenen
 // Identität (Name/Avatar aus seinem Profil). Weil sein Sitz isBot ist,
 // bleibt er von Menschen-Liga und Tages-Rangliste ausgeschlossen und
@@ -2158,7 +2230,8 @@ if (require.main === module) {
 const AI_HOST_CHANCE = 0.05;                    // je Sozial-Takt, wenn keine KI-Lobby offen ist
 const AI_HOST_WINDOW_MS = [3 * 60e3, 8 * 60e3]; // Wartefenster einer KI-Lobby
 const AI_JOIN_DELAY_MS = [30e3, 90e3];          // Beitritts-Verzögerung in echte Lobbys
-const AI_WAKE_DELAY_MS = [2 * 60e3, 4 * 60e3];  // Wartezeit, bis ein Bewohner extra aufwacht
+const AI_WAKE_DELAY_MS = [60e3, 110e3];         // Weck-Fall: Beitritt steht spätestens nach ~2 Min.
+const AI_FIRST_JOIN_MS = 90e3;                  // Zeitgarantie: erster Beitritt ≤ ~90 s, sobald ein Bewohner online ist
 let aiHostCooldownUntil = 0;
 const aiRandBetween = (rand, [lo, hi]) => lo + rand() * (hi - lo);
 
@@ -2174,6 +2247,44 @@ function aiFreeOnlineResidents() {
   const busy = aiBusyResidentIds();
   return R.aiProfiles(ranking)
     .filter(p => R.aiIsOnline(ranking, p.id) && !busy.has(p.id));
+}
+// --- Verfügbarkeit für Lobby-Beitritte NEU (Dennis, Live-Befund) ---
+// Verfügbar ist jeder online Bewohner, der NICHT an einem echten
+// Tisch mit Menschen sitzt. Wer nur eine eigene, noch menschenleere
+// Bewohner-Lobby hostet, gilt als verfügbar – seine Lobby wird beim
+// Beitritt aufgelöst (Menschen-Lobby hat immer Vorrang vor leerer
+// Bewohner-Lobby). Simulierte Bewohner-Partien sind reine
+// Buchhaltung ohne Sitz und blockieren niemanden. Geschützt bleiben
+// nur echte Tische mit Menschen: wartende Lobbys mit Menschen und
+// laufende echte Partien – von dort wird niemand abgezogen.
+function aiSeatedWithHumans(id) {
+  for (const t of tables.values()) {
+    if (t.phase === 'gameEnd') continue;
+    if (!(t.players || []).some(p => p.aiResident === id)) continue;
+    if ((t.players || []).some(p => p.claimed && !p.isBot)) return true;
+  }
+  return false;
+}
+function aiJoinAvailableResidents() {
+  return R.aiProfiles(ranking)
+    .filter(p => R.aiIsOnline(ranking, p.id) && !aiSeatedWithHumans(p.id));
+}
+// Eigene, noch menschenleere Bewohner-Lobby des Bewohners (oder null).
+function aiEmptyOwnLobby(id) {
+  for (const t of tables.values())
+    if (t.aiHost && t.aiHost.residentId === id && t.phase === 'lobby'
+      && !(t.players || []).some(p => p.claimed && !p.isBot)) return t;
+  return null;
+}
+// Bewohner für einen Beitritt freimachen: eigene leere Lobby ggf.
+// auflösen (Menschen-Lobby hat Vorrang). Liefert die aufgelöste
+// Lobby oder null.
+function aiReleaseOwnLobby(prof, now, rand) {
+  const own = aiEmptyOwnLobby(prof.id);
+  if (!own) return null;
+  dissolveAiLobby(own);
+  aiHostCooldownUntil = now + aiRandBetween(rand, [2 * 60e3, 5 * 60e3]);
+  return own;
 }
 // Wartende offene Lobby eines echten Spielers: Lobby-Phase, echter
 // Gastgeber am Tisch, kein Dev-/Daily-/Tutorial-/Bewohner-Tisch.
@@ -2274,11 +2385,13 @@ function aiSocialStep(now = Date.now(), rand = Math.random) {
       }
       const humans = t.players.filter(p => p.claimed && !p.isBot).length;
       if (humans > 0) {
-        // Wachhund zum Bereit-System: Der Bewohner-Gastgeber startet,
-        // sobald alle menschlichen Gäste bereit sind (der Bereit-
-        // Klick startet sonst direkt beim Ereignis). Kein Zwangs-
-        // Start nach Zeit – niemand legt ungewollt los.
-        if (maybeStartAiLobby(t)) out.started.push(t.id);
+        // Wachhund zum Bereit-System: Der Bewohner-Gastgeber lässt
+        // den Start-Countdown laufen, sobald alle menschlichen
+        // Gäste bereit sind, und startet bei dessen Ablauf (der
+        // Bereit-Klick legt den Countdown sonst direkt beim
+        // Ereignis an). Kein Zwangs-Start nach bloßer Zeit –
+        // niemand legt ungewollt los.
+        if (maybeStartAiLobby(t, now)) out.started.push(t.id);
       } else if (now >= t.aiHost.closesAt) {
         // Niemand beigetreten: nach dem Wartefenster leise auflösen.
         dissolveAiLobby(t); out.dissolved.push(t.id);
@@ -2295,23 +2408,45 @@ function aiSocialStep(now = Date.now(), rand = Math.random) {
     if (!isWaitingHumanLobby(t)) continue;
     const seated = t.players.filter(p => p.aiResident).length;
     if (seated >= 2 || !t.players.some(p => !p.claimed)) { delete t._aiJoinAt; continue; }
-    if (!t._aiJoinSeenAt) t._aiJoinSeenAt = now; // Beginn der Wartezeit (Wach-Frist)
+    if (!t._aiJoinSeenAt) t._aiJoinSeenAt = now; // Beginn der Wartezeit (Garantie-/Wach-Frist)
+    // Beitritt ausführen: Bewohner freimachen (seine eigene, noch
+    // menschenleere Lobby wird aufgelöst – Menschen-Lobby hat
+    // Vorrang) und sofort setzen. Gilt für JEDE offene Menschen-
+    // Lobby, auch die von Gast-Spielern ohne Profil.
+    const doJoin = (prof, woke) => {
+      const dis = aiReleaseOwnLobby(prof, now, rand);
+      if (dis) out.dissolved.push(dis.id);
+      const seat = seatAiResident(t, prof);
+      if (!seat) return false;
+      if (woke) out.woke.push({ tableId: t.id, residentId: prof.id });
+      out.joined.push({ tableId: t.id, residentId: prof.id, seat: seat.seat });
+      touch(t);
+      t._aiJoinAt = now + aiRandBetween(rand, AI_JOIN_DELAY_MS); // ggf. zweiter Bewohner später
+      return true;
+    };
+    // ZEITGARANTIE (Dennis): Wartet die Lobby schon länger als
+    // AI_FIRST_JOIN_MS auf ihren ERSTEN Bewohner und ist irgendein
+    // Bewohner online verfügbar (notfalls aus seiner leeren eigenen
+    // Lobby), kommt der Beitritt SOFORT – kein weiterer Zufalls-
+    // Aufschub und kein verlorener Plan lässt ihn ausfallen.
+    if (seated === 0 && now - t._aiJoinSeenAt > AI_FIRST_JOIN_MS) {
+      const availNow = aiJoinAvailableResidents();
+      if (availNow.length && doJoin(availNow[Math.floor(rand() * availNow.length)], false)) continue;
+    }
     if (!t._aiJoinAt) { t._aiJoinAt = now + aiRandBetween(rand, AI_JOIN_DELAY_MS); continue; }
     if (now < t._aiJoinAt) continue;
-    const free = aiFreeOnlineResidents();
-    if (free.length) {
+    const avail = aiJoinAvailableResidents();
+    if (avail.length) {
       // Fälliger Beitritt geschieht sofort – kein Würfel mehr, der
       // ihn immer wieder neu planen und die Lobby leer lassen könnte.
-      const prof = free[Math.floor(rand() * free.length)];
-      const seat = seatAiResident(t, prof);
-      if (seat) { out.joined.push({ tableId: t.id, residentId: prof.id, seat: seat.seat }); touch(t); }
-      t._aiJoinAt = now + aiRandBetween(rand, AI_JOIN_DELAY_MS); // ggf. zweiter Bewohner später
+      doJoin(avail[Math.floor(rand() * avail.length)], false);
       continue;
     }
-    // Niemand frei online: Nach der Wach-Frist (2–4 Min. ab dem
-    // Entdecken der Lobby) genau EINEN Bewohner extra wecken und
-    // beitreten lassen – aber nur, wenn noch keiner in dieser Lobby
-    // sitzt (für einen zweiten wird niemand geweckt). Geht der Plan
+    // Niemand verfügbar online: Nach der Wach-Frist genau EINEN
+    // Bewohner extra wecken und beitreten lassen – aber nur, wenn
+    // noch keiner in dieser Lobby sitzt (für einen zweiten wird
+    // niemand geweckt). Die Frist ist so kurz, dass der Beitritt
+    // spätestens ~2 Min. nach Lobby-Erstellung steht. Geht der Plan
     // zwischendurch verloren (_aiJoinAt gelöscht), plant der Takt
     // oben einfach neu – die Wach-Frist ab _aiJoinSeenAt bleibt.
     if (seated === 0 && !t._aiWoke) {
@@ -2320,11 +2455,7 @@ function aiSocialStep(now = Date.now(), rand = Math.random) {
         const prof = aiWakeResident(now, rand);
         if (prof) {
           t._aiWoke = prof.id; onlineChanged = true;
-          out.woke.push({ tableId: t.id, residentId: prof.id });
-          const seat = seatAiResident(t, prof);
-          if (seat) { out.joined.push({ tableId: t.id, residentId: prof.id, seat: seat.seat }); touch(t); }
-          t._aiJoinAt = now + aiRandBetween(rand, AI_JOIN_DELAY_MS);
-          continue;
+          if (doJoin(prof, true)) continue;
         }
       }
     }
@@ -2359,6 +2490,9 @@ server._aiWorldTick = (rand, opts) => {
 };
 server._aiSocialStep = (rand, now) => aiSocialStep(
   now === undefined ? Date.now() : now, rand || Math.random);
+// Test-Haken für den Start-Countdown: ein Wachhund-Takt mit
+// wählbarer Zeit (Pflege + Ablauf aller Lobby-Countdowns).
+server._lobbyTick = (now) => lobbyCountdownTick(now === undefined ? Date.now() : now);
 server._openGames = () => openGamesList();
 server._formatRegion = formatRegion;
 module.exports = server;

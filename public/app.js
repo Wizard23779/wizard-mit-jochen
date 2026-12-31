@@ -1579,7 +1579,12 @@ function clearCardFx() {
   fxParts.length = 0; fxWisps.length = 0;
   if (fxCtx && fxCanvas) fxCtx.clearRect(0, 0, innerWidth, innerHeight);
   if (fxLayer) fxLayer.querySelectorAll('.fx').forEach(el => el.remove());
-  document.querySelectorAll('.fx-sucked,.fx-flip').forEach(el => el.classList.remove('fx-sucked', 'fx-flip'));
+  document.querySelectorAll('.fx-sucked,.fx-flip').forEach(el => {
+    el.classList.remove('fx-flip');
+    // Eingesaugte Stich-Karten bleiben abgeräumt (siehe
+    // fxSuckedTrickKey) – sonst poppen sie beim Antippen zurück.
+    if (!fxSuckedTrickKey) el.classList.remove('fx-sucked');
+  });
   const tb = document.querySelector('.trumpbox.fx-trump-pulse');
   if (tb) tb.classList.remove('fx-trump-pulse');
 }
@@ -2376,8 +2381,25 @@ function playCardFx(cardId, play, s, prevTrump) {
     fxSpread = 1;
   }, 45);
 }
-function suckTrickCards() {
+// --- Eingesaugter Stich bleibt abgeräumt (Dennis-Befund) ---
+// Nach der Riss-Einzieh-Animation poppten die Stich-Karten wieder
+// in voller Größe auf den Tisch, weil die Klasse nach 1,4 s entfernt
+// wurde (die Einsammel-Phase dauert länger) und weil Re-Renders den
+// noch im Server-State stehenden Stich neu aufbauten. Deshalb wird
+// der eingesaugte Stich hier per Schlüssel (Runde + gespielte
+// Karten) als „abgeräumt“ markiert: render() zeichnet genau diesen
+// Stich nicht mehr als Tisch-Karten, bis der nächste Stich beginnt.
+// Die Animation selbst (Klasse fx-sucked, Timing, Sog-Partikel)
+// bleibt unverändert; die separate „Letzter Stich“-Ansicht läuft
+// über state.lastTrick und ist davon unberührt.
+let fxSuckedTrickKey = null;
+function trickRenderKey(s) {
+  if (!s || !(s.trick || []).length) return null;
+  return s.round + '|' + s.trick.map(p => p.seat + ':' + p.cardId).join(',');
+}
+function suckTrickCards(s) {
   // Riss: alle Karten im Stich ziehen zur Tischmitte zusammen.
+  fxSuckedTrickKey = trickRenderKey(s); // Stich als abgeräumt markieren
   const layer = document.querySelector('.trick-layer');
   if (!layer) return;
   const lr = layer.getBoundingClientRect();
@@ -2388,7 +2410,10 @@ function suckTrickCards() {
     el.style.setProperty('--sy', (cy - (r.top + r.height / 2)).toFixed(0) + 'px');
     el.classList.add('fx-sucked');
   });
-  fxLater(() => layer.querySelectorAll('.fx-sucked').forEach(el => el.classList.remove('fx-sucked')), 1400);
+  // Kein Entfernen der Klasse nach der Animation mehr: Die Karten
+  // bleiben eingezogen (Fill-Modus hält den Endzustand), bis der
+  // nächste Render den Tisch ohnehin neu aufbaut – dann greift die
+  // Abräum-Markierung oben und der Stich taucht nicht wieder auf.
 }
 // Wie observeAudioState, nur für Effekte: neue Stich-Karten und das
 // Stich-Ende beobachten (Riss-Einsauen läuft über das Stich-Ende).
@@ -2398,6 +2423,7 @@ function observeFxState(s) {
   if (!s || s.mySeat === null || s.mySeat === undefined) { fxPrev = null; return; }
   if (!fxPrev || fxPrev.id !== s.id) {
     fxPrev = { id: s.id, round: s.round, phase: s.phase, trump: s.trump };
+    fxSuckedTrickKey = null; // neuer Tisch: keine alte Abräum-Markierung
     (s.trick || []).forEach(p => fxPlayedKeys.add(`${s.round}:${p.cardId}`));
     return;
   }
@@ -2410,7 +2436,7 @@ function observeFxState(s) {
     // Der Riss hat den Stich geholt: Karten werden eingesaugt, dazu
     // reißt der Sog Luft-Partikel zur Tischmitte.
     if (!motionReduced()) fxLater(() => {
-      suckTrickCards();
+      suckTrickCards(s);
       const ctr = fxAnchor(null);
       fxSuction(ctr.x, ctr.y, '206,182,255', 16);
     }, 45);
@@ -3716,7 +3742,7 @@ function mainMenu() {
       ${bannerHtml(false)}
       <div class="menu-bottom">
       <div id="invite-box" class="hidden"></div>
-      <div class="rejoin-row hidden" id="rejoin-row">
+      <div class="rejoin-row rejoin-bar hidden" id="rejoin-row">
         <button class="btn rejoin" id="rejoin">↩ Zurück ins Spiel</button>
         <button type="button" class="rejoin-x" id="rejoin-leave" title="Dieses Spiel verlassen" aria-label="Dieses Spiel verlassen">✕</button>
       </div>
@@ -4380,6 +4406,11 @@ function setupMenu() {
   if (!['lehrling','schatten','bannkreis','erzmagier'].includes(difficulty)) difficulty = 'schatten';
   app.innerHTML = `
     ${bannerHtml(true)}
+    <div class="rejoin-row rejoin-bar hidden" id="rejoin-row">
+      <button class="btn rejoin" id="rejoin">↩ Zurück ins Spiel</button>
+      <button type="button" class="rejoin-x" id="rejoin-leave" title="Dieses Spiel verlassen" aria-label="Dieses Spiel verlassen">✕</button>
+    </div>
+    <div class="hint hidden" id="rejoin-hint"></div>
     <div class="panel menu-panel">
       <h2 class="menu-heading">Spiel einrichten</h2>
       <button class="btn secondary" id="setup-tutorial">🎓 Tutorial spielen</button>
@@ -4428,11 +4459,6 @@ function setupMenu() {
         </div>
         <div class="hint" id="custom-info"></div>
       </div>
-      <div class="rejoin-row hidden" id="rejoin-row">
-        <button class="btn rejoin" id="rejoin">↩ Zurück ins Spiel</button>
-        <button type="button" class="rejoin-x" id="rejoin-leave" title="Dieses Spiel verlassen" aria-label="Dieses Spiel verlassen">✕</button>
-      </div>
-      <div class="hint hidden" id="rejoin-hint"></div>
       <div class="hint hidden" id="own-table-note"></div>
       <button class="btn" id="create">▶ Spiel erstellen</button>
       <div class="err" id="err"></div>
@@ -4634,6 +4660,15 @@ function setupMenu() {
 //    ebenfalls (kein Endlos-Zustand); der Platz bleibt gespeichert
 //    und der Button bleibt als neuer Versuch (Antippen prüft per
 //    Spiel-Polling erneut).
+//  - bekannt vorhanden → der Tisch wurde in DIESER Sitzung schon
+//    erfolgreich geladen (laufendes Polling/Action oder ein Fund
+//    der Suche): Dann ist nichts „ungeklärt“ – der Eintrag zeigt
+//    sofort den ruhigen „Zurück ins Spiel“-Zustand OHNE Such-/
+//    Server-Hinweis und OHNE neue Suche. Das ist der Fall „per
+//    ← Zurück aus der eigenen Lobby in die Erstellung gegangen“
+//    (Dennis-Befund: Dort stand fälschlich „wird noch gesucht –
+//    der Server startet evtl. gerade neu“, obwohl das Spiel die
+//    ganze Zeit da war).
 let rejoinCand = null; // aktuell angebotener gespeicherter Tisch (fürs ✕ daneben)
 // Optionaler Hook: Die Setup-Ansicht meldet hier eine Funktion an, die
 // den gefundenen eigenen Tisch (Server-Ansicht + Platz) bekommt – sie
@@ -4644,6 +4679,28 @@ let savedTableHook = null;
 let rejoinSearch = null; // { startedAt, answered, cand, timer, attempting } | { done:'found', cand, s } | { done:'unreachable', cand }
 let rejoinNotice = null; // einmalige Klartext-Meldung: 'gone' | 'kicked'
 const REJOIN_RETRY_MS = 4000;
+// --- „Bekannt vorhanden“: In dieser Sitzung bestätigter Tisch ---
+// Jedes erfolgreiche Laden eines Tisch-States (Polling-Takt, Aktion,
+// Such-Fund) vermerkt hier Tisch + Server-Ansicht. Solange ein
+// gespeicherter Platz zu diesem Tisch gehört, ist der Wiedereinstieg
+// „bekannt vorhanden“: checkSavedTable bietet ihn sofort an – ohne
+// Suche, ohne Such-/Server-Hinweis. Veraltete Einträge sind harmlos,
+// weil der Abgleich über die gespeicherten Plätze läuft: Aufgegebene
+// oder gelöschte Plätze (clearSeat) tauchen dort nicht mehr auf.
+let sessionTable = null; // { tableId, s } | null
+function noteSessionTable(id, s) {
+  if (!id || !s || !s.players) return;
+  const me = s.players[s.mySeat];
+  if (!me || !me.claimed || s.kicked) return;
+  sessionTable = { tableId: id, s };
+}
+function confirmedRejoinCandidate() {
+  // Laufender Tisch dieser Sitzung zählt sofort als Bestätigung.
+  if (tableId && state) noteSessionTable(tableId, state);
+  if (!sessionTable) return null;
+  const cand = savedSeats().find(c => c.tableId === sessionTable.tableId);
+  return cand ? { cand, s: sessionTable.s } : null;
+}
 function rejoinServerAnswered(search) {
   // Beleg „Server ist wach“: Innerhalb dieser Suche kam eine HTTP-
   // Antwort zurück (auch ein 404 zählt – der Server hat geantwortet)
@@ -4667,7 +4724,19 @@ function startRejoinSearch() {
 async function rejoinAttempt() {
   const search = rejoinSearch;
   if (!search || search.done || search.attempting) return;
-  if (tableId) { endRejoinTimer(); rejoinSearch = null; return; } // inzwischen im Spiel
+  if (tableId) {
+    // Inzwischen im Spiel (z. B. per „← Zurück“ aus der Lobby in der
+    // Erstellung): Der Tisch ist damit „bekannt vorhanden“ – die
+    // Anzeige auf den ruhigen Fund-Zustand bringen statt den
+    // Such-Hinweis stehen zu lassen.
+    const known = confirmedRejoinCandidate();
+    endRejoinTimer();
+    if (known) {
+      rejoinSearch = { done: 'found', cand: known.cand, s: known.s };
+      offerRejoin(known.cand, known.s);
+    } else rejoinSearch = null;
+    return;
+  }
   if (!savedSeats().length) { endRejoinTimer(); rejoinSearch = null; return; } // Platz z. B. per ✕ aufgegeben
   search.attempting = true;
   try {
@@ -4769,6 +4838,17 @@ async function checkSavedTable() {
   if (!btn || !row) return;
   if (tableGoneHint || rejoinNotice || rejoinSearch) { renderRejoinUi(); return; }
   if (!savedSeats().length) return;
+  // „Bekannt vorhanden“: Der Tisch wurde in dieser Sitzung schon
+  // erfolgreich geladen (z. B. per „← Zurück“ aus der eigenen Lobby
+  // hierher) – sofort ruhig anbieten, KEINE Suche und KEIN Such-/
+  // Server-Hinweis.
+  const known = confirmedRejoinCandidate();
+  if (known) {
+    endRejoinTimer();
+    rejoinSearch = { done: 'found', cand: known.cand, s: known.s };
+    offerRejoin(known.cand, known.s);
+    return;
+  }
   startRejoinSearch();
 }
 // Gefundenen Tisch anbieten: Platz frisch merken, Hook der Setup-
@@ -4776,6 +4856,7 @@ async function checkSavedTable() {
 function offerRejoin(cand, s) {
   const btn = $('#rejoin'), row = $('#rejoin-row'), hint = $('#rejoin-hint');
   if (!btn || !row) return; // Ansicht inzwischen verlassen – Fund bleibt in rejoinSearch liegen
+  noteSessionTable(cand.tableId, s); // Fund = „bekannt vorhanden“ für diese Sitzung
   saveSeat(cand.tableId, cand.token);
   rejoinCand = cand;
   if (savedTableHook) { try { savedTableHook(s, cand); } catch {} }
@@ -4911,6 +4992,11 @@ setInterval(() => {
   }
   const vc = document.getElementById('vote-clock');
   if (vc) vc.textContent = `noch ${Math.max(0, Math.ceil((+vc.dataset.deadline - Date.now()) / 1000))} s`;
+  const sc = document.getElementById('start-countdown');
+  if (sc) {
+    const left = Math.max(0, Math.ceil((+sc.dataset.deadline - Date.now()) / 1000));
+    sc.textContent = left > 0 ? `🎮 Spiel startet in ${left} s …` : '🎮 Spiel startet …';
+  }
 }, 250);
 // Verbindungs-Leiste (festes Element außerhalb der Spielansicht):
 // Erscheint, sobald das Polling gestört ist – mit einem Knopf, der die
@@ -5115,6 +5201,7 @@ function startPolling() {
       setReconnectBusy(false); updateReloadBtn();
       setConnLost(false);
       if (s.mySeat !== null && s.mySeat !== undefined) saveSeat(tableId, token);
+      noteSessionTable(tickTable, s); // Tisch in dieser Sitzung bestätigt („bekannt vorhanden“)
       // Beim (Wieder-)Einstieg alte Ansagen nicht wiederholen
       if (!eventsReady) { eventsReady = true; for (const ev of s.events) shownEvents.add(ev.id); }
       else queueEvents(s);
@@ -5221,6 +5308,7 @@ async function act(body) {
     if (s.version < lastVersion) { lastVersion = s.version; shownEvents = new Set((s.events || []).map(ev => ev.id)); }
     setConnLost(false);
     if (followRematch(s)) return; // Revanche startet – an den neuen Tisch wechseln
+    noteSessionTable(actTable, s); // Tisch in dieser Sitzung bestätigt („bekannt vorhanden“)
     state = s; lastVersion = state.version; queueEvents(state);
     observeAudioState(state); observeFxState(state); observeFunnelState(state); if (state.paused) freezeToast(); render(); pumpToast();
   } catch (e) {
@@ -5244,7 +5332,7 @@ function leaveGame(ask = true) {
     clearSeat(tableId);
     tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
     shownEvents.clear(); toastQueue = []; toastBusy = false; clearTimeout(toastTimer);
-    audioPrev = null; audioPlayedKeys.clear(); fxPrev = null; fxPlayedKeys.clear(); clearCardFx();
+    audioPrev = null; audioPlayedKeys.clear(); fxPrev = null; fxPlayedKeys.clear(); fxSuckedTrickKey = null; clearCardFx();
     $('#toast').classList.add('hidden'); closeModal();
     history.replaceState({ shadowtrickGuard:true }, '', '/');
     home(); // Beenden führt ins Hauptmenü zurück (Intro nur beim ersten Laden)
@@ -5426,7 +5514,10 @@ function renderLobby() {
   // Bereit-System (Dennis): Der Gastgeber startet per Knopf, sobald
   // alle menschlichen Gäste bereit sind (Knopf bis dahin gesperrt +
   // Hinweis, auf wen gewartet wird). Gäste haben einen Bereit-
-  // Umschalter; Bewohner-Gastgeber starten bei „alle bereit“ selbst.
+  // Umschalter. Sobald alle Gäste bereit sind, läuft zusätzlich der
+  // serverseitige Start-Countdown (für alle sichtbar) und die
+  // Partie startet nach Ablauf von selbst – auch beim Bewohner-
+  // Gastgeber.
   const hostSeat = state.hostSeat ?? 0;
   const isHost = state.mySeat === hostSeat;
   const meP = state.players[state.mySeat];
@@ -5437,6 +5528,7 @@ function renderLobby() {
   app.innerHTML = `${bannerHtml(true, `${humans} von ${state.playerCount} Plätzen mit Menschen besetzt · ${state.totalRounds} Runden<br>${esc(modeText(state))}`)}
     <div class="players">${state.players.map(playerBox).join('')}</div>
     ${shareBlock()}
+    ${state.startCountdown ? `<div class="start-countdown" id="start-countdown" data-deadline="${state.startCountdown.endsAt}">🎮 Spiel startet in ${state.startCountdown.seconds} s …</div>` : ''}
     ${hasProfile() ? `<div class="panel lobby-invite-panel">
       <h3 class="menu-subheading">${ICONS.friends} Freunde einladen</h3>
       <div id="lobby-invite-list"><div class="hint">Lade Freunde …</div></div>
@@ -5642,6 +5734,14 @@ function renderGame() {
   }
   const forehead = (state.cardsThisRound || state.round)===1 && !state.trumpFirstRound && ['bidding','trumpChoice'].includes(state.phase);
   const playOf = seat => state.trick.find(x => x.seat === seat);
+  // Eingesaugter Stich (Riss) bleibt abgeräumt: Genau der als
+  // abgeräumt markierte Stich wird nicht mehr als Tisch-Karten
+  // gezeichnet – auch wenn der Server-State ihn noch enthält. Ein
+  // neuer Stich (anderer Schlüssel) hebt die Markierung auf und
+  // rendert normal.
+  const curTrickKey = trickRenderKey(state);
+  if (curTrickKey && fxSuckedTrickKey && curTrickKey !== fxSuckedTrickKey) fxSuckedTrickKey = null;
+  const trickSucked = !!(curTrickKey && fxSuckedTrickKey && curTrickKey === fxSuckedTrickKey);
   // Bei der Trumpfwahl die auslösende Karte größer + mit Namen zeigen,
   // statt nur „Kein Trumpf“ neben einem Mini-Bild.
   const choosing = state.phase === 'trumpChoice';
@@ -5687,7 +5787,7 @@ function renderGame() {
   for (const p of ['roundEnd','gameEnd'].includes(state.phase) ? [] : state.players) {
     const rel = (p.seat - state.mySeat + n) % n;
     const [x, y, side] = SEATS[n][rel];
-    const play = playOf(p.seat);
+    const play = trickSucked ? null : playOf(p.seat); // abgeräumter Stich bleibt vom Tisch
     html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}</div>`;
     if (!play && forehead && p.seat !== state.mySeat && p.hand.length) {
       // Verdeckte Karte (Runde 1) liegt wie eine gespielte Karte auf

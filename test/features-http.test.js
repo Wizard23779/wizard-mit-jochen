@@ -395,6 +395,78 @@ const server=require('../server');
  sv=await get('/api/tables/'+st.tableId+'?'+new URLSearchParams({token:st.token}));
  assert.strictEqual(sv.totalRounds,8,'Laufendes Spiel wurde durch die abgelehnte Änderung verändert');
  console.log('OK HTTP: Lobby-Einstellungen übernehmen (Gastgeber), Mitspieler bleiben und sehen neue Werte, laufendes Spiel geschützt');
+ // Start-Countdown (Dennis): Sind alle menschlichen Gäste bereit,
+ // läuft ein serverseitiger Countdown (im Lobby-State für alle
+ // gleich sichtbar) und die Partie startet nach Ablauf von selbst –
+ // genau einmal. Abbruch bei Bereit-Rücknahme und bei Beitritt;
+ // der Gastgeber darf vorher manuell starten; ganz allein gibt es
+ // keinen Countdown (Direktstart wie bisher).
+ const cd1={...prof,id:'p-http-20',name:'CdHost'}; await post('/api/profile',{create:true,profile:cd1});
+ const cd2={...prof,id:'p-http-21',name:'CdGast'}; await post('/api/profile',{create:true,profile:cd2});
+ const cd3={...prof,id:'p-http-22',name:'CdGast2'}; await post('/api/profile',{create:true,profile:cd3});
+ const ct=await post('/api/tables',{name:'CdHost',profile:cd1,playerCount:4,rounds:5,mode:'basis'});
+ const cj=await post(`/api/tables/${ct.tableId}/join`,{name:'CdGast',profile:cd2});
+ let cv=await get('/api/tables/'+ct.tableId+'?'+new URLSearchParams({token:ct.token}));
+ assert.strictEqual(cv.startCountdown,null,'Countdown läuft schon vor „Bereit“ der Gäste');
+ await post(`/api/tables/${ct.tableId}/action`,{token:cj.token,type:'ready',ready:true});
+ cv=await get('/api/tables/'+ct.tableId+'?'+new URLSearchParams({token:ct.token}));
+ assert.ok(cv.startCountdown && cv.startCountdown.seconds>=1 && cv.startCountdown.seconds<=5,
+   'Countdown erscheint nach „Bereit“ aller Gäste im Lobby-State');
+ const cdEndsAt=cv.startCountdown.endsAt;
+ const cvG=await get('/api/tables/'+ct.tableId+'?'+new URLSearchParams({token:cj.token}));
+ assert.ok(cvG.startCountdown && cvG.startCountdown.endsAt===cdEndsAt,
+   'Countdown ist für alle Clients gleich (gleiche Endzeit)');
+ assert.strictEqual(cv.phase,'lobby','Partie läuft noch nicht während des Countdowns');
+ server._lobbyTick(Date.now()+6000); // Countdown abgelaufen
+ cv=await get('/api/tables/'+ct.tableId+'?'+new URLSearchParams({token:ct.token}));
+ assert.notStrictEqual(cv.phase,'lobby','Partie startet nach Countdown-Ablauf von selbst');
+ const phaseNachStart=cv.phase;
+ server._lobbyTick(Date.now()+12000); // zweiter Takt darf nichts mehr starten/ändern
+ cv=await get('/api/tables/'+ct.tableId+'?'+new URLSearchParams({token:ct.token}));
+ assert.strictEqual(cv.phase,phaseNachStart,'Countdown startet die Partie genau einmal');
+ console.log('OK HTTP: Start-Countdown – alle bereit → Auto-Start nach Ablauf, genau einmal');
+ // Abbruch-Regeln: Bereit-Rücknahme stoppt den Countdown; ein
+ // Beitritt während des Countdowns bricht ihn ab und bewertet neu.
+ // (Frische Profile – die ersten sitzen schon in der laufenden Partie.)
+ const cd4={...prof,id:'p-http-23',name:'CdHost2'}; await post('/api/profile',{create:true,profile:cd4});
+ const cd5={...prof,id:'p-http-24',name:'CdGast3'}; await post('/api/profile',{create:true,profile:cd5});
+ const cd6={...prof,id:'p-http-25',name:'CdGast4'}; await post('/api/profile',{create:true,profile:cd6});
+ const ct2=await post('/api/tables',{name:'CdHost2',profile:cd4,playerCount:4,rounds:5,mode:'basis'});
+ const cj2=await post(`/api/tables/${ct2.tableId}/join`,{name:'CdGast3',profile:cd5});
+ await post(`/api/tables/${ct2.tableId}/action`,{token:cj2.token,type:'ready',ready:true});
+ let cv2=await get('/api/tables/'+ct2.tableId+'?'+new URLSearchParams({token:ct2.token}));
+ assert.ok(cv2.startCountdown,'Countdown läuft vor der Bereit-Rücknahme');
+ await post(`/api/tables/${ct2.tableId}/action`,{token:cj2.token,type:'ready',ready:false});
+ cv2=await get('/api/tables/'+ct2.tableId+'?'+new URLSearchParams({token:ct2.token}));
+ assert.strictEqual(cv2.startCountdown,null,'Countdown bricht bei Bereit-Rücknahme ab');
+ server._lobbyTick(Date.now()+10000);
+ cv2=await get('/api/tables/'+ct2.tableId+'?'+new URLSearchParams({token:ct2.token}));
+ assert.strictEqual(cv2.phase,'lobby','kein Start nach abgebrochenem Countdown');
+ await post(`/api/tables/${ct2.tableId}/action`,{token:cj2.token,type:'ready',ready:true});
+ cv2=await get('/api/tables/'+ct2.tableId+'?'+new URLSearchParams({token:ct2.token}));
+ assert.ok(cv2.startCountdown,'Countdown läuft nach erneutem Bereit wieder');
+ const cj3=await post(`/api/tables/${ct2.tableId}/join`,{name:'CdGast4',profile:cd6});
+ cv2=await get('/api/tables/'+ct2.tableId+'?'+new URLSearchParams({token:ct2.token}));
+ assert.strictEqual(cv2.startCountdown,null,'Beitritt während des Countdowns bricht ihn ab');
+ await post(`/api/tables/${ct2.tableId}/action`,{token:cj3.token,type:'ready',ready:true});
+ cv2=await get('/api/tables/'+ct2.tableId+'?'+new URLSearchParams({token:ct2.token}));
+ assert.ok(cv2.startCountdown,'nach Bereit aller (inkl. neuem Gast) läuft der Countdown erneut');
+ await post(`/api/tables/${ct2.tableId}/action`,{token:ct2.token,type:'start'});
+ cv2=await get('/api/tables/'+ct2.tableId+'?'+new URLSearchParams({token:ct2.token}));
+ assert.notStrictEqual(cv2.phase,'lobby','manueller Start vor Countdown-Ende bleibt möglich');
+ console.log('OK HTTP: Start-Countdown – Abbruch bei Rücknahme/Beitritt, Neubewertung, manueller Start ok');
+ // Gastgeber allein: kein Countdown, kein Selbststart, Direktstart.
+ const cd7={...prof,id:'p-http-26',name:'CdHost3'}; await post('/api/profile',{create:true,profile:cd7});
+ const ct3=await post('/api/tables',{name:'CdHost3',profile:cd7,playerCount:4,rounds:5,mode:'basis'});
+ let cv3=await get('/api/tables/'+ct3.tableId+'?'+new URLSearchParams({token:ct3.token}));
+ assert.strictEqual(cv3.startCountdown,null,'kein Countdown ohne menschliche Gäste');
+ server._lobbyTick(Date.now()+10000);
+ cv3=await get('/api/tables/'+ct3.tableId+'?'+new URLSearchParams({token:ct3.token}));
+ assert.strictEqual(cv3.phase,'lobby','allein startet nichts von selbst');
+ await post(`/api/tables/${ct3.tableId}/action`,{token:ct3.token,type:'start'});
+ cv3=await get('/api/tables/'+ct3.tableId+'?'+new URLSearchParams({token:ct3.token}));
+ assert.notStrictEqual(cv3.phase,'lobby','Direktstart des alleinigen Gastgebers klappt');
+ console.log('OK HTTP: Start-Countdown – Gastgeber allein ohne Countdown, Direktstart wie bisher');
  console.log('features-http.test.js OK');
  server.close(); process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});

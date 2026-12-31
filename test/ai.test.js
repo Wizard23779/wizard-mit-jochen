@@ -585,8 +585,9 @@ function mulberry32(seed) {
     assert.strictEqual(aiLobby2.phase, 'lobby', 'kein Start ohne Bereit des Gastes');
     server._aiSocialStep(zero, now1 + 30 * 60e3);
     assert.strictEqual(aiLobby2.phase, 'lobby', 'kein Zwangs-Start nach Zeit');
-    // Gast drückt „Bereit“ → der Bewohner-Gastgeber startet zeitnah
-    // (direkt bei der Aktion oder spätestens beim nächsten Takt).
+    // Gast drückt „Bereit“ → der Start-Countdown läuft an; nach
+    // seinem Ablauf startet der Bewohner-Gastgeber (hier: beim
+    // nächsten Takt nach Fristende).
     const readyRes = await post(`/api/tables/${aiLobby2.id}/action`, { token: joined.data.token, type: 'ready', ready: true });
     assert.strictEqual(readyRes.status, 200, 'Bereit-Aktion des Gastes ok');
     const step4 = server._aiSocialStep(zero, now1 + 30 * 60e3 + 1000);
@@ -656,7 +657,11 @@ function mulberry32(seed) {
     assert.strictEqual(aiLobby3.phase, 'lobby', 'ein bereiter Gast allein startet nicht (zweiter fehlt)');
     aiLobby3.players.find(p => p.profileId === 'ki-gast-4').ready = true; // verlorenes Ereignis simulieren
     const stepW = server._aiSocialStep(zero, nowW + 5000);
-    assert.ok(stepW.started.includes(aiLobby3.id), 'Wachhund startet die Lobby, sobald alle Gäste bereit sind');
+    assert.ok(aiLobby3.startCountdown, 'Wachhund legt den Start-Countdown an, sobald alle Gäste bereit sind');
+    assert.strictEqual(aiLobby3.phase, 'lobby', 'Countdown läuft – noch kein Start');
+    const stepW2 = server._aiSocialStep(zero, nowW + 5000 + 6000);
+    assert.ok(stepW2.started.includes(aiLobby3.id) || aiLobby3.phase !== 'lobby',
+      'Wachhund startet die Lobby nach Countdown-Ablauf');
     assert.notStrictEqual(aiLobby3.phase, 'lobby', 'Wachhund-Partie läuft');
     console.log('OK Bereit-System: Wachhund startet Bewohner-Lobby trotz verlorener Bereit-Meldung');
 
@@ -676,7 +681,10 @@ function mulberry32(seed) {
     assert.strictEqual(aiLobby4.phase, 'lobby', 'kein Start, solange ein Gast unbereit ist');
     const leftD = await post(`/api/tables/${aiLobby4.id}/action`, { token: joinD.data.token, type: 'leave' });
     assert.strictEqual(leftD.status, 200, 'Verlassen ok');
-    assert.notStrictEqual(aiLobby4.phase, 'lobby', 'nach dem Verlassen des unbereiten Gastes startet der Bewohner');
+    assert.ok(aiLobby4.startCountdown, 'nach dem Verlassen läuft der Countdown für den bereiten Rest');
+    assert.strictEqual(aiLobby4.phase, 'lobby', 'Countdown läuft – Start erst nach Ablauf');
+    server._lobbyTick(Date.now() + 6000);
+    assert.notStrictEqual(aiLobby4.phase, 'lobby', 'nach Countdown-Ablauf startet der Bewohner mit dem verbliebenen Gast');
     console.log('OK Bereit-System: Verlassen löst Neubewertung aus (Bewohner startet mit dem Rest)');
 
     // Verwaiste Bewohner-Lobby: Der Gastgeber-Sitz gehört nicht mehr
@@ -809,6 +817,119 @@ function mulberry32(seed) {
       'ohne wartende Lobby kommt niemand zusätzlich online');
     assert.strictEqual(stepC.woke.length, 0, 'ohne wartende Lobby wird niemand geweckt');
     console.log('OK KI-Welt: ohne wartende Lobby bleibt die Nacht leer (kein Aufwecken)');
+
+    // --- Live-Szenario nachgebaut (Dennis-Befund, Prio) ---
+    // Bewohner sind online, aber „nicht frei“: Einer hostet seine
+    // eigene, noch menschenleere Lobby. Die wartende Menschen-Lobby
+    // muss trotzdem ≤ ~90 s ihren ersten Bewohner bekommen – der
+    // Hostende löst seine leere Lobby auf und wechselt rüber
+    // (Menschen-Lobby hat immer Vorrang).
+    allOnline();
+    const stepH = hostFreshLobby(nowC + 60 * 60e3);
+    assert.ok(stepH.hosted, 'Bewohner-Lobby für das Live-Szenario eröffnet');
+    const ownLobby = server._tables.get(stepH.hosted);
+    const hostResidentId = ownLobby.aiHost.residentId;
+    ranking.aiOnline = { [hostResidentId]: true }; // NUR der hostende Bewohner ist online
+    const liveProf = await mkProfile('ki-gast-10', 'LiveHost');
+    const createdLive = await post('/api/tables', { name: 'LiveHost', profile: liveProf, playerCount: 4, rounds: 5, mode: 'basis' });
+    assert.strictEqual(createdLive.status, 200, 'Menschen-Lobby für das Live-Szenario erstellt');
+    const liveLobby = server._tables.get(createdLive.data.tableId);
+    const tLive = stepH.at + 1000;
+    server._aiSocialStep(zero, tLive); // entdeckt die Lobby, plant den Beitritt (+30 s)
+    assert.strictEqual(liveLobby.players.filter(p => p.aiResident).length, 0, 'noch kein Sofort-Beitritt');
+    const stepLive = server._aiSocialStep(zero, tLive + 31e3);
+    assert.strictEqual(liveLobby.players.filter(p => p.aiResident).length, 1,
+      'hostender Bewohner tritt der Menschen-Lobby bei (≤ 90 s)');
+    assert.strictEqual(liveLobby.players.find(p => p.aiResident).aiResident, hostResidentId,
+      'der bisherige Lobby-Host selbst ist übergewechselt');
+    assert.ok(!server._tables.has(ownLobby.id), 'seine leere eigene Lobby wurde dafür aufgelöst');
+    assert.ok(stepLive.dissolved.includes(ownLobby.id), 'Auflösung der eigenen Lobby wird gemeldet');
+    server._tables.delete(liveLobby.id); // Folge-Tests nicht stören
+    console.log('OK KI-Welt: Live-Szenario – leer hostender Bewohner wechselt in die Menschen-Lobby (eigene Lobby aufgelöst)');
+
+    // --- Zeitgarantie als Wachhund: Auch mit festgefahrenem Plan
+    // (Beitritt erst in 10 Min. vorgesehen) kommt der erste
+    // Beitritt spätestens nach ~90 s, solange ein Bewohner online
+    // und verfügbar ist. ---
+    const seatedIds2 = new Set();
+    for (const t of server._tables.values()) for (const p of (t.players || [])) if (p.aiResident) seatedIds2.add(p.aiResident);
+    const freeRes = R.aiProfiles(ranking).find(p => !seatedIds2.has(p.id));
+    assert.ok(freeRes, 'freier Bewohner für den Garantie-Test gefunden');
+    ranking.aiOnline = { [freeRes.id]: true }; // nur er ist online
+    const guarProf = await mkProfile('ki-gast-14', 'GarantieHost');
+    const createdGuar = await post('/api/tables', { name: 'GarantieHost', profile: guarProf, playerCount: 4, rounds: 5, mode: 'basis' });
+    assert.strictEqual(createdGuar.status, 200, 'Menschen-Lobby für den Garantie-Test erstellt');
+    const guarLobby = server._tables.get(createdGuar.data.tableId);
+    const tGuar = tLive + 30 * 60e3;
+    server._aiSocialStep(zero, tGuar); // entdeckt + plant (+30 s)
+    guarLobby._aiJoinAt = tGuar + 10 * 60e3; // Plan fährt fest (würde erst in 10 Min. feuern)
+    server._aiSocialStep(zero, tGuar + 91e3);
+    assert.strictEqual(guarLobby.players.filter(p => p.aiResident).length, 1,
+      'Zeitgarantie: Beitritt nach ~90 s trotz festgefahrenem Plan');
+    assert.strictEqual(guarLobby.players.find(p => p.aiResident).aiResident, freeRes.id,
+      'der verfügbare Bewohner ist beigetreten');
+    server._tables.delete(guarLobby.id);
+    console.log('OK KI-Welt: Zeitgarantie – erster Beitritt ≤ ~90 s trotz festgefahrenem Plan');
+
+    // --- Weck-Fall verkürzt: Niemand online → genau einer wacht
+    // auf, der Beitritt steht spätestens nach ~2 Minuten. ---
+    ranking.aiOnline = {}; // niemand online
+    const wakeProf = await mkProfile('ki-gast-11', 'WeckHost');
+    const createdWake = await post('/api/tables', { name: 'WeckHost', profile: wakeProf, playerCount: 4, rounds: 5, mode: 'basis' });
+    assert.strictEqual(createdWake.status, 200, 'Menschen-Lobby für den Weck-Test erstellt');
+    const wakeLobby = server._tables.get(createdWake.data.tableId);
+    const tWake = tLive + 60 * 60e3;
+    server._aiSocialStep(zero, tWake); // entdeckt, plant (+30 s), Wach-Frist ab hier (rand 0 → +60 s)
+    const stepWake = server._aiSocialStep(zero, tWake + 61e3);
+    assert.strictEqual(stepWake.woke.filter(w => w.tableId === wakeLobby.id).length, 1,
+      'genau ein Bewohner wird geweckt (Beitritt ≤ ~2 Min.)');
+    assert.strictEqual(wakeLobby.players.filter(p => p.aiResident).length, 1,
+      'geweckter Bewohner sitzt in der Lobby');
+    server._tables.delete(wakeLobby.id);
+    console.log('OK KI-Welt: Weck-Fall – Beitritt spätestens nach ~2 Minuten, wenn niemand online ist');
+
+    // --- Geschützter Bewohner wird NICHT abgezogen: Er sitzt
+    // bereits als Gast in einer wartenden Menschen-Lobby (echter
+    // Tisch mit Menschen). Eine zweite Lobby wartet – er bleibt
+    // sitzen, jemand anderes (geweckt) kommt stattdessen. ---
+    allOnline();
+    const protProfA = await mkProfile('ki-gast-12', 'SchutzHostA');
+    const createdPA = await post('/api/tables', { name: 'SchutzHostA', profile: protProfA, playerCount: 4, rounds: 5, mode: 'basis' });
+    assert.strictEqual(createdPA.status, 200, 'Lobby A (Schutz-Test) erstellt');
+    const lobbyPA = server._tables.get(createdPA.data.tableId);
+    const tProt = tWake + 60 * 60e3;
+    server._aiSocialStep(zero, tProt); // plant den Beitritt zu A
+    server._aiSocialStep(zero, tProt + 31e3); // Bewohner tritt A bei
+    const protResident = (lobbyPA.players.find(p => p.aiResident) || {}).aiResident;
+    assert.ok(protResident, 'Bewohner sitzt in Lobby A');
+    ranking.aiOnline = { [protResident]: true }; // nur ER ist online
+    const protProfB = await mkProfile('ki-gast-13', 'SchutzHostB');
+    const createdPB = await post('/api/tables', { name: 'SchutzHostB', profile: protProfB, playerCount: 4, rounds: 5, mode: 'basis' });
+    assert.strictEqual(createdPB.status, 200, 'Lobby B (Schutz-Test) erstellt');
+    const lobbyPB = server._tables.get(createdPB.data.tableId);
+    server._aiSocialStep(zero, tProt + 40e3); // entdeckt B, plant
+    server._aiSocialStep(zero, tProt + 40e3 + 91e3); // Garantie-Fenster vorbei
+    assert.ok(lobbyPA.players.some(p => p.aiResident === protResident),
+      'geschützter Bewohner bleibt in Lobby A sitzen');
+    const bResident = (lobbyPB.players.find(p => p.aiResident) || {}).aiResident;
+    assert.ok(bResident && bResident !== protResident,
+      'Lobby B bekommt einen anderen (geweckten) Bewohner statt des geschützten');
+    console.log('OK KI-Welt: Bewohner an echtem Tisch mit Menschen wird nicht abgezogen');
+
+    // --- Zeitgarantie gilt auch für GAST-Gastgeber (ohne Profil):
+    // Jede offene Menschen-Lobby wird bedient, keine Sonder-
+    // behandlung einzelner Profile. ---
+    allOnline();
+    const createdGuest = await post('/api/tables', { name: 'Gastgeber', profile: { guest: true, name: 'Gastgeber' }, playerCount: 4, rounds: 5, mode: 'basis' });
+    assert.strictEqual(createdGuest.status, 200, 'Gast-Lobby erstellt');
+    const guestLobby = server._tables.get(createdGuest.data.tableId);
+    const tGuest = tProt + 60 * 60e3;
+    server._aiSocialStep(zero, tGuest); // entdeckt + plant (+30 s)
+    assert.strictEqual(guestLobby.players.filter(p => p.aiResident).length, 0, 'kein Sofort-Beitritt (Gast-Lobby)');
+    server._aiSocialStep(zero, tGuest + 31e3);
+    assert.strictEqual(guestLobby.players.filter(p => p.aiResident).length, 1,
+      'Bewohner tritt auch der Lobby eines Gast-Spielers bei (≤ 90 s)');
+    console.log('OK KI-Welt: Zeitgarantie gilt auch für Lobbys von Gast-Spielern (ohne Profil)');
   } finally {
     server.close();
   }
