@@ -27,15 +27,15 @@ function mulberry32(seed) {
   };
 }
 
-// --- Seeden: 14 Bewohner, normale junge Namen, ai-Markierung ---
+// --- Seeden: 28 Bewohner, normale junge Namen, ai-Markierung ---
 {
   const store = R.emptyStore();
   assert.strictEqual(R.aiProfiles(store).length, 0, 'frischer Store ohne KI');
   const created = R.seedAiResidents(store);
-  assert.strictEqual(created, 14, '14 KI-Bewohner angelegt');
+  assert.strictEqual(created, 28, '28 KI-Bewohner angelegt');
   assert.strictEqual(R.seedAiResidents(store), 0, 'Seeden ist idempotent');
   const residents = R.aiProfiles(store);
-  assert.strictEqual(residents.length, 14, '14 KI-Profile im Store');
+  assert.strictEqual(residents.length, 28, '28 KI-Profile im Store');
   const fantasyNames = new Set(E.BOT_PROFILES.map(b => b.name));
   for (const p of residents) {
     assert.strictEqual(p.ai, true, 'KI-Profil ist als ai markiert: ' + p.id);
@@ -50,10 +50,19 @@ function mulberry32(seed) {
   const names = residents.map(p => p.name);
   for (const n of ['Leon', 'Lukas', 'Mia', 'Emma', 'Finn', 'Hanna', 'Jonas', 'Lea', 'Tim', 'Laura', 'Max', 'Sophie', 'Elias', 'Marie'])
     assert.ok(names.includes(n), 'junger Normalname vorhanden: ' + n);
+  // Pool-Erweiterung (Dennis): weitere normale junge Vornamen, die
+  // ursprünglichen 14 bleiben unverändert (IDs + Namen) bestehen.
+  for (const n of ['Lena', 'Paul', 'Felix', 'Noah', 'Ben', 'Luis', 'Anna', 'Clara', 'David', 'Simon', 'Julia', 'Nico', 'Lisa', 'Lara'])
+    assert.ok(names.includes(n), 'neuer Pool-Name vorhanden: ' + n);
+  assert.strictEqual(new Set(names).size, names.length, 'keine doppelten Bewohner-Namen');
+  assert.strictEqual(new Set(residents.map(p => p.id)).size, residents.length, 'keine doppelten Bewohner-IDs');
+  for (const id of ['ai-leon-k', 'ai-lukas-m', 'ai-mia-s', 'ai-emma-l', 'ai-finn-b', 'ai-hanna-r', 'ai-jonas-w',
+    'ai-lea-h', 'ai-tim-g', 'ai-laura-n', 'ai-max-f', 'ai-sophie-a', 'ai-elias-d', 'ai-marie-p'])
+    assert.ok(store.players[id] && store.players[id].ai, 'alter Bewohner unverändert vorhanden: ' + id);
   // Nach einem Komplett-Reset (frischer Store) entstehen sie neu.
   const fresh = R.emptyStore();
   R.seedAiResidents(fresh);
-  assert.strictEqual(R.aiProfiles(fresh).length, 14, 'nach Reset neu geseedet');
+  assert.strictEqual(R.aiProfiles(fresh).length, 28, 'nach Reset neu geseedet');
   console.log('OK KI-Welt: Seeden, normale junge Namen, ai-Markierung, Reset-Neuanlage');
 }
 
@@ -69,13 +78,13 @@ function mulberry32(seed) {
     'ai-jonas-w': 'Jonas W.', 'ai-lea-h': 'Lea H.', 'ai-tim-g': 'Tim G.',
     'ai-laura-n': 'Laura N.', 'ai-max-f': 'Max F.', 'ai-sophie-a': 'Sophie A.',
     'ai-elias-d': 'Elias D.', 'ai-marie-p': 'Marie P.' };
-  for (const p of R.aiProfiles(store)) p.name = altNamen[p.id];
+  for (const p of R.aiProfiles(store)) if (altNamen[p.id]) p.name = altNamen[p.id];
   const leon = store.players['ai-leon-k'];
   leon.xp = 250;
   leon.aiStats.games = 7; leon.aiStats.wins = 3; leon.aiStats.points = 180;
   const created = R.seedAiResidents(store);
   assert.strictEqual(created, 0, 'Umbenennung legt keine neuen Profile an');
-  assert.strictEqual(R.aiProfiles(store).length, 14, 'weiterhin genau 14 KI-Profile (keine Duplikate)');
+  assert.strictEqual(R.aiProfiles(store).length, 28, 'weiterhin genau 28 KI-Profile (keine Duplikate)');
   for (const p of R.aiProfiles(store))
     assert.ok(/^[A-ZÄÖÜ][a-zäöü]+$/.test(p.name), 'nach Seed reiner Vorname: ' + p.name);
   assert.strictEqual(store.players['ai-leon-k'].name, 'Leon', 'Bestand wurde umbenannt');
@@ -86,15 +95,20 @@ function mulberry32(seed) {
   console.log('OK KI-Welt: Umbenennung des Bestands über stabile IDs, Statistiken bleiben');
 }
 
-// --- Online-Simulation: Uhrzeit-Bänder (Berlin), schrittweise ---
+// --- Online-Simulation: Uhrzeit-Bänder (Berlin) + Sitzungen ---
 {
-  // Ziel-Bänder je Uhrzeit exakt wie vorgegeben.
-  assert.deepStrictEqual(R.aiTargetBand(3), [0, 2], 'Band 3 Uhr');
-  assert.deepStrictEqual(R.aiTargetBand(6), [1, 3], 'Band 6 Uhr');
+  // Ziel-Bänder je Uhrzeit exakt wie vorgegeben (Dennis): 17–22 Uhr
+  // Spitze, 23–1 Uhr abnehmend wenige, 2–5 Uhr niemand, 6–8 Uhr nur
+  // vereinzelt, ab 9 Uhr Tagesband.
+  assert.deepStrictEqual(R.aiTargetBand(0), [0, 2], 'Band 0 Uhr');
+  assert.deepStrictEqual(R.aiTargetBand(1), [0, 1], 'Band 1 Uhr');
+  assert.deepStrictEqual(R.aiTargetBand(3), [0, 0], 'Band 3 Uhr');
+  assert.deepStrictEqual(R.aiTargetBand(5), [0, 0], 'Band 5 Uhr');
+  assert.deepStrictEqual(R.aiTargetBand(7), [0, 2], 'Band 7 Uhr');
   assert.deepStrictEqual(R.aiTargetBand(10), [3, 5], 'Band 10 Uhr');
   assert.deepStrictEqual(R.aiTargetBand(14), [4, 7], 'Band 14 Uhr');
   assert.deepStrictEqual(R.aiTargetBand(20), [6, 9], 'Band 20 Uhr');
-  assert.deepStrictEqual(R.aiTargetBand(23), [3, 5], 'Band 23 Uhr');
+  assert.deepStrictEqual(R.aiTargetBand(23), [2, 4], 'Band 23 Uhr');
   // Zielwert liegt immer im Band, egal welcher Zufallswert kommt.
   const randB = mulberry32(11);
   for (let i = 0; i < 200; i++) {
@@ -104,15 +118,19 @@ function mulberry32(seed) {
       assert.ok(t >= lo && t <= hi, `Zielwert im Band (${h} Uhr): ${t}`);
     }
   }
-  // Konvergenz + schrittweise Übergänge: Von leer zur Abend-Spitze
-  // und zurück in die Nacht – pro Takt ändern sich höchstens 2.
+  // Tagessimulation mit laufender Uhr (die Sitzungen brauchen echte
+  // Zeit): Von leer zur Abend-Spitze, nachts läuft alles aus, früh
+  // nur vereinzelt, mittags Tagesband. Pro Takt ändern sich
+  // höchstens 2 Plätze (Kommen + Gehen zusammen).
   const store = R.emptyStore();
   R.seedAiResidents(store);
   const rand = mulberry32(42);
-  const runTicks = (hour, n) => {
+  let now = 1700000000000;
+  const runTicks = (hour, n, stepMin = 5) => {
     let prev = R.aiOnlineIds(store).length;
     for (let i = 0; i < n; i++) {
-      R.aiRotateOnline(store, rand, { hour });
+      now += stepMin * 60e3;
+      R.aiRotateOnline(store, rand, { hour, now });
       const cur = R.aiOnlineIds(store).length;
       assert.ok(Math.abs(cur - prev) <= 2,
         `Schrittweite pro Takt ≤ 2 (${hour} Uhr): ${prev} → ${cur}`);
@@ -120,54 +138,108 @@ function mulberry32(seed) {
     }
     return prev;
   };
-  const evening = runTicks(20, 8);
+  const evening = runTicks(20, 30); // 2,5 h Abendspitze
   assert.ok(evening >= 6 && evening <= 9, 'Abends im Band 6–9: ' + evening);
-  const night = runTicks(3, 8);
-  assert.ok(night >= 0 && night <= 2, 'Nachts im Band 0–2: ' + night);
-  const morning = runTicks(7, 8);
-  assert.ok(morning >= 1 && morning <= 3, 'Morgens im Band 1–3: ' + morning);
-  const midday = runTicks(14, 8);
+  const night = runTicks(3, 36); // 3 h Nacht: Sitzungen laufen aus, niemand kommt neu
+  assert.strictEqual(night, 0, 'Nachts (2–5 Uhr) ist niemand online: ' + night);
+  const morning = runTicks(7, 24); // 2 h früher Morgen
+  assert.ok(morning <= 2, 'Früh morgens nur vereinzelt (0–2): ' + morning);
+  const midday = runTicks(14, 30); // 2,5 h Mittag
   assert.ok(midday >= 4 && midday <= 7, 'Mittags im Band 4–7: ' + midday);
   for (const id of R.aiOnlineIds(store)) {
     assert.strictEqual(R.aiIsOnline(store, id), true, 'aiIsOnline stimmt: ' + id);
     assert.strictEqual(R.publicProfile(store, id).online, true, 'Profil zeigt online: ' + id);
   }
-  console.log('OK KI-Welt: Uhrzeit-Bänder (0–2 nachts … 6–9 abends), Übergänge ≤ 2 pro Takt');
+  console.log('OK KI-Welt: Uhrzeit-Bänder (nachts 0 … abends 6–9), Übergänge ≤ 2 pro Takt');
   // Individuelle Färbung: Die Schwerpunkte der Bewohner unterscheiden
-  // sich; nachts (ab leerem Stand) sind nur Nacht-/Abend-Typen online.
+  // sich; wer spät abends (0 Uhr) neu dazukommt, ist Nacht-/Abend-Typ,
+  // wer früh (7 Uhr) kommt, Morgen-/Tag-Typ.
   const types = new Set(R.aiProfiles(store).map(p => R.aiDayType(p.id)));
   assert.ok(types.size >= 3, 'Bewohner haben unterschiedliche Tages-Schwerpunkte: ' + [...types].join(','));
-  const nightStore = R.emptyStore();
-  R.seedAiResidents(nightStore);
-  const randN = mulberry32(3);
-  for (let i = 0; i < 6; i++) R.aiRotateOnline(nightStore, randN, { hour: 3 });
-  for (const id of R.aiOnlineIds(nightStore)) {
+  const lateStore = R.emptyStore();
+  R.seedAiResidents(lateStore);
+  const randL = mulberry32(3);
+  let ln = 1700000000000; const lateSeen = new Set();
+  for (let i = 0; i < 6; i++) { ln += 10 * 60e3; R.aiRotateOnline(lateStore, randL, { hour: 0, now: ln }); for (const id of R.aiOnlineIds(lateStore)) lateSeen.add(id); }
+  assert.ok(lateSeen.size >= 1, 'um 0 Uhr kommt überhaupt jemand dazu');
+  for (const id of lateSeen) {
     const ty = R.aiDayType(id);
-    assert.ok(ty === 'nacht' || ty === 'abend', 'Nachts nur Nacht-/Abend-Typen online, nicht: ' + ty);
+    assert.ok(ty === 'nacht' || ty === 'abend', 'Spät nur Nacht-/Abend-Typen online, nicht: ' + ty);
   }
   const mornStore = R.emptyStore();
   R.seedAiResidents(mornStore);
   const randM = mulberry32(4);
-  for (let i = 0; i < 6; i++) R.aiRotateOnline(mornStore, randM, { hour: 7 });
-  for (const id of R.aiOnlineIds(mornStore)) {
+  let mn = 1700000000000; const mornSeen = new Set();
+  for (let i = 0; i < 6; i++) { mn += 10 * 60e3; R.aiRotateOnline(mornStore, randM, { hour: 7, now: mn }); for (const id of R.aiOnlineIds(mornStore)) mornSeen.add(id); }
+  assert.ok(mornSeen.size >= 1, 'um 7 Uhr kommt überhaupt jemand dazu');
+  for (const id of mornSeen) {
     const ty = R.aiDayType(id);
     assert.ok(ty === 'morgen' || ty === 'tag', 'Morgens nur Morgen-/Tag-Typen online, nicht: ' + ty);
   }
   console.log('OK KI-Welt: individuelle Tages-Schwerpunkte (nachts andere Gesichter als morgens)');
-  // Schutz: Wer in einer Partie/Lobby sitzt (protectedIds), wird
-  // nicht auf offline rotiert – auch nicht bei Zielwert 0.
+  // Schutz: Wer in einer Partie/Lobby sitzt (protectedIds), geht
+  // auch nach seinem Sitzungsende nicht offline – alle anderen schon.
   const protStore = R.emptyStore();
   R.seedAiResidents(protStore);
   const randP = mulberry32(9);
-  for (let i = 0; i < 6; i++) R.aiRotateOnline(protStore, randP, { hour: 20 });
+  let pn = 1700000000000;
+  for (let i = 0; i < 6; i++) { pn += 5 * 60e3; R.aiRotateOnline(protStore, randP, { hour: 20, now: pn }); }
   const onlineNow = R.aiOnlineIds(protStore);
   assert.ok(onlineNow.length >= 4, 'Ausgangslage für Schutz-Test: ' + onlineNow.length);
   const keep = onlineNow[0];
-  for (let i = 0; i < 10; i++)
-    R.aiRotateOnline(protStore, randP, { hour: 3, target: 0, protectedIds: new Set([keep]) });
+  for (let i = 0; i < 12; i++) {
+    pn += 10 * 60e3;
+    R.aiRotateOnline(protStore, randP, { hour: 3, now: pn, target: 0, protectedIds: new Set([keep]) });
+  }
   assert.deepStrictEqual(R.aiOnlineIds(protStore), [keep],
     'Nur der geschützte Bewohner bleibt online');
-  console.log('OK KI-Welt: sitzende Bewohner werden nicht auf offline rotiert (Schutz)');
+  console.log('OK KI-Welt: sitzende Bewohner bleiben über ihr Sitzungsende hinaus (Schutz)');
+}
+
+// --- Sitzungsdauern statt Takt-Zufall (Dennis) ---
+{
+  const store = R.emptyStore();
+  R.seedAiResidents(store);
+  const rand = mulberry32(21);
+  const t0 = 1700000000000;
+  // Abends kommen Bewohner online – jeder mit geplantem Sitzungsende.
+  R.aiRotateOnline(store, rand, { hour: 20, now: t0 });
+  const first = R.aiOnlineIds(store);
+  assert.ok(first.length >= 1, 'Bewohner kommen abends online');
+  for (const id of first) {
+    const until = store.aiOnlineUntil[id];
+    assert.ok(Number.isFinite(until), 'Sitzungsende ist gespeichert: ' + id);
+    const mins = (until - t0) / 60e3;
+    assert.ok(mins >= 30 && mins <= 60, 'Sitzungsdauer liegt im Fenster 30–60 Minuten: ' + mins);
+  }
+  // Knapp vor dem frühesten Sitzungsende ist noch niemand gegangen –
+  // kein Hin-und-Her im Minutentakt mehr.
+  R.aiRotateOnline(store, rand, { hour: 20, now: t0 + 29 * 60e3 });
+  for (const id of first)
+    assert.ok(R.aiIsOnline(store, id), 'vor Sitzungsende noch online: ' + id);
+  // Nach Ablauf aller Sitzungen (auch der später gestarteten) und
+  // Zielwert 0 sind alle wieder offline.
+  for (let i = 0; i < 12; i++)
+    R.aiRotateOnline(store, rand, { hour: 3, now: t0 + 95 * 60e3 + i * 3 * 60e3 });
+  assert.strictEqual(R.aiOnlineIds(store).length, 0,
+    'nach Sitzungsende gehen die Bewohner wieder offline');
+  console.log('OK KI-Welt: Sitzungsdauer 30–60 Minuten, Offline erst nach dem Sitzungsende');
+  // Nachtfenster 3 Uhr ab leerem Stand: Es kommt niemand online.
+  const nightStore = R.emptyStore();
+  R.seedAiResidents(nightStore);
+  const randN = mulberry32(3);
+  let nn = t0;
+  for (let i = 0; i < 6; i++) { nn += 10 * 60e3; R.aiRotateOnline(nightStore, randN, { hour: 3, now: nn }); }
+  assert.strictEqual(R.aiOnlineIds(nightStore).length, 0, 'um 3 Uhr ist niemand online');
+  // 7 Uhr: höchstens vereinzelt (0–2), auch über viele Takte.
+  const mornStore = R.emptyStore();
+  R.seedAiResidents(mornStore);
+  const randM = mulberry32(4);
+  let mn = t0;
+  for (let i = 0; i < 10; i++) { mn += 10 * 60e3; R.aiRotateOnline(mornStore, randM, { hour: 7, now: mn }); }
+  assert.ok(R.aiOnlineIds(mornStore).length <= 2,
+    'um 7 Uhr höchstens vereinzelt online: ' + R.aiOnlineIds(mornStore).length);
+  console.log('OK KI-Welt: Nachtfenster leer (3 Uhr: 0 online), früh nur vereinzelt (7 Uhr: ≤ 2)');
 }
 
 // --- Simulierte Spiele: nur KI-Statistiken wachsen ---
@@ -273,7 +345,7 @@ function mulberry32(seed) {
   try {
     const ranking = server._ranking();
     const tick = server._aiWorldTick(mulberry32(5), { hour: 20 }); // feste Stunde → Online-Zahl uhrzeitunabhängig prüfbar
-    assert.ok(tick.created >= 14 || R.aiProfiles(ranking).length === 14, 'Server-Takt seedet KI-Bewohner');
+    assert.ok(tick.created >= 28 || R.aiProfiles(ranking).length === 28, 'Server-Takt seedet KI-Bewohner');
     const onlineCount = R.aiOnlineIds(ranking).length;
     assert.ok(onlineCount >= 2, 'nach dem Takt sind KI-Bewohner online');
     const res = await fetch(base + '/api/lobby');
@@ -282,7 +354,7 @@ function mulberry32(seed) {
     assert.strictEqual(data.onlinePlayers, onlineCount,
       'Online-Anzeige zählt KI-Bewohner mit: ' + data.onlinePlayers);
     const aiInList = (data.profiles || []).filter(p => p.ai);
-    assert.strictEqual(aiInList.length, 14, 'Alle Profile enthält die KI-Bewohner');
+    assert.strictEqual(aiInList.length, 28, 'Alle Profile enthält die KI-Bewohner');
     assert.ok(aiInList.filter(p => p.online).length === onlineCount, 'Online-Status in der Liste stimmt');
     assert.ok((data.onlinePeople || []).some(p => p.ai), 'KI-Bewohner in „Gerade online“');
     console.log('OK KI-Welt: Lobby-Online-Anzeige inklusive KI-Bewohner');

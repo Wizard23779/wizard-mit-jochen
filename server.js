@@ -255,7 +255,7 @@ function mergeWindowChanges(base, from, into) {
   if (!base || !from || !into) return;
   const changed = (a, b) => JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
   // Objekt-Sammlungen: neue/geänderte Einträge aus dem Speicher holen.
-  for (const key of ['players', 'countedGames', 'daily', 'friends', 'dms', 'dmRead', 'aiOnline', 'statsDays']) {
+  for (const key of ['players', 'countedGames', 'daily', 'friends', 'dms', 'dmRead', 'aiOnline', 'aiOnlineUntil', 'statsDays']) {
     const before = base[key] || {}, current = from[key] || {};
     into[key] = into[key] || {};
     for (const [id, val] of Object.entries(current))

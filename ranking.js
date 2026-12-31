@@ -202,6 +202,7 @@ function ensureStore(store) {
   store.dms = store.dms || {};
   store.invites = store.invites || []; store.presence = store.presence || {};
   store.aiOnline = store.aiOnline || {};
+  store.aiOnlineUntil = store.aiOnlineUntil || {};
   store.visits = Array.isArray(store.visits) ? store.visits.slice(-VISITS_MAX) : [];
   store.statsSessions = Array.isArray(store.statsSessions) ? store.statsSessions.slice(-STATS_SESSIONS_MAX) : [];
   store.statsGames = Array.isArray(store.statsGames) ? store.statsGames.slice(-STATS_GAMES_MAX) : [];
@@ -1567,6 +1568,24 @@ const AI_RESIDENTS = [
   { id:'ai-sophie-a', name:'Sophie', avatar:'gelb-13', color:'#7a9cc6' },
   { id:'ai-elias-d', name:'Elias', avatar:'sonder-drache', color:'#e0664f' },
   { id:'ai-marie-p', name:'Marie', avatar:'sonder-fee', color:'#b48ce0' },
+  // Erweiterung des Pools (Dennis): mehr normale junge Vornamen, damit
+  // über den Tag verteilt unterschiedliche Gesichter auftauchen. Die
+  // neuen Bewohner hatten nie Nachnamen – ihre IDs kommen aus
+  // aiResidentId (ai-<vorname>), der Seed legt sie idempotent an.
+  { name:'Lena', avatar:'sonder-werwolf', color:'#8fd0a8' },
+  { name:'Paul', avatar:'sonder-dieb', color:'#e6c877' },
+  { name:'Felix', avatar:'sonder-jongleur', color:'#7a9cc6' },
+  { name:'Noah', avatar:'sonder-gestaltenwandler', color:'#e0664f' },
+  { name:'Ben', avatar:'sonder-bannkreis', color:'#b48ce0' },
+  { name:'Luis', avatar:'sonder-umkehr', color:'#8fd0a8' },
+  { name:'Anna', avatar:'sonder-fluchweberin', color:'#e6c877' },
+  { name:'Clara', avatar:'sonder-bluttrinker', color:'#7a9cc6' },
+  { name:'David', avatar:'blau-zauberer', color:'#e0664f' },
+  { name:'Simon', avatar:'gruen-narr', color:'#b48ce0' },
+  { name:'Julia', avatar:'gelb-zauberer', color:'#8fd0a8' },
+  { name:'Nico', avatar:'rot-narr', color:'#e6c877' },
+  { name:'Lisa', avatar:'blau-13', color:'#e0664f' },
+  { name:'Lara', avatar:'gruen-13', color:'#7a9cc6' },
 ];
 function aiResidentId(name) {
   return 'ai-' + String(name || '').toLowerCase()
@@ -1608,6 +1627,9 @@ function seedAiResidents(store) {
   }
   for (const id of Object.keys(store.aiOnline))
     if (!store.players[id] || !store.players[id].ai) delete store.aiOnline[id];
+  store.aiOnlineUntil = store.aiOnlineUntil || {};
+  for (const id of Object.keys(store.aiOnlineUntil))
+    if (!store.players[id] || !store.players[id].ai) delete store.aiOnlineUntil[id];
   return created;
 }
 function aiProfiles(store) {
@@ -1625,24 +1647,34 @@ function aiIsOnline(store, id) {
     && store.players && store.players[id] && store.players[id].ai);
 }
 // --- Uhrzeit-Anwesenheit der Bewohner (Dennis) ---
-// Ziel-Anzahl Online-Bewohner nach Berliner Uhrzeit: nachts fast
-// niemand, abends die Spitze. Innerhalb des Bandes entscheidet der
-// Zufall; die Rotation bewegt sich pro Takt nur 1–2 Schritte auf den
-// Zielwert zu (keine Sprünge, z. B. nicht 6 Leute auf einmal weg).
+// Ziel-Anzahl Online-Bewohner nach Berliner Uhrzeit: abends die
+// Spitze (17–22 Uhr), danach läuft die Anwesenheit aus – 23–1 Uhr
+// nur noch wenige, 2–5 Uhr niemand, früh morgens (6–8 Uhr) nur
+// vereinzelt, ab 9 Uhr füllt es sich Richtung Tagesband.
+// SITZUNGEN statt Takt-Zufall (Dennis): Wer online kommt, bleibt
+// eine geplante Sitzung von ca. 30–60 Minuten online (das gezogene
+// Sitzungsende steht in store.aiOnlineUntil) und geht erst danach
+// wieder offline – kein Hin-und-Her im Minutentakt. Dafür kommen
+// andere Bewohner rein, um das Uhrzeit-Band zu halten; pro Takt
+// ändern sich höchstens 1–2 Plätze (keine Sprünge). Nachts startet
+// niemand neu (Zielwert 0), die letzten Sitzungen laufen einfach
+// aus – spätestens gegen 1–2 Uhr ist die Welt leer.
 // Jeder Bewohner hat einen festen Tages-Schwerpunkt (stabil aus
 // seiner ID abgeleitet): Nachtaktive kommen abends/nachts eher dazu
 // und gehen morgens eher – so variiert das Bild über die Tage, statt
 // dass immer dieselben Gesichter da sind. Bewohner, die gerade in
 // einer Partie oder einer offenen Lobby sitzen (protectedIds),
-// werden nie mitten drin auf offline gesetzt.
+// werden nie mitten drin auf offline gesetzt – ihre Sitzung endet
+// erst, wenn sie wieder frei sind.
 function berlinHour(nowMs) {
   const h = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', hour: 'numeric', hour12: false })
     .format(new Date(nowMs === undefined ? Date.now() : nowMs));
   return parseInt(h, 10) % 24;
 }
 const AI_BANDS = [ // [ab Stunde, min, max] – die letzte passende Zeile gilt
-  [0, 0, 2], [6, 1, 3], [9, 3, 5], [12, 4, 7], [17, 6, 9], [23, 3, 5],
+  [0, 0, 2], [1, 0, 1], [2, 0, 0], [6, 0, 2], [9, 3, 5], [12, 4, 7], [17, 6, 9], [23, 2, 4],
 ];
+const AI_SESSION_MS = [30 * 60e3, 60 * 60e3]; // geplante Online-Dauer je Sitzung
 function aiTargetBand(hour) {
   let band = AI_BANDS[0];
   for (const row of AI_BANDS) if (hour >= row[0]) band = row;
@@ -1665,38 +1697,67 @@ function aiPreferredTypes(hour) {
   if (hour < 17) return ['tag', 'abend'];
   return ['abend', 'nacht'];
 }
-const AI_STEP_MAX = 2; // max. Änderungen pro Takt Richtung Zielwert
+const AI_STEP_MAX = 2; // max. Änderungen pro Takt (Kommen + Gehen zusammen)
+function aiSessionEnd(now, rand) {
+  return now + AI_SESSION_MS[0] + rand() * (AI_SESSION_MS[1] - AI_SESSION_MS[0]);
+}
 function aiRotateOnline(store, rand = Math.random, opts = {}) {
   ensureStore(store);
   store.aiOnline = store.aiOnline || {};
+  store.aiOnlineUntil = store.aiOnlineUntil || {};
   const residents = aiProfiles(store);
   if (!residents.length) return false;
-  const hour = opts.hour !== undefined ? opts.hour : berlinHour(opts.now);
+  const now = opts.now !== undefined ? opts.now : Date.now();
+  const hour = opts.hour !== undefined ? opts.hour : berlinHour(now);
   const target = opts.target !== undefined ? opts.target : aiTargetCount(hour, rand);
   const protectedIds = opts.protectedIds || new Set();
   const before = aiOnlineIds(store).sort().join(',');
   const online = new Set(aiOnlineIds(store));
-  const prefs = aiPreferredTypes(hour);
-  const rankOf = p => { const i = prefs.indexOf(aiDayType(p.id)); return i === -1 ? prefs.length : i; };
-  // Nach Schwerpunkt-Rang sortieren (Zufall innerhalb des Rangs):
-  // Dazu kommen passende Schwerpunkte zuerst, weg gehen unpassende.
-  const byPref = (list, matchFirst) => list.slice().sort((a, b) => {
-    const d = rankOf(a) - rankOf(b);
-    return (matchFirst ? d : -d) || (rand() - 0.5);
-  });
-  if (online.size < target) {
-    const need = Math.min(AI_STEP_MAX, target - online.size);
-    const candidates = byPref(residents.filter(p => !online.has(p.id)), true);
-    for (let i = 0; i < need && i < candidates.length; i++) online.add(candidates[i].id);
-  } else if (online.size > target) {
-    const excess = Math.min(AI_STEP_MAX, online.size - target);
-    const removable = byPref(
-      residents.filter(p => online.has(p.id) && !protectedIds.has(p.id)), false);
-    for (let i = 0; i < excess && i < removable.length; i++) online.delete(removable[i].id);
+  let changed = false;
+  // Bestand ohne Sitzungsende (von vor der Umstellung oder vom
+  // Sozial-Takt direkt auf online gesetzt): Ende jetzt ziehen, damit
+  // auch diese Sitzungen nach 30–60 Minuten auslaufen.
+  for (const id of online)
+    if (!Number.isFinite(store.aiOnlineUntil[id])) {
+      store.aiOnlineUntil[id] = aiSessionEnd(now, rand);
+      changed = true;
+    }
+  let budget = AI_STEP_MAX;
+  // 1) Abgelaufene Sitzungen enden (früheste zuerst). Geschützte
+  //    Bewohner (Partie/Lobby) bleiben über ihr Ende hinaus online,
+  //    bis sie frei sind – niemand fliegt mitten aus einem Spiel.
+  const expired = [...online]
+    .filter(id => store.aiOnlineUntil[id] <= now && !protectedIds.has(id))
+    .sort((a, b) => store.aiOnlineUntil[a] - store.aiOnlineUntil[b]);
+  for (const id of expired) {
+    if (budget <= 0) break;
+    online.delete(id); delete store.aiOnlineUntil[id];
+    budget--; changed = true;
+  }
+  // 2) Unter dem Zielwert kommen andere Bewohner rein (passende
+  //    Tages-Schwerpunkte zuerst) und ziehen ihre Sitzungsdauer.
+  //    Über dem Zielwert wird niemand vorzeitig weggeschickt – die
+  //    Anwesenheit läuft über die Sitzungsenden von selbst aus.
+  if (online.size < target && budget > 0) {
+    const prefs = aiPreferredTypes(hour);
+    const rankOf = p => { const i = prefs.indexOf(aiDayType(p.id)); return i === -1 ? prefs.length : i; };
+    const candidates = residents.filter(p => !online.has(p.id)).slice().sort((a, b) => {
+      const d = rankOf(a) - rankOf(b);
+      return d || (rand() - 0.5);
+    });
+    const need = Math.min(budget, target - online.size);
+    for (let i = 0; i < need && i < candidates.length; i++) {
+      online.add(candidates[i].id);
+      store.aiOnlineUntil[candidates[i].id] = aiSessionEnd(now, rand);
+      changed = true;
+    }
   }
   store.aiOnline = {};
   for (const id of online) store.aiOnline[id] = true;
-  return before !== aiOnlineIds(store).sort().join(',');
+  // Sitzungsenden von Offline-Bewohnern nicht mitschleppen.
+  for (const id of Object.keys(store.aiOnlineUntil))
+    if (!online.has(id)) { delete store.aiOnlineUntil[id]; changed = true; }
+  return changed || before !== aiOnlineIds(store).sort().join(',');
 }
 // Eine simulierte Partie unter KI-Bewohnern (3–6 Spieler, 6–15
 // Runden): Punkte aus einer plausiblen Verteilung (getroffene Ansage
@@ -1763,4 +1824,4 @@ function aiWorldTick(store, rand = Math.random, opts = {}) {
   const match = rand() < 0.65 ? aiSimulateMatch(store, rand) : null;
   return { changed: created > 0 || rotated || !!match, created, match };
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, STATS_SESSIONS_MAX, STATS_GAMES_MAX, STATS_SESSION_GAP_MS, STATS_EVENTS_MAX, FUNNEL_KINDS, statsTouchSession, statsPatchSession, statsOpenSession, statsNoteConnEvent, statsNoteEvent, statsRecordGameEntry, statsMarkRematch, statsAggregates, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, emptyAiStats, ensureAiStats, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick, berlinHour, aiTargetBand, aiTargetCount, aiDayType, aiPreferredTypes };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, STATS_SESSIONS_MAX, STATS_GAMES_MAX, STATS_SESSION_GAP_MS, STATS_EVENTS_MAX, FUNNEL_KINDS, statsTouchSession, statsPatchSession, statsOpenSession, statsNoteConnEvent, statsNoteEvent, statsRecordGameEntry, statsMarkRematch, statsAggregates, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, emptyAiStats, ensureAiStats, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick, berlinHour, aiTargetBand, aiTargetCount, aiDayType, aiPreferredTypes, AI_SESSION_MS, aiSessionEnd };

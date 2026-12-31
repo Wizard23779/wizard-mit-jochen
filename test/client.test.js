@@ -2141,7 +2141,8 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
     'if (pollInFlight) return;', 'function pollVersionAction(',
     'function setConnLost(', 'function reconnectNow()', 'pollCtrl.abort()',
     'function seatGoneMark(', 'function seatGoneClear(', 'wiz-seat-404-',
-    "pollGoneDecision(seatGoneMark(cand.tableId), Date.now()) === 'gone'"])
+    'function startRejoinSearch(', 'function rejoinAttempt(',
+    "pollGoneDecision(search.startedAt, Date.now()) === 'gone'"])
     assert.ok(appJs.includes(marker), `Verbindung: Marker fehlt: ${marker}`);
   for (const marker of ['id="connbar"', 'id="connbar-text"', 'id="reconnect-btn"', 'Wiederverbinden'])
     assert.ok(indexHtml.includes(marker), `Verbindung: Leiste fehlt in index.html: ${marker}`);
@@ -2231,7 +2232,8 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.strictEqual(rctx.state().pollInFlight, false, 'Poll-Sperre muss gelöst sein');
   assert.strictEqual(rctx.state().pollOwner, 1, 'Sperr-Besitzer muss wechseln (Zombie-Abruf entmachtet)');
   assert.strictEqual(rctx.state().resetPending, true, 'Reset-Ergebnis muss ausstehen');
-  assert.strictEqual(rctx.state().pollGoneSince, null, 'Gnadenfrist muss frisch starten');
+  assert.strictEqual(rctx.state().pollGoneSince, 4242,
+    'Gnadenfrist bleibt beim Hart-Reset stehen (absolut ab erstem 404 – Resets verlängern sie nicht)');
   assert.strictEqual(calls.polls, 1, 'sofort ein frischer Poll');
   assert.deepStrictEqual(calls.seats, [['t-frost', 'tok-frost']], 'Sitz muss neu gebunden werden');
   assert.deepStrictEqual(calls.connEvents, [], 'automatische Rettung zählt nicht als Hand-Klick');
@@ -2274,3 +2276,171 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.ok(cl && cl[0].includes("type: 'leave'"), 'Sendestelle 2 muss in confirmLeaveSavedGame sitzen');
   console.log('OK Client: Leave-Audit – kein automatisches Verlassen bei Hintergrund/Pagehide');
 }
+
+// Wiedereinstiegs-Zustandsmaschine (Dennis): „Zurück ins Spiel“ hing
+// endlos auf „wird noch gesucht“, dazu zwei überlagerte Verbindungs-
+// Banner im Menü. Jetzt: Suche mit EINEM absoluten Startzeitpunkt
+// (90 s inkl. Server-Aufwachzeit, Wiederholungen/Rendern setzen ihn
+// nicht zurück), eindeutige Ergebnisse (gefunden / weg / Server
+// unerreichbar) und genau EIN Verbindungs-Banner (nur die Leiste,
+// nur während des Spiel-Pollings – nie im Menü, nie zusätzlich #err).
+(async () => {
+  const graceSrc = appJs.match(/const GONE_GRACE_MS[\s\S]*?function pollGoneDecision[\s\S]*?\n\}/)[0];
+  const mkEl = () => ({ textContent: '', onclick: null,
+    classList: { _s: new Set(['hidden']),
+      add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); },
+      toggle(c, f) { if (f) this._s.add(c); else this._s.delete(c); },
+      contains(c) { return this._s.has(c); } } });
+  const flush = () => new Promise(r => setImmediate(r));
+
+  // Banner doppelt anzeigen → nur ein Element im DOM; im Menü
+  // (Polling gestoppt) erscheint die Leiste nie.
+  const connSrc = appJs.match(/function setConnLost\(lost, msg\) \{[\s\S]*?\n\}/);
+  assert.ok(connSrc, 'setConnLost in app.js gefunden');
+  const made = {};
+  const mkMade = id => (made[id] = made[id] || mkEl());
+  const bctx = { $: sel => mkMade(sel.slice(1)), tableId: 't-1', pollTimer: 7,
+    connLost: false, hardResetFails: 0, reportConnEvent: () => {}, updateReloadBtn: () => {} };
+  vm.runInNewContext(connSrc[0] + '; this.set = setConnLost;', bctx);
+  bctx.set(true, 'Verbindung zum Spiel weg – Server startet evtl. neu.');
+  bctx.set(true, 'Verbindung zum Spiel weg – Server startet evtl. neu.');
+  assert.strictEqual(Object.keys(made).filter(k => k === 'connbar').length, 1,
+    'zweimal Anzeigen erzeugt genau EIN Banner-Element');
+  assert.strictEqual(made.connbar.classList.contains('hidden'), false, 'Leiste im Spiel sichtbar');
+  assert.strictEqual(made['connbar-text'].textContent,
+    'Verbindung zum Spiel weg – Server startet evtl. neu.', 'Text wird aktualisiert statt dupliziert');
+  bctx.pollTimer = null; // Menü-Zustand: Spiel-Polling gestoppt
+  bctx.set(true, 'Verbindung zum Spiel weg – Server startet evtl. neu.');
+  assert.strictEqual(made.connbar.classList.contains('hidden'), true,
+    'im Menü erscheint keine Verbindungs-Leiste');
+  console.log('OK Client: genau ein Verbindungs-Banner (idempotent), im Menü nie sichtbar');
+  // Verbindungsfehler schreiben nicht mehr zusätzlich in #err
+  // (das war das zweite, überlagerte Banner).
+  const pollSrc = appJs.slice(appJs.indexOf('function startPolling()'));
+  assert.ok(!pollSrc.slice(0, pollSrc.indexOf('function pumpToast')).includes("$('#err')"),
+    'Polling schreibt Verbindungsfehler nicht mehr in #err');
+
+  // Such-Szenarien in der VM (Fake-Uhr, programmierbares api).
+  const rejoinSrc = appJs.match(/let rejoinCand = null;[\s\S]*?function wireRejoinButton\(cand, s\) \{[\s\S]*?\n\}/);
+  assert.ok(rejoinSrc, 'Rejoin-Block in app.js gefunden');
+  const buildRejoinCtx = (seats, apiImpl, clock) => {
+    const els = { '#rejoin': mkEl(), '#rejoin-row': mkEl(), '#rejoin-hint': mkEl(), '#rejoin-leave': mkEl() };
+    const calls = { cleared: [], saved: [], conn: [], polls: 0, hooks: [] };
+    const timers = {};
+    const ctx = {
+      $: sel => els[sel] || null,
+      Date: { now: () => clock.now },
+      setInterval: (fn) => { const id = Object.keys(timers).length + 1; timers[id] = fn; return id; },
+      clearInterval: (id) => { timers[id] = null; },
+      api: (path) => apiImpl(path),
+      savedSeats: () => seats.slice(),
+      clearSeat: (id) => { calls.cleared.push(id); const i = seats.findIndex(c => c.tableId === id); if (i >= 0) seats.splice(i, 1); },
+      saveSeat: (id, tok) => calls.saved.push([id, tok]),
+      setConnLost: (lost) => calls.conn.push(lost),
+      displayName: (p) => p.name,
+      pushBackGuard: () => {}, startPolling: () => { calls.polls++; },
+      confirmLeaveSavedGame: () => {},
+      tableGoneHint: false, lastServerOkAt: 0,
+      tableId: null, token: null, state: null, lastVersion: -1,
+      eventsReady: false, shownEvents: new Set(),
+    };
+    vm.runInNewContext(graceSrc + '\n' + rejoinSrc[0] +
+      '; this.check = checkSavedTable; this.attempt = rejoinAttempt;' +
+      ' this.rejoinState = () => ({ search: rejoinSearch, notice: rejoinNotice, cand: rejoinCand });' +
+      ' this.setHook = (fn) => { savedTableHook = fn; };' +
+      ' this.hookCalls = () => hookCalls;', Object.assign(ctx, { hookCalls: calls.hooks }));
+    return { ctx, els, calls, timers };
+  };
+
+  // Szenario 1: Server wacht spät auf und antwortet dann 404 →
+  // nach der absoluten Frist Ergebnis „weg“ (Button weg, genau eine
+  // Meldung, kein Banner übrig, Platz gelöscht).
+  {
+    const clock = { now: 1000000 };
+    const seats = [{ tableId: 't-alt', token: 'tok-alt' }];
+    let impl = async () => { throw new Error('Netzfehler'); }; // Server schläft: keine Antwort
+    const { ctx, els, calls, timers } = buildRejoinCtx(seats, (p) => impl(p), clock);
+    await ctx.check(); await flush();
+    assert.ok(ctx.rejoinState().search && !ctx.rejoinState().search.done, 'Suche läuft nach Menü-Aufbau');
+    assert.strictEqual(ctx.rejoinState().search.startedAt, 1000000, 'Startzeitpunkt der Suche gemerkt');
+    assert.strictEqual(els['#rejoin-hint'].textContent,
+      'Dein Spiel wird noch gesucht – der Server startet evtl. gerade neu.', 'Such-Hinweis sichtbar');
+    assert.strictEqual(els['#rejoin-row'].classList.contains('hidden'), false, 'Button-Zeile während der Suche sichtbar');
+    clock.now += 30000;
+    await ctx.check(); // erneutes Menü-Rendern
+    assert.strictEqual(ctx.rejoinState().search.startedAt, 1000000,
+      'Frist läuft ab Suchbeginn – Neu-Rendern setzt sie nicht zurück');
+    impl = async () => { const e = new Error('nicht gefunden'); e.status = 404; throw e; }; // Server wach, Tisch unbekannt
+    clock.now += 30000; // 60 s gesamt
+    await ctx.attempt();
+    assert.ok(ctx.rejoinState().search && !ctx.rejoinState().search.done, 'nach 60 s mit 404 noch kein „weg“ (Frist 90 s)');
+    assert.strictEqual(seats.length, 1, 'Platz bleibt innerhalb der Frist gespeichert');
+    assert.strictEqual(ctx.rejoinState().search.startedAt, 1000000,
+      'Wiederholungen verlängern die Frist nicht');
+    clock.now += 31000; // 91 s gesamt
+    await ctx.attempt();
+    assert.strictEqual(seats.length, 0, 'Platz nach Fristablauf gelöscht');
+    assert.deepStrictEqual(calls.cleared, ['t-alt'], 'Platz wurde serverseitig-weg aufgeräumt');
+    assert.strictEqual(ctx.rejoinState().search, null, 'Suche ist beendet (kein Endlos-Zustand)');
+    assert.strictEqual(ctx.rejoinState().notice, null, 'Meldung wurde genau einmal angezeigt (verbraucht)');
+    assert.strictEqual(els['#rejoin-row'].classList.contains('hidden'), true, '„Zurück ins Spiel“ ist weg');
+    assert.strictEqual(els['#rejoin-hint'].textContent,
+      'Dein Spiel ist nicht mehr da – starte einfach ein neues.', 'klare „nicht mehr da“-Meldung');
+    assert.strictEqual(els['#rejoin-hint'].classList.contains('hidden'), false, 'Meldung ist sichtbar');
+    assert.strictEqual(calls.conn[calls.conn.length - 1], false, 'kein Verbindungs-Banner bleibt zurück');
+    assert.ok(Object.values(timers).every(t => t === null), 'Such-Intervall ist gestoppt');
+    console.log('OK Client: Wiedereinstieg – Server wacht spät auf, Tisch 404 → nach 90 s klar „nicht mehr da“');
+  }
+
+  // Szenario 2: Tisch wird nach dem Neustart gefunden → normaler
+  // Wiedereinstieg (Button mit Name, Hook informiert, Tipp startet
+  // das Polling).
+  {
+    const clock = { now: 5000000 };
+    const seats = [{ tableId: 't-da', token: 'tok-da' }];
+    let n = 0;
+    const impl = async () => {
+      n++;
+      if (n === 1) throw new Error('Netzfehler'); // Server wacht noch auf
+      return { mySeat: 1, phase: 'bidding', players: [{ name: 'Mia' }, { name: 'Dennis' }] };
+    };
+    const { ctx, els, calls } = buildRejoinCtx(seats, impl, clock);
+    const hookArgs = [];
+    ctx.setHook((s, cand) => hookArgs.push([s, cand]));
+    await ctx.check(); await flush();
+    assert.ok(ctx.rejoinState().search && !ctx.rejoinState().search.done, 'Suche läuft (Server wacht auf)');
+    clock.now += 20000;
+    await ctx.attempt();
+    assert.ok(ctx.rejoinState().search && ctx.rejoinState().search.done === 'found', 'Tisch nach Neustart gefunden');
+    assert.strictEqual(els['#rejoin-row'].classList.contains('hidden'), false, 'Button-Zeile sichtbar');
+    assert.ok(els['#rejoin'].textContent.includes('Dennis'), 'Button zeigt den eigenen Namen');
+    assert.strictEqual(els['#rejoin-hint'].classList.contains('hidden'), true, 'Such-Hinweis ist weg');
+    assert.strictEqual(hookArgs.length, 1, 'Setup-Hook wurde über den Fund informiert');
+    assert.deepStrictEqual(calls.saved, [['t-da', 'tok-da']], 'Platz frisch gemerkt');
+    els['#rejoin'].onclick(); // Antippen steigt ein
+    assert.strictEqual(calls.polls, 1, 'Antippen startet das Spiel-Polling');
+    assert.strictEqual(ctx.rejoinState().search, null, 'Suche nach dem Einstieg beendet');
+    console.log('OK Client: Wiedereinstieg – Tisch nach Neustart gefunden, Einstieg klappt');
+  }
+
+  // Szenario 3: Server antwortet bis zur Frist gar nicht → die
+  // Suche endet trotzdem (kein Endlos-„wird gesucht“), der Platz
+  // bleibt für einen neuen Versuch per Antippen gespeichert.
+  {
+    const clock = { now: 9000000 };
+    const seats = [{ tableId: 't-weg', token: 'tok-weg' }];
+    const impl = async () => { throw new Error('Netzfehler'); };
+    const { ctx, els, timers } = buildRejoinCtx(seats, impl, clock);
+    await ctx.check(); await flush();
+    clock.now += 95000;
+    await ctx.attempt();
+    assert.ok(ctx.rejoinState().search && ctx.rejoinState().search.done === 'unreachable',
+      'Suche endet auch ohne jede Server-Antwort');
+    assert.strictEqual(seats.length, 1, 'Platz bleibt gespeichert (Server war nie da – kein „weg“-Urteil)');
+    assert.strictEqual(els['#rejoin-hint'].textContent,
+      'Der Server antwortet gerade nicht – tippe auf „Zurück ins Spiel“, um es erneut zu versuchen.',
+      'klare Unerreichbar-Meldung statt Endlos-Suche');
+    assert.ok(Object.values(timers).every(t => t === null), 'Such-Intervall ist gestoppt');
+    console.log('OK Client: Wiedereinstieg – Server unerreichbar → Suche endet, Platz bleibt');
+  }
+})();

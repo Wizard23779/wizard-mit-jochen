@@ -28,9 +28,11 @@ function saveSeat(id, tok) {
 }
 // Erster 404 für einen gespeicherten Platz: Zeitpunkt merken, damit ein
 // einzelner 404 im Server-Neustart-Fenster (Render wacht auf, neue
-// Instanz lädt den Stand noch) den Platz nicht sofort endgültig löscht
-// – Gnadenfrist wie im Polling (pollGoneDecision). Erst wenn der erste
-// 404 älter als die Frist ist, gilt das Spiel als weg.
+// Instanz lädt den Stand noch) den Platz nicht sofort endgültig löscht.
+// Die „weg“-Entscheidung selbst trifft heute die Wiedereinstiegs-Suche
+// mit ihrer eigenen absoluten Frist ab Suchbeginn (siehe
+// rejoinAttempt/pollGoneDecision weiter unten); die Markierung bleibt
+// als Buchhaltung am Platz erhalten (saveSeat räumt sie weg).
 function seatGoneMark(id) {
   try {
     const k = 'wiz-seat-404-' + id;
@@ -71,7 +73,12 @@ let tableGoneHint = false; // Hinweis, wenn das gespeicherte Spiel weg ist
 // Server-Neustart/Deploy (Render Free) liefert kurz 404/Fehler, obwohl das
 // Spiel gleich wieder da sein kann (Server stellt es aus der Sicherung
 // wieder her). Darum erst nach Gnadenfrist aufgeben, nicht beim 1. Fehler.
-const GONE_GRACE_MS = 60000;
+// Die Frist ist ABSOLUT: Sie läuft ab dem ersten fehlgeschlagenen
+// Kontakt (erster 404 im Polling bzw. Start der Menü-Wiedereinstiegs-
+// Suche) und wird durch Wiederholungen/Hart-Resets NICHT neu gestartet
+// – 90 s decken die Server-Aufwachzeit ab, danach gibt es ein
+// eindeutiges Ergebnis (drin oder „Spiel ist nicht mehr da“).
+const GONE_GRACE_MS = 90000;
 function pollGoneDecision(firstGoneAt, now) {
   return now - firstGoneAt >= GONE_GRACE_MS ? 'gone' : 'wait';
 }
@@ -264,6 +271,11 @@ function derivedZoomSuit(play, plays, trump, einfarbig) {
   return info.suit || 'none';
 }
 let pollCtrl = null; // laufender Polling-Abruf (für den aktiven Neuverbindungs-Abbruch)
+let lastServerOkAt = 0; // letzte HTTP-Antwort des Servers (irgendeine) –
+// Beleg „Server antwortet wieder“ für die Wiedereinstiegs-Suche: Kommt
+// irgendeine Anfrage durch (auch Präsenz-/Menüdaten), ist der Server
+// wach; bleibt der eigene Tisch danach bis zur Frist ein 404, ist das
+// Spiel serverseitig weg.
 async function api(path, opts = {}) {
   // Zeitlimit per Abbruch (Dennis-Befund „Spiel hängt“): Ohne Timeout
   // kann ein einzelner hängender Abruf – tote Verbindung ohne Abbruch-
@@ -277,6 +289,7 @@ async function api(path, opts = {}) {
   if (isPoll && ctrl) pollCtrl = ctrl;
   try {
     const r = await fetch(path, { ...fetchOpts, signal: ctrl ? ctrl.signal : undefined });
+    lastServerOkAt = Date.now(); // Server hat geantwortet (egal welcher Status)
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { const e = new Error(d.error || 'Fehler'); e.status = r.status; throw e; }
     return d;
@@ -3683,6 +3696,7 @@ async function openGamesMenu() {
 }
 function mainMenu() {
   clearInterval(pollTimer); pollTimer = null;
+  setConnLost(false); // im Menü keine Verbindungs-Leiste zurücklassen
   app.className = 'home menu-top'; document.body.className = 'menu-bg';
   applyReduceMotion();
   app.innerHTML = `
@@ -4352,6 +4366,7 @@ function home() { mainMenu(); }
 
 function setupMenu() {
   clearInterval(pollTimer); pollTimer = null;
+  setConnLost(false); // im Menü keine Verbindungs-Leiste zurücklassen
   app.className = 'home'; document.body.className = 'menu-bg';
   applyReduceMotion();
   let mode = localStorage.getItem('wiz-mode') || 'dennis';
@@ -4597,9 +4612,28 @@ function setupMenu() {
   };
   checkSavedTable();
 }
-// Gespeicherten Tisch beim Server prüfen: lebt er noch und ist der Platz
-// noch meiner? Dann Button zeigen. Ist er weg (z. B. Server-Neustart),
-// still aufräumen. Netzfehler: Button trotzdem zeigen, Antippen versucht es.
+// --- Wiedereinstieg: klare Zustandsmaschine mit absoluter Frist ---
+// Dennis-Befund: „Zurück ins Spiel“ hing endlos auf „wird noch
+// gesucht“, dazu zwei überlagerte Verbindungs-Banner im Menü. Die
+// alte Prüfung lief genau EINMAL beim Menü-Aufbau: War der Server da
+// noch im Aufwachen (404/Netzfehler innerhalb der Gnadenfrist),
+// passierte danach nie wieder etwas – kein erneuter Versuch, kein
+// Ergebnis. Jetzt gilt: Die Suche startet beim ersten Menü-Aufbau
+// mit gespeicherten Plätzen, merkt sich ihren Startzeitpunkt EINMAL
+// (Wiederholungen, Neu-Rendern und Hart-Resets setzen ihn NICHT
+// zurück) und prüft alle paar Sekunden erneut, bis es ein eindeutiges
+// Ergebnis gibt:
+//  - gefunden → „Zurück ins Spiel“ anbieten (wie bisher),
+//  - gekickt / Platz ungültig → Platz löschen + klare Meldung,
+//  - Server antwortet wieder (irgendeine Anfrage kommt durch, z. B.
+//    Präsenz/Menüdaten), aber der Tisch bleibt bis zur absoluten
+//    Frist (GONE_GRACE_MS = 90 s, Aufwachzeit eingerechnet) ein 404
+//    → „weg“: Platz löschen, Button + Such-Hinweis verschwinden,
+//    EINMAL die Meldung „Das Spiel ist nicht mehr da“, keine Banner.
+//  - Server antwortet bis zur Frist gar nicht → die Suche endet
+//    ebenfalls (kein Endlos-Zustand); der Platz bleibt gespeichert
+//    und der Button bleibt als neuer Versuch (Antippen prüft per
+//    Spiel-Polling erneut).
 let rejoinCand = null; // aktuell angebotener gespeicherter Tisch (fürs ✕ daneben)
 // Optionaler Hook: Die Setup-Ansicht meldet hier eine Funktion an, die
 // den gefundenen eigenen Tisch (Server-Ansicht + Platz) bekommt – sie
@@ -4607,62 +4641,165 @@ let rejoinCand = null; // aktuell angebotener gespeicherter Tisch (fürs ✕ dan
 // übernehmen“ bzw. „Zurück ins Spiel“ um. Andere Ansichten (Hauptmenü)
 // setzen den Hook auf null zurück.
 let savedTableHook = null;
-async function checkSavedTable() {
-  const btn = $('#rejoin'), row = $('#rejoin-row'), hint = $('#rejoin-hint');
-  if (!btn || !row) return;
-  if (tableGoneHint) {
-    tableGoneHint = false;
-    if (hint) { hint.textContent = 'Dein Spiel ist nicht mehr da – starte einfach ein neues.'; hint.classList.remove('hidden'); }
+let rejoinSearch = null; // { startedAt, answered, cand, timer, attempting } | { done:'found', cand, s } | { done:'unreachable', cand }
+let rejoinNotice = null; // einmalige Klartext-Meldung: 'gone' | 'kicked'
+const REJOIN_RETRY_MS = 4000;
+function rejoinServerAnswered(search) {
+  // Beleg „Server ist wach“: Innerhalb dieser Suche kam eine HTTP-
+  // Antwort zurück (auch ein 404 zählt – der Server hat geantwortet)
+  // oder irgendeine parallele Anfrage (Präsenz/Menüdaten) kam seit
+  // Suchbeginn durch (lastServerOkAt wird in api() gesetzt).
+  return !!(search && (search.answered || lastServerOkAt >= search.startedAt));
+}
+function endRejoinTimer() {
+  if (rejoinSearch && rejoinSearch.timer) {
+    clearInterval(rejoinSearch.timer); rejoinSearch.timer = null;
   }
-  for (const cand of savedSeats()) {
-    let s = null;
-    try { s = await api(`/api/tables/${cand.tableId}?token=${encodeURIComponent(cand.token)}`); }
-    catch (e) {
-      if (e.status === 404 && pollGoneDecision(seatGoneMark(cand.tableId), Date.now()) === 'gone') {
+}
+function startRejoinSearch() {
+  const cands = savedSeats();
+  if (!cands.length || rejoinSearch) return;
+  rejoinSearch = { startedAt: Date.now(), answered: false, cand: cands[0], timer: null, attempting: false };
+  rejoinSearch.timer = setInterval(() => { rejoinAttempt(); }, REJOIN_RETRY_MS);
+  renderRejoinUi();
+  rejoinAttempt(); // erste Prüfung sofort, nicht erst nach einem Intervall
+}
+async function rejoinAttempt() {
+  const search = rejoinSearch;
+  if (!search || search.done || search.attempting) return;
+  if (tableId) { endRejoinTimer(); rejoinSearch = null; return; } // inzwischen im Spiel
+  if (!savedSeats().length) { endRejoinTimer(); rejoinSearch = null; return; } // Platz z. B. per ✕ aufgegeben
+  search.attempting = true;
+  try {
+    for (const cand of savedSeats()) {
+      let s = null;
+      try { s = await api(`/api/tables/${cand.tableId}?token=${encodeURIComponent(cand.token)}`); }
+      catch (e) {
+        if (e && e.status) search.answered = true; // Server hat geantwortet (z. B. 404)
+        continue; // noch nicht da: bis zur Frist weiter suchen
+      }
+      if (s && s.kicked) {
         clearSeat(cand.tableId);
-        // Nicht kommentarlos verschwinden: klar sagen, was los ist.
-        if (hint && document.body.contains(btn)) {
-          hint.textContent = 'Dein Spiel ist nicht mehr da – starte einfach ein neues.';
-          hint.classList.remove('hidden');
-        }
+        rejoinNotice = 'kicked';
         continue;
       }
-      // Netzfehler oder 404 innerhalb der Gnadenfrist (Server startet
-      // evtl. gerade neu und stellt das Spiel gleich wieder her):
-      // Platz nicht wegwerfen, Button trotzdem zeigen – Antippen
-      // versucht es, das Polling hat seine eigene Gnadenfrist.
-      s = { mySeat: 0, phase: '?' };
-      if (e.status === 404 && hint && document.body.contains(btn)) {
-        hint.textContent = 'Dein Spiel wird noch gesucht – der Server startet evtl. gerade neu.';
-        hint.classList.remove('hidden');
-      }
+      if (!s || s.mySeat === null || s.mySeat === undefined) { clearSeat(cand.tableId); continue; }
+      if (rejoinSearch !== search) return; // Suche wurde abgelöst (Einstieg per Tipp o. Ä.)
+      // Gefunden: Suche beenden und den Tisch anbieten.
+      endRejoinTimer();
+      rejoinSearch = { done: 'found', cand, s };
+      offerRejoin(cand, s);
+      return;
     }
-    if (s && s.kicked) {
-      clearSeat(cand.tableId);
-      if (hint && document.body.contains(btn)) {
-        hint.textContent = 'Du wurdest aus diesem Spiel per Abstimmung rausgekickt.';
-        hint.classList.remove('hidden');
-      }
-      continue;
-    }
-    if (!s || s.mySeat === null || s.mySeat === undefined) { clearSeat(cand.tableId); continue; }
-    if (!document.body.contains(btn)) return; // Menü inzwischen verlassen
-    saveSeat(cand.tableId, cand.token);
-    rejoinCand = cand;
-    if (savedTableHook) { try { savedTableHook(s, cand); } catch {} }
-    const me = s.players && s.players[s.mySeat];
-    btn.textContent = `↩ Zurück ins Spiel${me ? ' (' + displayName(me) + ')' : ''}`;
-    row.classList.remove('hidden');
-    btn.onclick = () => {
-      tableId = cand.tableId; token = cand.token;
-      state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
-      pushBackGuard('/?t=' + tableId);
-      startPolling();
-    };
-    const leaveBtn = $('#rejoin-leave');
-    if (leaveBtn) leaveBtn.onclick = () => confirmLeaveSavedGame(cand);
+  } finally { search.attempting = false; }
+  if (rejoinSearch !== search || tableId) return; // abgelöst / inzwischen im Spiel
+  if (!savedSeats().length) {
+    // Alle Plätze unterwegs aufgelöst (gekickt/ungültig): Suche aus,
+    // die gemerkte Meldung wird angezeigt.
+    endRejoinTimer(); rejoinSearch = null;
+    renderRejoinUi();
     return;
   }
+  search.cand = savedSeats()[0];
+  // Absolute Frist ab Suchbeginn – Wiederholungen starten sie nicht neu.
+  if (pollGoneDecision(search.startedAt, Date.now()) === 'gone') {
+    if (rejoinServerAnswered(search)) {
+      // Server ist wach, der Tisch bleibt unbekannt → das Spiel ist
+      // serverseitig weg. Endgültig aufräumen und klar Bescheid sagen.
+      for (const cand of savedSeats()) clearSeat(cand.tableId);
+      rejoinNotice = 'gone';
+      endRejoinTimer(); rejoinSearch = null;
+      setConnLost(false); // keine Verbindungs-Banner im Menü zurücklassen
+    } else {
+      // Server bis zur Frist überhaupt nicht erreicht: Suche beenden
+      // (kein Endlos-„wird gesucht“), Platz + Button bleiben für
+      // einen neuen Versuch per Antippen.
+      endRejoinTimer();
+      rejoinSearch = { done: 'unreachable', cand: search.cand };
+    }
+  }
+  renderRejoinUi();
+}
+// Anzeige des Wiedereinstiegs in der gerade sichtbaren Ansicht
+// (Hauptmenü/Setup teilen sich die Element-IDs). Wird von der Suche
+// nach jeder Runde und von checkSavedTable bei jedem Menü-Aufbau
+// aufgerufen; Meldungen (rejoinNotice/tableGoneHint) werden genau
+// einmal angezeigt und dann verbraucht.
+function renderRejoinUi() {
+  const btn = $('#rejoin'), row = $('#rejoin-row'), hint = $('#rejoin-hint');
+  if (!btn || !row) return;
+  const say = txt => { if (hint) { hint.textContent = txt; hint.classList.remove('hidden'); } };
+  if (tableGoneHint) {
+    tableGoneHint = false;
+    row.classList.add('hidden');
+    say('Dein Spiel ist nicht mehr da – starte einfach ein neues.');
+    return;
+  }
+  if (rejoinNotice) {
+    const notice = rejoinNotice; rejoinNotice = null;
+    row.classList.add('hidden');
+    say(notice === 'kicked'
+      ? 'Du wurdest aus diesem Spiel per Abstimmung rausgekickt.'
+      : 'Dein Spiel ist nicht mehr da – starte einfach ein neues.');
+    return;
+  }
+  const search = rejoinSearch;
+  if (search && search.done === 'found') { offerRejoin(search.cand, search.s); return; }
+  if (search && search.done === 'unreachable') {
+    wireRejoinButton(search.cand, null);
+    row.classList.remove('hidden');
+    say('Der Server antwortet gerade nicht – tippe auf „Zurück ins Spiel“, um es erneut zu versuchen.');
+    return;
+  }
+  if (search) { // Suche läuft
+    wireRejoinButton(search.cand, null);
+    row.classList.remove('hidden');
+    say('Dein Spiel wird noch gesucht – der Server startet evtl. gerade neu.');
+    return;
+  }
+  row.classList.add('hidden');
+  if (hint) hint.classList.add('hidden');
+}
+// Gespeicherten Tisch beim Server prüfen (Einstieg aus Hauptmenü und
+// Setup): Startet die Wiedereinstiegs-Suche bzw. frischt ihre Anzeige
+// auf. Der Such-Startzeitpunkt bleibt über alle Aufrufe hinweg
+// derselbe – Neu-Rendern verlängert die Frist nicht.
+async function checkSavedTable() {
+  const btn = $('#rejoin'), row = $('#rejoin-row');
+  if (!btn || !row) return;
+  if (tableGoneHint || rejoinNotice || rejoinSearch) { renderRejoinUi(); return; }
+  if (!savedSeats().length) return;
+  startRejoinSearch();
+}
+// Gefundenen Tisch anbieten: Platz frisch merken, Hook der Setup-
+// Ansicht informieren, Button + Verlassen-✕ verdrahten, Zeile zeigen.
+function offerRejoin(cand, s) {
+  const btn = $('#rejoin'), row = $('#rejoin-row'), hint = $('#rejoin-hint');
+  if (!btn || !row) return; // Ansicht inzwischen verlassen – Fund bleibt in rejoinSearch liegen
+  saveSeat(cand.tableId, cand.token);
+  rejoinCand = cand;
+  if (savedTableHook) { try { savedTableHook(s, cand); } catch {} }
+  wireRejoinButton(cand, s);
+  row.classList.remove('hidden');
+  if (hint) hint.classList.add('hidden');
+}
+// „Zurück ins Spiel“-Button (+ rotes ✕ daneben) auf einen Kandidaten
+// verdrahten. Antippen beendet die Menü-Suche und steigt per Spiel-
+// Polling ein (das hat seine eigene absolute 404-Frist).
+function wireRejoinButton(cand, s) {
+  const btn = $('#rejoin');
+  if (!btn || !cand) return;
+  const me = s && s.players && s.players[s.mySeat];
+  btn.textContent = `↩ Zurück ins Spiel${me ? ' (' + displayName(me) + ')' : ''}`;
+  btn.onclick = () => {
+    endRejoinTimer(); rejoinSearch = null; rejoinCand = null;
+    tableId = cand.tableId; token = cand.token;
+    state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
+    pushBackGuard('/?t=' + tableId);
+    startPolling();
+  };
+  const leaveBtn = $('#rejoin-leave');
+  if (leaveBtn) leaveBtn.onclick = () => confirmLeaveSavedGame(cand);
 }
 // Per Kick-Abstimmung rausgeflogen: Polling stoppen, gespeicherten
 // Platz wegwerfen, klar Bescheid sagen – kein Hängen an einem toten
@@ -4848,7 +4985,14 @@ function setConnLost(lost, msg) {
   if (lost && !wasLost) reportConnEvent('connbar');
   const bar = $('#connbar');
   if (!bar) return;
-  if (lost && tableId) {
+  // Die Leiste ist die EINZIGE Anzeige für Verbindungsprobleme und
+  // gehört zum laufenden Spiel-Polling: Im Menü (Polling gestoppt)
+  // darf sie nie erscheinen – dort meldet der Wiedereinstieg seinen
+  // Zustand über seine eigene Hinweiszeile. Anzeigen ist idempotent:
+  // Es gibt genau dieses eine Element in index.html, erneutes
+  // Anzeigen aktualisiert nur Text/Zustand, statt ein zweites
+  // Banner zu erzeugen.
+  if (lost && tableId && pollTimer) {
     const t = $('#connbar-text');
     if (t && msg) t.textContent = msg;
     updateReloadBtn(); // nach mehreren Fehl-Resets: Reload-Ausweg zeigen
@@ -4895,14 +5039,16 @@ function updateReloadBtn() {
   if (rb) rb.classList.toggle('hidden', hardResetFails < 3);
 }
 function hardResetConnection() {
-  // Hart-Reset: hängende Anfrage abbrechen, Poll-Sperre lösen, Gnaden-
-  // Zähler frisch, Sitz aus dem Gerätespeicher neu binden und SOFORT
-  // einen frischen Spielstand holen – nicht auf den Timeout der
-  // eingefrorenen Anfrage warten.
+  // Hart-Reset: hängende Anfrage abbrechen, Poll-Sperre lösen, Sitz
+  // aus dem Gerätespeicher neu binden und SOFORT einen frischen
+  // Spielstand holen – nicht auf den Timeout der eingefrorenen
+  // Anfrage warten. WICHTIG: Die 404-Gnadenfrist (pollGoneSince)
+  // bleibt dabei stehen – sie ist absolut ab dem ersten 404, sonst
+  // setzt jeder Reset die Frist zurück und „Spiel ist weg“ wird nie
+  // festgestellt (Endlos-Suche, Dennis-Befund).
   if (pollCtrl) { try { pollCtrl.abort(); } catch {} pollCtrl = null; }
   pollOwner++; // abgebrochener Abruf darf die neue Sperre nicht lösen
   pollInFlight = false;
-  pollGoneSince = null;
   lastHardResetAt = Date.now();
   resetPending = true;
   setReconnectBusy(true);
@@ -4992,8 +5138,9 @@ function startPolling() {
         // Spiel wieder her. Solange im Spiel bleiben und weiter versuchen.
         if (!pollGoneSince) pollGoneSince = Date.now();
         if (pollGoneDecision(pollGoneSince, Date.now()) === 'wait') {
-          const el = $('#err');
-          if (el) el.textContent = 'Verbindung zum Spiel weg – ich versuch\'s weiter …';
+          // Nur die Verbindungs-Leiste zeigt das an – NICHT zusätzlich
+          // in die #err-Zeile der Ansicht schreiben (das war das
+          // zweite, überlagerte Banner im Menü, Dennis-Befund).
           setConnLost(true, 'Verbindung zum Spiel weg – Server startet evtl. neu.');
           return;
         }
@@ -5009,8 +5156,7 @@ function startPolling() {
       } else {
         // Verbindungsabbruch/Zeitlimit: Platz bleibt, Polling läuft
         // weiter – und die Leiste bietet den aktiven Neuaufbau an.
-        const el = $('#err');
-        if (el && !el.textContent) el.textContent = 'Verbindung weg – ich versuch\'s weiter …';
+        // Anzeige nur über die Leiste (kein zweiter Text in #err).
         setConnLost(true, e.timeout ? 'Server antwortet nicht.' : 'Verbindung weg.');
       }
     } finally {
@@ -5079,8 +5225,10 @@ async function act(body) {
     observeAudioState(state); observeFxState(state); observeFunnelState(state); if (state.paused) freezeToast(); render(); pumpToast();
   } catch (e) {
     if (actTable === tableId) {
+      // Verbindungsfehler zeigt nur die Leiste (kein Doppel-Banner
+      // über #err); echte Server-Fehler (mit Status) als Fehlertext.
       if (!e.status) setConnLost(true, e.timeout ? 'Server antwortet nicht.' : 'Verbindung weg.');
-      showErr(e);
+      else showErr(e);
     }
   }
 }
