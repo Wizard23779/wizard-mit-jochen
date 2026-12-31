@@ -5447,11 +5447,16 @@ function isLeaderSeat(seat) {
   return state.leader === seat && !['lobby','roundEnd','gameEnd'].includes(state.phase);
 }
 // Titel + Name + Level vollständig zeigen: Schrift wird stufenweise
-// kleiner und darf umbrechen, statt mit „...“ abzuschneiden.
+// kleiner und darf umbrechen, statt mit „...“ abzuschneiden. Die
+// Namensfläche in der Box hat eine FESTE Höhe von zwei Zeilen – die
+// Stufen (bis name-xxlong für Titel + langer Name) sind so gewählt,
+// dass auch „Schattenwanderer Dennis · Lv. 1“ sauber in zwei Zeilen
+// passt und die Box nie höher wird als die anderen (Dennis-Befund:
+// eigene Box durch dreizeiligen Namen gesprengt).
 function badgeNameClass(name) {
   const len = String(name || '').length;
   return len <= 14 ? 'name-short' : len <= 21 ? 'name-medium'
-    : len <= 29 ? 'name-long' : 'name-xlong';
+    : len <= 29 ? 'name-long' : len <= 44 ? 'name-xlong' : 'name-xxlong';
 }
 function badge(p) {
   const latestEmote = [...(state.emotes||[])].reverse().find(e=>e.seat===p.seat && Date.now()-e.at<6000);
@@ -5467,10 +5472,10 @@ function badge(p) {
   return `<div class="badge ${turn?'turn':''} ${leader?'leader':''} ${leader && p.seat===state.mySeat?'own-leader':''}">
     ${playerAvatarHtml(p,'small')}
     <div class="bname ${badgeNameClass(displayName(p))}"><span class="bname-text" title="${esc(displayName(p))}">${softHyphenHtml(displayName(p))}</span></div>
-    <div class="bbid">${p.bid!==null ? 'Ansage '+p.bid
+    <div class="bbid"><span class="bbid-text">${p.bid!==null ? 'Ansage '+p.bid
       : p.bidDone ? (state.bidMode==='geheim' ? 'Ansage geheim' : 'Ansage ✓')
-      : 'Ansage –'} ${dots(p)} ${identityChip} <span class="bscore" title="Punkte">${p.score} Pkt</span></div>
-    ${chips ? `<div class="bchips">${chips}</div>` : ''}
+      : 'Ansage –'}</span>${dots(p)}${identityChip}<span class="bscore" title="Punkte">${p.score} Pkt</span></div>
+    <div class="bchips">${chips}</div>
     ${latestEmote ? `<div class="emote-bubble">${latestEmote.icon} ${esc(latestEmote.text)}</div>` : ''}
   </div>`;
 }
@@ -5707,7 +5712,14 @@ const SEATS = {
   3: { 0:[22,100,'bottom'], 1:[50,0,'top'], 2:[78,100,'bottom'] },
   4: { 0:[20,100,'bottom'], 1:[20,0,'top'], 2:[80,0,'top'], 3:[80,100,'bottom'] },
   5: { 0:[50,100,'bottom'], 1:[16.6,50,'left'], 2:[22,0,'top'], 3:[78,0,'top'], 4:[83.4,50,'right'] },
-  6: { 0:[19,100,'bottom'], 1:[14.8,50,'left'], 2:[19,0,'top'], 3:[81,0,'top'], 4:[85.2,50,'right'], 5:[81,100,'bottom'] },
+  // 6 Spieler: Boxen jetzt 140 px breit (wie 5 Spieler) – die alte
+  // 108-px-Box war so schmal, dass lange Namen („Schattenwanderer
+  // Dennis · Lv. 1“) in drei Zeilen zerrissen und die eigene Box
+  // höher wurde als alle anderen (Dennis: „richtig schlimm“). Die
+  // Spalten-Anker (20/80) und die Mittel-Sitze (14.6/85.4) sind auf
+  // die 140-px-Box abgestimmt, damit alle Box-Kanten im Raster
+  // bündig bleiben (Geometrie per Layout-Test geprüft).
+  6: { 0:[20,100,'bottom'], 1:[14.6,50,'left'], 2:[20,0,'top'], 3:[80,0,'top'], 4:[85.4,50,'right'], 5:[80,100,'bottom'] },
 };
 // Ring-Positionen der Karten auf dem Tisch (Mittelpunkte, % der
 // Tischfläche) – gespielte Karten und in Runde 1 die verdeckten
@@ -5726,8 +5738,20 @@ const RING = {
   // (test/layout.test.js).
   3: { 0:[30,69], 1:[50,31], 2:[70,69] },
   4: { 0:[30,69], 1:[30,31], 2:[70,31], 3:[70,69] },
-  5: { 0:[50,70], 1:[16,70], 2:[33,30], 3:[67,30], 4:[84,70] },
-  6: { 0:[38,70], 1:[18,70], 2:[30,30], 3:[70,30], 4:[82,70], 5:[62,70] },
+  // 5 Spieler: Karten der oberen Boxen stehen jetzt in deren Spalte
+  // (29/71 statt 33/67) und die untere Reihe liegt einen Tick tiefer
+  // (71), damit die Mittel-Boxen trotz fester Boxhöhe (62 px) frei
+  // bleiben – Zuordnung Box ↔ Karte ist damit eindeutig.
+  5: { 0:[50,71], 1:[16,71], 2:[29,29], 3:[71,29], 4:[84,71] },
+  // 6 Spieler: Jede Karte steht in der Spalte ihrer Box – die eigene
+  // Karte (rel0, x=19) direkt über der eigenen Box, die Karte des
+  // rechten unteren Sitzes (rel5, x=81) direkt über seiner Box; die
+  // Mittel-Sitze spielen ihre Karte unter ihrer Box zur Tischmitte
+  // hin (rel1 x=39, rel4 x=61). Vorher lag die Karte des linken
+  // Mittel-Sitzes (x=18) genau über der eigenen Box und die eigene
+  // Karte (x=38) daneben im Niemandsland – nicht zuzuordnen, welche
+  // Karte zu wem gehört (Dennis-Befund).
+  6: { 0:[19,70], 1:[39,70], 2:[28,30], 3:[72,30], 4:[61,70], 5:[81,70] },
 };
 function renderGame() {
   app.className = 'game'; document.body.className = '';

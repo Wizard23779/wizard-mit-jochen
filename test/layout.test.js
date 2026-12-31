@@ -1,11 +1,13 @@
 // Tisch-Layout (Dennis): Bei 3–6 Spielern dürfen sich gespielte
 // Karten und Spieler-Boxen NICHT überlappen, die Boxen stehen in
 // einem geraden Raster (Spalten bündig, Reihen auf einer Ebene)
-// und alle Boxen einer Spielerzahl sind gleich groß. Geprüft wird
-// die echte Geometrie aus app.js (SEATS/RING) + style.css
-// (Kartengrößen) als Rechteck-Modell für einen schmalen, kurzen
-// Tisch (360×430) und einen normalen Tisch (390×560), jeweils in
-// beiden Größen-Stufen (Standard + max-height:760px-Stufe).
+// und alle Boxen einer Spielerzahl sind EXAKT gleich groß – Breite
+// wie Höhe sind fest verdrahtet, der Inhalt (langer Name, Chips)
+// darf die Box nicht vergrößern. Geprüft wird die echte Geometrie
+// aus app.js (SEATS/RING) + style.css (Kartengrößen, Box-Höhen)
+// als Rechteck-Modell für einen schmalen, kurzen Tisch (360×430)
+// und einen normalen Tisch (390×560), jeweils in beiden
+// Größen-Stufen (Standard + max-height:760px-Stufe).
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
@@ -21,34 +23,55 @@ function extractConst(name) {
 const SEATS = extractConst('SEATS');
 const RING = extractConst('RING');
 
+function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 // Kartengrößen aus dem CSS ziehen (Breite je Spielerzahl, beide Stufen)
-function cardWidth(cls, mediaBlock) {
-  const src = mediaBlock || css;
-  const re = new RegExp(cls.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\{[^}]*?width:(\\d+)px');
+function cardWidth(cls, src) {
+  const re = new RegExp(escRe(cls) + '\\s*\\{[^}]*?width:(\\d+)px');
   const m = src.match(re);
   assert.ok(m, 'Kartengröße fehlt: ' + cls);
   return Number(m[1]);
 }
+// Box-Höhen aus dem CSS ziehen (feste .badge-Höhe je Spielerzahl)
+function badgeHeight(cls, src) {
+  const re = new RegExp(escRe(cls) + '\\s*\\{[^}]*?height:(\\d+)px');
+  const m = src.match(re);
+  return m ? Number(m[1]) : null;
+}
 const mediaStart = css.indexOf('@media (max-height:760px)');
+const stdCss = css.slice(0, mediaStart);
 const mediaCss = mediaStart >= 0 ? css.slice(mediaStart, css.indexOf('\n}', mediaStart)) : '';
+function badgeHeights(src) {
+  const base = badgeHeight('.badge', src);
+  assert.ok(base, 'Basis-Boxhöhe fehlt im CSS');
+  const out = { 3: base, 4: base };
+  for (const n of [5, 6]) out[n] = badgeHeight('.table.players-' + n + ' .badge', src) ?? base;
+  return out;
+}
 const TIERS = [
-  { name: 'Standard', w: { 3: cardWidth('.table-card img', css.slice(0, mediaStart)), 4: cardWidth('.table.players-4 .table-card img', css.slice(0, mediaStart)), 5: cardWidth('.table.players-5 .table-card img', css.slice(0, mediaStart)), 6: cardWidth('.table.players-6 .table-card img', css.slice(0, mediaStart)) } },
-  { name: 'Kurz', w: { 3: cardWidth('.table-card img', mediaCss), 4: cardWidth('.table.players-4 .table-card img', mediaCss), 5: cardWidth('.table.players-5 .table-card img', mediaCss), 6: cardWidth('.table.players-6 .table-card img', mediaCss) } },
+  { name: 'Standard', w: { 3: cardWidth('.table-card img', stdCss), 4: cardWidth('.table.players-4 .table-card img', stdCss), 5: cardWidth('.table.players-5 .table-card img', stdCss), 6: cardWidth('.table.players-6 .table-card img', stdCss) }, badge: badgeHeights(stdCss) },
+  { name: 'Kurz', w: { 3: cardWidth('.table-card img', mediaCss), 4: cardWidth('.table.players-4 .table-card img', mediaCss), 5: cardWidth('.table.players-5 .table-card img', mediaCss), 6: cardWidth('.table.players-6 .table-card img', mediaCss) }, badge: badgeHeights(mediaCss) },
 ];
-const CARD_RATIO = 1424 / 1024; // Kartenbild H/B
-const SEAT_W = { 3: 148, 4: 148, 5: 140, 6: 108 };   // .seat-Breiten je Spielerzahl – für ALLE Sitze gleich
-const BADGE_H = { top: 66, side: 60, bottom: 66 };    // Worst Case inkl. Chips + 2-zeiligem Namen
+// Feste Box-Höhen wie gebaut (Dennis): kein Sitz darf höher oder
+// niedriger sein – das Modell unten nutzt für ALLE Sitze einer
+// Spielerzahl dieselbe Höhe aus dem CSS.
+assert.deepStrictEqual(TIERS[0].badge, { 3: 68, 4: 68, 5: 62, 6: 64 }, 'Standard-Boxhöhen geändert: ' + JSON.stringify(TIERS[0].badge));
+assert.deepStrictEqual(TIERS[1].badge, { 3: 66, 4: 66, 5: 62, 6: 62 }, 'Kurz-Boxhöhen geändert: ' + JSON.stringify(TIERS[1].badge));
+console.log('OK Layout: feste Box-Höhen je Spielerzahl (Standard 68/68/62/64, Kurz 66/66/62/62)');
 
-function badgeRect(n, seatDef, W, H) {
+const CARD_RATIO = 1424 / 1024; // Kartenbild H/B
+const SEAT_W = { 3: 148, 4: 148, 5: 140, 6: 140 };   // .seat-Breiten je Spielerzahl – für ALLE Sitze gleich
+
+function badgeRect(n, seatDef, W, H, tier) {
   const [xp, yp, side] = seatDef;
   const sw = SEAT_W[n];
-  const bw = sw; // einheitliche Boxgröße: kein Sitz bekommt eine schmalere Box
+  const bw = sw; // einheitliche Boxgröße: kein Sitz bekommt eine andere Box
   const cx = xp / 100 * W, cy = yp / 100 * H;
   let x;
-  if (side === 'left') x = cx - 0.36 * sw + (bw < sw ? 0 : 0);            // translate(-36%), linksbündig
-  else if (side === 'right') x = cx - 0.64 * sw + (sw - bw);              // translate(-64%), rechtsbündig
+  if (side === 'left') x = cx - 0.36 * sw;             // translate(-36%), linksbündig
+  else if (side === 'right') x = cx - 0.64 * sw + (sw - bw); // translate(-64%), rechtsbündig
   else x = cx - bw / 2;
-  let y, h = BADGE_H[side] || 60;
+  const h = tier.badge[n]; // feste Höhe – für jeden Sitz gleich
+  let y;
   if (side === 'top') y = 6;
   else if (side === 'bottom') y = H - 6 - h;
   else y = cy - h / 2;
@@ -69,8 +92,14 @@ let checks = 0;
 for (const tier of TIERS) for (const { W, H } of TABLES) for (let n = 3; n <= 6; n++) {
   const badges = [], cards = [];
   for (let rel = 0; rel < n; rel++) {
-    badges.push({ ...badgeRect(n, SEATS[n][rel], W, H), label: `Box rel${rel}` });
+    badges.push({ ...badgeRect(n, SEATS[n][rel], W, H, tier), label: `Box rel${rel}` });
     cards.push({ ...cardRect(n, RING[n][rel], W, H, tier), label: `Karte rel${rel}` });
+  }
+  // Alle Boxen exakt gleich groß (Breite UND Höhe)
+  for (const b of badges) {
+    assert.strictEqual(b.w, SEAT_W[n], `${tier.name} ${W}×${H} ${n} Spieler: ${b.label} hat andere Breite`);
+    assert.strictEqual(b.h, tier.badge[n], `${tier.name} ${W}×${H} ${n} Spieler: ${b.label} hat andere Höhe`);
+    checks++;
   }
   // Nebel-Pott (Mini-Karte 32×44 in der Tischmitte)
   const pot = { x: W / 2 - 16, y: H / 2 - 22, w: 32, h: 44, label: 'Nebel-Pott' };
@@ -141,6 +170,30 @@ for (let n = 3; n <= 6; n++) {
 }
 console.log('OK Layout: Karten-Zuordnung einheitlich – jede Karte im gleichen Verhältnis an ihrer Box (3–6 Spieler)');
 
+// Spalten-Zuordnung (Dennis, 6-Spieler-Befund): Bei 5 und 6 Spielern
+// steht die Karte der oberen und unteren Sitze horizontal INNERHALB
+// der Spalte ihrer eigenen Box – man sieht sofort, wem sie gehört.
+// Die Karten der Mittel-Sitze ragen von ihrer Box zur Tischmitte,
+// überlappen ihre Box-Spalte aber deutlich (mind. 25 % der
+// Kartenbreite) und bleiben klar auf ihrer Tischseite.
+for (const tier of TIERS) for (const { W, H } of TABLES) for (const n of [5, 6]) {
+  for (let rel = 0; rel < n; rel++) {
+    const b = badgeRect(n, SEATS[n][rel], W, H, tier);
+    const c = cardRect(n, RING[n][rel], W, H, tier);
+    const side = SEATS[n][rel][2];
+    if (side === 'top' || side === 'bottom') {
+      assert.ok(c.x >= b.x - 2 && c.x + c.w <= b.x + b.w + 2,
+        `${tier.name} ${W}×${H} ${n} Spieler rel${rel}: Karte nicht in der Spalte ihrer Box (Karte ${c.x.toFixed(0)}..${(c.x + c.w).toFixed(0)}, Box ${b.x.toFixed(0)}..${(b.x + b.w).toFixed(0)})`);
+    } else {
+      const ox = Math.min(c.x + c.w, b.x + b.w) - Math.max(c.x, b.x);
+      assert.ok(ox >= 0.25 * c.w,
+        `${tier.name} ${W}×${H} ${n} Spieler rel${rel}: Mittel-Karte hängt nicht an ihrer Box (Überlappung ${ox.toFixed(0)} px)`);
+    }
+    checks++;
+  }
+}
+console.log('OK Layout: Karten stehen in der Spalte ihrer Box (5/6 Spieler) – Zuordnung auf einen Blick klar');
+
 // Gerades Raster (Dennis): Spalten vertikal bündig, Reihen
 // horizontal auf einer Ebene – kein Versatz. Geprüft an den
 // Ankern UND an den echten Box-Rechtecken (Kanten-Abweichung
@@ -163,16 +216,16 @@ console.log('OK Layout: Karten-Zuordnung einheitlich – jede Karte im gleichen 
     }
   // Rechteck-Ebene: Sitze einer Reihe haben dieselbe obere Kante,
   // Sitze einer Spalte dieselbe äußere Kante (links/rechts).
-  for (const { W, H } of TABLES) for (let n = 3; n <= 6; n++) {
+  for (const tier of TIERS) for (const { W, H } of TABLES) for (let n = 3; n <= 6; n++) {
     const rects = [];
-    for (let rel = 0; rel < n; rel++) rects.push({ rel, def: SEATS[n][rel], r: badgeRect(n, SEATS[n][rel], W, H) });
+    for (let rel = 0; rel < n; rel++) rects.push({ rel, def: SEATS[n][rel], r: badgeRect(n, SEATS[n][rel], W, H, tier) });
     for (const a of rects) for (const b of rects) {
       if (a.def[1] === b.def[1])
-        assert.ok(Math.abs(a.r.y - b.r.y) <= 2, `${W}×${H} ${n} Spieler: Boxen rel${a.rel}/rel${b.rel} nicht auf einer Reihe`);
+        assert.ok(Math.abs(a.r.y - b.r.y) <= 2, `${tier.name} ${W}×${H} ${n} Spieler: Boxen rel${a.rel}/rel${b.rel} nicht auf einer Reihe`);
       if (a.def[0] < 50 && b.def[0] < 50)
-        assert.ok(Math.abs(a.r.x - b.r.x) <= 2, `${W}×${H} ${n} Spieler: linke Spalte rel${a.rel}/rel${b.rel} nicht bündig`);
+        assert.ok(Math.abs(a.r.x - b.r.x) <= 2, `${tier.name} ${W}×${H} ${n} Spieler: linke Spalte rel${a.rel}/rel${b.rel} nicht bündig`);
       if (a.def[0] > 50 && b.def[0] > 50)
-        assert.ok(Math.abs((a.r.x + a.r.w) - (b.r.x + b.r.w)) <= 2, `${W}×${H} ${n} Spieler: rechte Spalte rel${a.rel}/rel${b.rel} nicht bündig`);
+        assert.ok(Math.abs((a.r.x + a.r.w) - (b.r.x + b.r.w)) <= 2, `${tier.name} ${W}×${H} ${n} Spieler: rechte Spalte rel${a.rel}/rel${b.rel} nicht bündig`);
     }
   }
 }
@@ -181,23 +234,40 @@ console.log('OK Layout: gerades Raster – Spalten bündig, Reihen auf einer Ebe
 // Alle Spielerboxen gleich groß (Dennis): Das CSS kennt pro
 // Spielerzahl nur EINE Box-Breite – keine schmaleren Einzel-Boxen.
 assert.ok(css.includes('.table.players-5 .seat{width:140px}'), '5er-Boxbreite fehlt im CSS');
-assert.ok(css.includes('.table.players-6 .seat{width:108px}'), '6er-Boxbreite fehlt im CSS');
+assert.ok(css.includes('.table.players-6 .seat{width:140px}'), '6er-Boxbreite fehlt im CSS');
 assert.ok(css.includes('width:min(148px,44vw)'), 'Basis-Boxbreite fehlt im CSS');
 for (const banned of ['.seat.side-bottom{width', '.seat.side-top{width', '.seat.side-left{width', '.seat.side-right{width',
   'players-4 .seat.side-left .badge{width', 'players-4 .seat.side-right .badge{width',
   'players-5 .seat.side-bottom', 'players-6 .seat.side-bottom'])
   assert.ok(!css.includes(banned), `Boxgrößen-Ausnahme noch im CSS: ${banned}`);
-// Namens-Schrift: stufig (badgeNameClass) und bei 6 Spielern auf die
-// schmalere Einheits-Box abgestimmt – keine pauschale Überschreibung
+// Namens-Schrift: stufig (badgeNameClass) und bei 5/6 Spielern auf
+// die Einheits-Box abgestimmt – keine pauschale Überschreibung
 // aller Stufen mehr.
 assert.ok(!css.includes('.table.players-5 .bname,.table.players-6 .bname{font-size'),
   'Pauschale Namens-Schrift für 5/6 Spieler überschreibt noch die Stufen');
 for (const marker of ['.table.players-6 .bname.name-short{font-size:13px}',
   '.table.players-6 .bname.name-medium{font-size:12px}',
   '.table.players-6 .bname.name-long{font-size:11px}',
-  '.table.players-6 .bname.name-xlong{font-size:10px}'])
-  assert.ok(css.includes(marker), `6er-Schriftstufe fehlt: ${marker}`);
-console.log('OK Layout: alle Boxen einer Spielerzahl gleich groß, Namens-Schrift stufig auf die Box abgestimmt');
+  '.table.players-6 .bname.name-xlong{font-size:10px}',
+  '.table.players-6 .bname.name-xxlong{font-size:9px}',
+  '.table.players-5 .bname.name-short{font-size:13.5px}',
+  '.table.players-5 .bname.name-long{font-size:11px}',
+  '.table.players-5 .bname.name-xxlong{font-size:9px}',
+  '.bname.name-xxlong{font-size:10px}'])
+  assert.ok(css.includes(marker), `Schriftstufe fehlt: ${marker}`);
+// Feste Namensfläche (zwei Zeilen) je Spielerzahl – der Name kann
+// die Box nicht mehr sprengen.
+assert.ok(css.includes('.table.players-5 .bname{height:28px}'), 'Feste Namenshöhe 5 Spieler fehlt');
+assert.ok(css.includes('.table.players-6 .bname{height:28px}'), 'Feste Namenshöhe 6 Spieler fehlt');
+// Chip-Zeile ist IMMER Teil der Box (auch leer) – sonst würde ein
+// auftauchendes SPIELT AUS/GEBER die Box höher machen als andere.
+{
+  const m = appJs.match(/function badge\(p\) \{[\s\S]*?\n\}/);
+  assert.ok(m, 'badge() nicht gefunden');
+  assert.ok(m[0].includes('<div class="bchips">${chips}</div>'), 'Chip-Zeile wird nicht immer gerendert');
+  assert.ok(!m[0].includes('chips ?'), 'Chip-Zeile hängt noch an einer Bedingung');
+}
+console.log('OK Layout: alle Boxen einer Spielerzahl gleich groß, Namens-Schrift stufig, Chip-Zeile immer Teil der festen Box');
 
 // Keine Bot-Titel in den Boxen (Dennis): Der Bot-Pool trägt keine
 // Zusatztitel mehr, also zeigt die Box (Titel + Name über
