@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v124'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=124') && swJs.includes('/style.css?v=124'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v128'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=128') && swJs.includes('/style.css?v=128'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -2156,20 +2156,39 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   console.log('OK Client: Freischalt-Overlays am Spielende + im Hauptmenü, Gesehen-Status serverseitig, exakt einmal');
 }
 {
-  // „Was ist neu“-Overlay (Dennis): Nach jedem Update zeigt das
-  // Hauptmenü beim ersten Start einmalig die Änderungen als
-  // Stichpunkte (Titel „SHADOWTRICK Alpha“). Gezeigt wird alles ab
-  // dem zuletzt gesehenen Stand (wiz-news-seen), neueste Version
-  // zuerst – wer Versionen überspringt, bekommt sie nachgereicht.
-  // Der Gesehen-Stand wird erst beim Wegklicken gespeichert
-  // (hideUpdateNewsOverlay -> markUpdateNewsSeen), nicht beim Zeigen.
-  for (const marker of ['const UPDATE_NOTES', 'function unseenUpdateNotes', 'function maybeShowUpdateNews',
-    'function showUpdateNewsOverlay', 'function hideUpdateNewsOverlay', 'wiz-news-seen',
-    'SHADOWTRICK Alpha', 'Neues Update – das hat sich geändert:', 'news-overlay',
+  // Update-Infos (Dennis): Tages-Zusammenfassung statt Versions-
+  // Listen – alle Versionen eines Tages werden zu einem Eintrag
+  // „Neues vom <Datum>“ zusammengeführt, gezeigt wird immer nur der
+  // jüngste Tag. Automatisches Aufpoppen NUR bei Updates von heute
+  // (Europe/Berlin) und nur einmal pro Version; ältere Neuigkeiten
+  // meldet allein der rote Punkt am neuen Update-Symbol in der
+  // Kopfleiste, über das die Infos jederzeit nachlesbar sind
+  // (openUpdateNews). Der Gesehen-Stand (wiz-news-seen) wird erst
+  // beim Wegklicken gespeichert (hideUpdateNewsOverlay ->
+  // markUpdateNewsSeen), nicht beim Zeigen.
+  for (const marker of ['const UPDATE_NOTES', 'function updateDayGroups', 'function latestUpdateDay',
+    'function formatUpdateDate', 'function hasUnseenUpdateNews', 'function shouldAutoShowUpdateNews',
+    'function maybeShowUpdateNews', 'function showUpdateNewsOverlay', 'function hideUpdateNewsOverlay',
+    'function openUpdateNews', 'function refreshNewsDot', 'wiz-news-seen',
+    'SHADOWTRICK Alpha', 'Neues vom ', 'news-overlay',
     'markUpdateNewsSeen(APP_BUILD); // Gesehen-Stand erst beim Wegklicken speichern'])
     assert.ok(appJs.includes(marker), `Update-News-Marker fehlt: ${marker}`);
-  assert.ok(css.includes('#news-overlay') && css.includes('.news-card') && css.includes('.news-list'),
-    'Update-News-Stil fehlt');
+  assert.ok(css.includes('#news-overlay') && css.includes('.news-card') && css.includes('.news-list')
+    && css.includes('.news-date'), 'Update-News-Stil fehlt');
+  // Update-Symbol in der Kopfleiste: eigenes dunkel-goldenes
+  // SVG-Symbol direkt neben der Tages-Challenge, roter Punkt als
+  // Kind des Buttons, Klick öffnet die Update-Infos.
+  assert.ok(appJs.includes('id="menu-news"') && appJs.includes('id="news-dot"')
+    && appJs.includes('${ICONS.news}<span class="news-dot hidden" id="news-dot"'),
+    'Update-Symbol mit rotem Punkt fehlt in der Kopfleiste');
+  assert.ok(appJs.indexOf('id="menu-news"') < appJs.indexOf('id="menu-daily"')
+    && appJs.indexOf('id="menu-daily"') - appJs.indexOf('id="menu-news"') < 400,
+    'Update-Symbol steht nicht direkt neben dem Tages-Challenge-Symbol');
+  assert.ok(appJs.includes("news: svgIcon("), 'Update-Symbol ist keine eigene SVG-Glyphe');
+  assert.ok(appJs.includes("$('#menu-news').onclick = openUpdateNews"),
+    'Update-Symbol öffnet die Update-Infos nicht');
+  assert.ok(css.includes('.strip-icon .news-dot') && css.includes('.news-dot.hidden'),
+    'Roter Punkt am Update-Symbol nicht gestylt');
   // Schließen per Button UND per Tipp auf den Hintergrund (wie beim
   // Freischalt-Overlay).
   assert.ok(appJs.includes("el.querySelector('.news-close').onclick = hideUpdateNewsOverlay")
@@ -2183,13 +2202,21 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.ok(newsSrc.includes("currentScreen !== 'main'"), 'Update-News nicht auf das Hauptmenü beschränkt');
   assert.ok(newsSrc.includes("$('#unlock-overlay')") && newsSrc.includes("classList.contains('hidden')"),
     'Update-News wartet nicht auf das Freischalt-Overlay');
-  // Aufruf hängt im Hauptmenü direkt hinter dem Freischalt-Check.
+  // Aufruf hängt im Hauptmenü direkt hinter dem Freischalt-Check,
+  // und der rote Punkt wird beim Menü-Aufbau gesetzt.
   const menuAt = appJs.indexOf('function mainMenu()');
   const menuSrc = appJs.slice(menuAt, appJs.indexOf('function profileMenu()', menuAt));
   assert.ok(menuSrc.includes('checkUnlockNews();') && menuSrc.includes('maybeShowUpdateNews();'),
     'Update-News wird im Hauptmenü nicht geprüft');
   assert.ok(menuSrc.indexOf('checkUnlockNews();') < menuSrc.indexOf('maybeShowUpdateNews();'),
     'Update-News muss nach dem Freischalt-Check kommen');
+  assert.ok(menuSrc.includes('refreshNewsDot();'), 'Roter Punkt wird im Hauptmenü nicht gesetzt');
+  // Schließen räumt den Punkt weg (Gesehen-Stand + Punkt-Refresh in
+  // hideUpdateNewsOverlay).
+  const hideAt = appJs.indexOf('function hideUpdateNewsOverlay()');
+  const hideSrc = appJs.slice(hideAt, appJs.indexOf('function refreshNewsDot', hideAt));
+  assert.ok(hideSrc.includes('markUpdateNewsSeen(APP_BUILD)') && hideSrc.includes('refreshNewsDot();'),
+    'Schließen speichert den Gesehen-Stand nicht / löscht den Punkt nicht');
   // Die eigene Version kommt aus der Asset-Version (app.js?v=…) –
   // keine zweite Versions-Wahrheit im Client.
   assert.ok(appJs.includes('function detectAppBuild()') && appJs.includes('const APP_BUILD = detectAppBuild();')
@@ -2202,32 +2229,107 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   const store = {};
   const nctx = { localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } } };
   vm.runInNewContext(appJs.slice(blockAt, blockEnd)
-    + '; this.unseen = unseenUpdateNotes; this.seen = updateNewsSeenVersion; this.mark = markUpdateNewsSeen;', nctx);
-  // Frischer Client (nie gesehen), Stand v122 (wie nach dem Update
-  // von Live-v120): v121 + v122 werden nachgereicht, neueste zuerst.
-  // (Versionslisten per JSON vergleichen – VM-Kontext hat eigene
+    + '; this.groups = updateDayGroups; this.latest = latestUpdateDay; this.fmt = formatUpdateDate;'
+    + ' this.unseenFlag = hasUnseenUpdateNews; this.auto = shouldAutoShowUpdateNews;'
+    + ' this.seen = updateNewsSeenVersion; this.mark = markUpdateNewsSeen;', nctx);
+  // (Listen per JSON vergleichen – VM-Kontext hat eigene
   // Array-Prototypen, deepStrictEqual würde daran scheitern.)
-  let list = nctx.unseen(nctx.seen(), 122);
-  assert.strictEqual(JSON.stringify(list.map(g => g.version)), '[122,121]', 'Frisch: v122 + v121, neueste zuerst');
-  assert.ok(list[0].items.some(t => t.includes('Nach jedem Update zeigen wir dir hier kurz')),
-    'v122-Punkt fehlt');
-  assert.ok(list[1].items.some(t => t.includes('Tisch bei 6 Spielern komplett neu angeordnet')),
-    'v121-Punkt (Tisch) fehlt');
-  assert.ok(list[1].items.some(t => t.includes('Keine schwarze Leerfläche mehr unter dem Tisch')),
+  // Echte Daten: v121–v125 liegen alle am 31.12.2026 – EIN Eintrag,
+  // Versionen neueste zuerst, Stichpunkte in dieser Reihenfolge
+  // zusammengeführt (v125 zuerst, v121 zuletzt).
+  let days = nctx.groups(125);
+  assert.strictEqual(days.length, 1, 'v121–v125 sind ein einziger Tages-Eintrag');
+  assert.strictEqual(days[0].date, '2026-12-31', 'Tages-Eintrag trägt das Datum 2026-12-31');
+  assert.strictEqual(JSON.stringify(days[0].versions), '[125,124,123,122,121]',
+    'Versionen des Tages: neueste zuerst');
+  assert.strictEqual(days[0].items.length, 6, 'Alle Stichpunkte des Tages zusammengeführt');
+  assert.ok(days[0].items[0].includes('Update-Infos jetzt oben in der Leiste'), 'v125-Punkt steht vorn');
+  assert.ok(days[0].items.some(t => t.includes('Neues Sonderkarten-Tutorial')), 'v124-Punkt fehlt');
+  assert.ok(days[0].items.some(t => t.includes('Keine schwarze Leerfläche mehr unter dem Tisch')),
     'v121-Punkt (Leerfläche) fehlt');
-  // Nach dem Wegklicken (Gesehen-Stand = eigene Version) und einem
-  // Neustart erscheint das Overlay nicht mehr.
-  nctx.mark(122);
-  assert.strictEqual(nctx.seen(), 122, 'Gesehen-Stand wurde nicht gespeichert');
-  assert.strictEqual(nctx.unseen(nctx.seen(), 122).length, 0, 'Nach dem Schließen darf nichts mehr kommen');
-  // Wer v121 schon gesehen hat, bekommt nur die v122-Punkte.
-  store['wiz-news-seen'] = '121';
-  list = nctx.unseen(nctx.seen(), 122);
-  assert.strictEqual(JSON.stringify(list.map(g => g.version)), '[122]', 'Ab v121 gesehen: nur v122 zeigen');
-  // Einträge, die neuer sind als die eigene Version, nie zeigen.
-  assert.strictEqual(JSON.stringify(nctx.unseen(0, 121).map(g => g.version)), '[121]',
-    'v122 darf auf einem v121-Client nicht auftauchen');
-  console.log('OK Client: „Was ist neu“-Overlay – Stichpunkte ab Gesehen-Stand, neueste zuerst, Gesehen erst beim Wegklicken, nur im Hauptmenü');
+  // Panel zeigt nur den jüngsten Tag: Auf einem v122-Client sind
+  // nur v121+v122 im (einzigen) Eintrag, v123–v125 tauchen nicht auf.
+  days = nctx.groups(122);
+  assert.strictEqual(days.length, 1, 'v122-Client: ein Tages-Eintrag');
+  assert.strictEqual(JSON.stringify(days[0].versions), '[122,121]', 'v122-Client: nur v121+v122');
+  assert.strictEqual(nctx.latest(125).date, '2026-12-31', 'Jüngster Tag ist der 31.12.2026');
+  // Datumsanzeige: '2026-12-31' → '31.12.2026'.
+  assert.strictEqual(nctx.fmt('2026-12-31'), '31.12.2026', 'Datumsformat falsch');
+  // Mehrtages-Gruppierung mit synthetischen Daten: zwei Tage, der
+  // jüngere gewinnt, Stichpunkte innerhalb des Tages neueste
+  // Version zuerst.
+  const synth = {
+    201: { date: '2027-01-02', items: ['a1'] },
+    202: { date: '2027-01-02', items: ['b1', 'b2'] },
+    203: { date: '2027-01-05', items: ['c1'] },
+  };
+  days = nctx.groups(203, synth);
+  assert.strictEqual(days.length, 2, 'Zwei Tage = zwei Einträge');
+  assert.strictEqual(days[0].date, '2027-01-05', 'Jüngster Tag steht vorn');
+  assert.strictEqual(days[1].date, '2027-01-02', 'Älterer Tag steht hinten');
+  assert.strictEqual(JSON.stringify(days[1].versions), '[202,201]', 'Tages-Versionen neueste zuerst');
+  assert.strictEqual(JSON.stringify(days[1].items), '["b1","b2","a1"]', 'Stichpunkte des Tages zusammengeführt');
+  assert.strictEqual(nctx.latest(203, synth).date, '2027-01-05', 'Panel zeigt nur den jüngsten Tag');
+  assert.strictEqual(nctx.latest(202, synth).date, '2027-01-02', 'Versionen über der eigenen zählen nicht');
+  // Overlay-Regel: Aufpoppen NUR, wenn der jüngste Update-Tag heute
+  // ist und die Version ungesehen ist.
+  assert.strictEqual(nctx.auto(0, 203, '2027-01-05', synth), true, 'Updates von heute + ungesehen: aufpoppen');
+  assert.strictEqual(nctx.auto(202, 203, '2027-01-05', synth), true, 'Neue Version von heute: aufpoppen');
+  assert.strictEqual(nctx.auto(203, 203, '2027-01-05', synth), false, 'Schon gesehen: kein Aufpoppen');
+  assert.strictEqual(nctx.auto(0, 203, '2027-01-06', synth), false, 'Updates von gestern: KEIN Aufpoppen');
+  assert.strictEqual(nctx.auto(0, 203, '2027-01-04', synth), false, 'Updates von morgen: kein Aufpoppen');
+  assert.strictEqual(nctx.auto(0, 125, '2026-12-31'), true, 'Echte Daten: 31.12. + ungesehen poppt auf');
+  assert.strictEqual(nctx.auto(0, 125, '2027-01-01'), false, 'Echte Daten: am 1.1. poppt nichts mehr auf');
+  // Roter Punkt: an bei ungelesenen Infos (egal von welchem Tag),
+  // aus nach dem Öffnen/Wegklicken (Gesehen-Stand = eigene Version).
+  assert.strictEqual(nctx.unseenFlag(0, 125), true, 'Frisch: Punkt an');
+  assert.strictEqual(nctx.unseenFlag(124, 125), true, 'v125 ungesehen: Punkt an');
+  nctx.mark(125);
+  assert.strictEqual(nctx.seen(), 125, 'Gesehen-Stand wurde nicht gespeichert');
+  assert.strictEqual(nctx.unseenFlag(nctx.seen(), 125), false, 'Nach dem Öffnen: Punkt aus');
+  assert.strictEqual(nctx.auto(nctx.seen(), 125, '2026-12-31'), false, 'Nach dem Öffnen: kein Aufpoppen mehr');
+  // v126 (Dennis): KEIN eigener UPDATE_NOTES-Eintrag – die Version
+  // korrigiert nur den v124-Text (Tutorial: 3 statt 5 Runden). Die
+  // Tages-Zusammenfassung bleibt dadurch unverändert, und v126 allein
+  // löst weder roten Punkt noch Overlay aus.
+  const notesBlock = appJs.match(/const UPDATE_NOTES = \{([\s\S]*?)\n\};/);
+  assert.ok(notesBlock, 'UPDATE_NOTES-Block gefunden');
+  assert.ok(!/\n\s+126:\s*\{/.test(notesBlock[1]), 'UPDATE_NOTES darf KEINEN Eintrag für 126 haben');
+  days = nctx.groups(126);
+  const v124Item = days[0].items.find(t => t.includes('Neues Sonderkarten-Tutorial'));
+  assert.ok(v124Item && v124Item.includes('über 3 Runden'), 'v124-Text nennt jetzt 3 Runden: ' + v124Item);
+  assert.ok(!days[0].items.some(t => t.includes('über 5 Runden')), 'Alter 5-Runden-Text ist weg');
+  assert.strictEqual(days.length, 1, 'v126-Client: weiterhin ein Tages-Eintrag');
+  assert.strictEqual(JSON.stringify(days[0].versions), '[125,124,123,122,121]',
+    'v126 ohne Eintrag: Tages-Versionen unverändert');
+  assert.strictEqual(days[0].items.length, 6, 'v126 ohne Eintrag: Stichpunkte unverändert');
+  assert.strictEqual(nctx.unseenFlag(125, 126), false, 'v126 allein: KEIN roter Punkt');
+  assert.strictEqual(nctx.auto(125, 126, '2026-12-31'), false, 'v126 allein: KEIN Aufpoppen');
+  // v127 (Dennis): GENAU EIN neuer Stichpunkt mit seinem Wortlaut zur
+  // Bannkreis-Korrektur. Die Riss-Regeländerung derselben Version
+  // wird in den Update-Infos ausdrücklich NICHT erwähnt.
+  assert.ok(appJs.includes("  127: { date: '2026-12-31'"), 'UPDATE_NOTES: Eintrag 127 fehlt');
+  assert.ok(!notesBlock[1].includes('Riss'), 'Update-Infos dürfen die Riss-Änderung nicht erwähnen');
+  days = nctx.groups(127);
+  assert.strictEqual(JSON.stringify(days[0].versions), '[127,125,124,123,122,121]',
+    'v127-Client: Tages-Versionen inkl. 127 (126 weiter ohne Eintrag)');
+  assert.strictEqual(days[0].items.length, 7, 'v127 bringt genau einen neuen Stichpunkt');
+  assert.strictEqual(days[0].items[0], 'Fehler bei Sonderkarte Bannkreis wurde behoben',
+    'v127-Stichpunkt ist exakt Dennis\' Bannkreis-Satz');
+  assert.strictEqual(nctx.unseenFlag(125, 127), true, 'v127 ungesehen: roter Punkt an');
+  assert.strictEqual(nctx.auto(125, 127, '2026-12-31'), true, 'v127 von heute: Overlay poppt auf');
+  // v128 (Dennis): KEIN eigener UPDATE_NOTES-Eintrag – die Version
+  // entfernt nur still die Bewohnerin „Luna“ (ai-lara; echte
+  // Spielerin heißt so). Wie v126 löst v128 allein weder roten
+  // Punkt noch Overlay aus; die Tages-Zusammenfassung bleibt gleich.
+  assert.ok(!/\n\s+128:\s*\{/.test(notesBlock[1]), 'UPDATE_NOTES darf KEINEN Eintrag für 128 haben');
+  days = nctx.groups(128);
+  assert.strictEqual(JSON.stringify(days[0].versions), '[127,125,124,123,122,121]',
+    'v128 ohne Eintrag: Tages-Versionen unverändert');
+  assert.strictEqual(days[0].items.length, 7, 'v128 ohne Eintrag: Stichpunkte unverändert');
+  assert.strictEqual(nctx.unseenFlag(127, 128), false, 'v128 allein: KEIN roter Punkt');
+  assert.strictEqual(nctx.auto(127, 128, '2026-12-31'), false, 'v128 allein: KEIN Aufpoppen');
+  console.log('OK Client: Update-Infos – Tages-Zusammenfassung (nur jüngster Tag), Overlay nur bei Updates von heute, roter Punkt bis zum Öffnen, Gesehen erst beim Wegklicken');
 }
 {
   // Anleitung komplett neu verfasst (Dennis): eigene Formulierungen,
@@ -2628,7 +2730,8 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
 })();
 
 // Sonderkarten-Tutorial (v124, Dennis): zweiter Tutorial-Eintrag im
-// Setup, Erklär-Overlay mit allen 12 Texten, eigene Trichter-Arten.
+// Setup, Erklär-Overlay mit allen 14 Texten (seit v127 auch
+// Fluchweberin + Bluttrinker), eigene Trichter-Arten.
 {
   assert.ok(appJs.includes('id="setup-tutorial-special"'), 'Setup: Sonderkarten-Tutorial-Button fehlt');
   assert.ok(appJs.includes('Sonderkarten-Tutorial'), 'Setup: Beschriftung „Sonderkarten-Tutorial“ fehlt');
@@ -2641,18 +2744,32 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.ok(appJs.includes('function showSpecialInfoOverlay'), 'Erklär-Overlay fehlt');
   assert.ok(appJs.includes("act({ type:'tutAck' })"), 'Overlay bestätigt nicht per tutAck-Aktion');
   assert.ok(appJs.includes("case 'tutInfo':"), 'Statuszeile kennt die Erklär-Pause nicht');
-  // Alle 12 Erklärungstexte vorhanden und den Sonderkarten zugeordnet:
+  // Alle 14 Erklärungstexte vorhanden und den Sonderkarten zugeordnet:
   const mInfo = appJs.match(/const SPECIAL_TUT_INFO = \{([\s\S]*?)\n\};/);
   assert.ok(mInfo, 'SPECIAL_TUT_INFO in app.js gefunden');
   for (const sp of ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler',
-    'bannkreis','umkehr','farbwechsel','nebel','dieb'])
+    'bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'])
     assert.ok(new RegExp('(^|\\n)  ' + sp + ':').test(mInfo[1]), `Erklärungstext fehlt: ${sp}`);
   // Stichworte je Karte (an der Anleitung orientiert):
   for (const kw of ['Irrlicht', 'Gaukler', 'Nichts', 'Trumpffarbe', '7½', '9½', 'Magier oder als Gaukler',
-    'löscht', 'erste Gaukler', 'neue Trumpffarbe', 'Nebel liegen', 'verdeckt'])
+    'löscht', 'erste Gaukler', 'neue Trumpffarbe', 'Nebel liegen', 'verdeckt',
+    'niedrigste Zahlenkarte', 'einen Stich ab'])
     assert.ok(mInfo[1].includes(kw), `Erklärungstext-Stichwort fehlt: ${kw}`);
-  // UPDATE_NOTES-Eintrag für diese Version:
-  assert.ok(appJs.includes('  124: ['), 'UPDATE_NOTES: Eintrag 124 fehlt');
+  // v127 (Dennis): Bannkreis löscht auch den Farbwechsel aus – die
+  // alte Ausnahme darf in keinem Text mehr stehen; der Riss-Text
+  // nennt die neue Riss-Regel (keine Sonderkarten-Effekte).
+  assert.ok(mInfo[1].includes('auch Magier, Umkehr und Farbwechsel'), 'Tutorial: Bannkreis-Text ohne Farbwechsel-Auslöschung');
+  assert.ok(!appJs.includes('übersteht'), 'App-Text behauptet noch ein Überstehen des Bannkreises');
+  assert.ok(!appJs.includes('außer Farbwechsel'), 'App-Text nennt noch die Farbwechsel-Ausnahme');
+  assert.ok(mInfo[1].includes('Im Stich mit dem Riss gelten keine Sonderkarten-Effekte'),
+    'Tutorial: Riss-Text ohne Effekte-Regel');
+  assert.ok(!anleitungHtml.includes('übersteht den Bannkreis'), 'Anleitung: Farbwechsel übersteht noch den Bannkreis');
+  assert.ok(!anleitungHtml.includes('außer Farbwechsel'), 'Anleitung: Farbwechsel-Ausnahme noch vorhanden');
+  assert.ok(!anleitungHtml.includes('die der Bannkreis nicht auslöschen kann'), 'Anleitung: Farbwechsel noch Bannkreis-sicher');
+  assert.ok(anleitungHtml.includes('Im Stich mit dem Riss gelten keine Sonderkarten-Effekte'),
+    'Anleitung: Riss-Regel (keine Sonderkarten-Effekte) fehlt');
+  // UPDATE_NOTES-Eintrag für diese Version (mit Datumsfeld):
+  assert.ok(appJs.includes("  124: { date: '2026-12-31'"), 'UPDATE_NOTES: Eintrag 124 fehlt');
   assert.ok(appJs.includes('Neues Sonderkarten-Tutorial'), 'UPDATE_NOTES: Text zu 124 fehlt');
   // Server + Ranking reichen das Feature durch:
   assert.ok(serverJs.includes("case 'tutAck': E.tutAck(t, seat);"), 'Server: tutAck-Aktion fehlt');

@@ -10,12 +10,14 @@ const NAMES = {
 };
 const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'];
 const GROSSES_DECK = SPECIALS.slice(0, 12);
-// Sonderkarten-Tutorial (Dennis): Lehrplan über 5 Runden ab Runde 10 –
-// alle 12 Sonderkarten des Großen Rituals kommen dran, aber VERTEILT:
-// pro Runde nur ein paar neue (3/3/2/2/2), in dieser Reihenfolge.
+// Sonderkarten-Tutorial (Dennis): Lehrplan über 3 Runden ab Runde 5 –
+// ALLE 14 Sonderkarten kommen dran, aber VERTEILT: pro Runde nur ein
+// paar neue (5/5/4), in dieser Reihenfolge. Fluchweberin und
+// Bluttrinker gehören sonst nur zur Eigenen Mischung – das Tutorial-
+// Deck wird dafür auf 74 Karten erweitert (siehe createTable).
 const TUT_SPECIAL_PLAN = ['nebel','dieb','jongleur','wolke','farbwechsel','umkehr',
-  'bannkreis','gestaltenwandler','werwolf','bombe','drache','fee'];
-const TUT_SPECIAL_CHUNKS = [3, 3, 2, 2, 2];
+  'bannkreis','gestaltenwandler','werwolf','bombe','drache','fee','fluchweberin','bluttrinker'];
+const TUT_SPECIAL_CHUNKS = [5, 5, 4];
 const SPECIAL_LABEL = { drache:'Weltenfresser', fee:'Irrlicht', bombe:'Riss', werwolf:'Mondbestie', jongleur:'Klingentänzer', wolke:'Sturmwirbel', gestaltenwandler:'Doppelgänger', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
 // Bots mit Fantasy-Namen und eigenen Avataren (Kartenmotive).
 // Großer Pool im Dark-Fantasy-Stil (Dennis): Bei jedem Spiel werden
@@ -251,7 +253,13 @@ function createTable(opts = {}) {
   const playerCount = tutorial ? 4
     : daily ? Math.min(6, Math.max(3, (ds && ds.playerCount) || 4))
     : Math.min(6, Math.max(3, opts.playerCount || 4));
-  const { mode, modeLabel, specials, deckSize } = normalizeMode(tutorialSpecial ? { ...opts, mode: 'dennis' } : opts);
+  const modeInfo = normalizeMode(tutorialSpecial ? { ...opts, mode: 'dennis' } : opts);
+  // Sonderkarten-Tutorial: Deck wie eine Eigene Mischung mit ALLEN 14
+  // Sonderkarten – Großes Ritual (72) plus Fluchweberin und
+  // Bluttrinker = 74 Karten, damit auch die beiden drankommen (Dennis).
+  const { mode, modeLabel } = modeInfo;
+  const specials = tutorialSpecial ? [...SPECIALS] : modeInfo.specials;
+  const deckSize = tutorialSpecial ? 60 + SPECIALS.length : modeInfo.deckSize;
   const { bidMode, bidModeLabel, plusMinus } = normalizeBidMode(opts);
   const { difficulty, difficultyLabel } = normalizeDifficulty(tutorial ? { difficulty:'lehrling' } : daily ? { difficulty: ds && DIFFICULTIES[ds.difficulty] ? ds.difficulty : 'schatten' } : opts);
   const { tempo, tempoFactor, announce, announceFactor } = normalizePaceOptions(opts);
@@ -261,7 +269,7 @@ function createTable(opts = {}) {
   const fullRounds = Math.floor(deckSize / playerCount);
   const standardRounds = Math.min({3:20,4:15,5:12,6:10}[playerCount] || fullRounds, fullRounds);
   const tournament = opts.rounds === 'turnier' || opts.tournament === true || !!(ds && ds.rounds === 'turnier');
-  const wanted = tutorialSpecial ? 5 : tutorial ? 3 : daily ? (tournament ? 10 : (ds && Number.isInteger(ds.totalRounds) ? ds.totalRounds : 8)) : tournament ? 10 : (Number.isInteger(opts.totalRounds) ? opts.totalRounds : [5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
+  const wanted = tutorialSpecial ? 3 : tutorial ? 3 : daily ? (tournament ? 10 : (ds && Number.isInteger(ds.totalRounds) ? ds.totalRounds : 8)) : tournament ? 10 : (Number.isInteger(opts.totalRounds) ? opts.totalRounds : [5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
   const totalRounds = Math.min(wanted, fullRounds);
   // Schatten-Turnier: 2,3,…,11 Karten; wenn das Deck zu sechst nicht reicht
   // (Basis 60), Staffel 1,…,10.
@@ -280,11 +288,11 @@ function createTable(opts = {}) {
   const t = {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
     playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, trumpFirstRound, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, tutorialSpecial,
-    // Sonderkarten-Tutorial: startet bei Runde 10 (10 Karten, dann 11–14);
+    // Sonderkarten-Tutorial: startet bei Runde 5 (5 Karten, dann 6–7);
     // Lehrplan-Fortschritt als Arrays (JSON-sicher für den Tisch-Speicher).
-    startRound: tutorialSpecial ? 10 : 1, tutSpecPlayed: [], tutSpecDealt: [], tutInfoSeq: 0,
+    startRound: tutorialSpecial ? 5 : 1, tutSpecPlayed: [], tutSpecDealt: [], tutInfoSeq: 0,
     dev: opts.dev === true, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
-    trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
+    trump:null, trumpCard:null, trumpViaFarbwechsel:false, farbTrumpBefore:null, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], trickHistory:[], emotes:[], emoteSeq:0,
     daily, dailyDate: daily ? String(opts.dailyDate || '') : null, seed: opts.seed ? String(opts.seed) : null, rngState: opts.seed ? seedFromString(opts.seed) : null,
     rematchId:null, series: opts.series && typeof opts.series === 'object' ? opts.series
@@ -534,7 +542,7 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
   t.leader = (t.dealer + 1) % t.playerCount; t.current = t.leader;
   // lastTrick NICHT zurücksetzen: Der letzte Stich der Vorrunde bleibt in
   // der Letzter-Stich-Ansicht sichtbar, bis in dieser Runde einer gespielt ist.
-  t.trick = []; t.pot = 0; t.werwolfDone = false; t.pending = null; t.trumpViaFarbwechsel = false;
+  t.trick = []; t.pot = 0; t.werwolfDone = false; t.pending = null; t.trumpViaFarbwechsel = false; t.farbTrumpBefore = null;
   t.playedCards = []; t.voidSuits = {}; // öffentliche Info: gespielte Karten + abgeleitete Fehlfarben
   const deck = shuffle(buildDeck(t.specials).map(c=>c.id), rng);
   for (const p of t.players) { p.hand = []; p.bid = null; p.tricks = 0; p.newCardId = null; }
@@ -729,10 +737,28 @@ function legalCards(t, seat) {
   const always = p.hand.filter(id => CARDS[id].kind !== 'suit');
   return [...new Set([...follow, ...always])];
 }
+// Effektiver Trumpf einer Stich-Konstellation (für Bot-Bewertungen):
+// Ein Farbwechsel setzt den Trumpf nur, wenn KEIN Bannkreis im selben
+// Stich liegt – der Bannkreis löscht auch den Farbwechsel aus, sein
+// Trumpfwechsel gilt dann nicht (Dennis-Regel, 31.12.2026). prevTrump
+// ist der Trumpf von vor dem Farbwechsel dieses Stichs (falls dessen
+// Wechsel im echten Spiel schon angewendet wurde).
+function farbTrumpForTrick(baseTrump, plays, prevTrump) {
+  const fw = plays.find(p => CARDS[p.cardId].special === 'farbwechsel');
+  if (!fw) return baseTrump;
+  if (plays.some(p => CARDS[p.cardId].special === 'bannkreis'))
+    return prevTrump != null ? prevTrump : baseTrump;
+  return fw.choice || baseTrump;
+}
 function playStrength(t, play, idx) {
   const c = CARDS[play.cardId];
   const bann = t.trick.some(p => CARDS[p.cardId].special === 'bannkreis');
-  const destroyed = bann && c.special !== 'bannkreis' && c.special !== 'farbwechsel' &&
+  const riss = t.trick.some(p => CARDS[p.cardId].special === 'bombe');
+  // Bannkreis löscht ALLE anderen Sonderkarten aus – auch den
+  // Farbwechsel, keine Ausnahme (Dennis-Regel, 31.12.2026). Liegt
+  // aber ein Riss im Stich, ist die Auslöschung unterdrückt: Im
+  // Riss-Stich gelten keine Sonderkarten-Effekte (Dennis, 31.12.2026).
+  const destroyed = bann && !riss && c.special !== 'bannkreis' &&
     (c.kind === 'special' || c.kind === 'zauberer' || (c.special==='gestaltenwandler'));
   if (destroyed) return -50 - idx;
   if (c.kind === 'zauberer' || (c.special==='gestaltenwandler' && play.choice==='zauberer')) return (t.grossmagier ? 1100 : 900) - idx; // Großmagier schlägt Drache
@@ -752,21 +778,25 @@ function playStrength(t, play, idx) {
   if (c.special === 'umkehr') return 20;
   if (c.kind === 'narr' || (c.special==='gestaltenwandler' && play.choice==='narr')) return 10 - idx*0.01;
   if (c.special === 'fee') return 5;
-  return 1; // Farbwechsel, Werwolf, Bombe, Nebel (falls nicht ausgelöst)
+  return 1; // Farbwechsel (ohne Bannkreis im Stich), Werwolf, Bombe, Nebel (falls nicht ausgelöst)
 }
 // Höchste Karte nach normaler Wertung (ohne Bombe/Nebel-Auslöser).
 // Für den Bombe-Fall: Wer ohne die Bombe gewonnen hätte, spielt als Nächster aus.
-function winningPlay(t, plays) {
+function winningPlay(t, plays, rissStich = false) {
   const bann = plays.some(p => CARDS[p.cardId].special === 'bannkreis');
   const has = s => plays.some(p => CARDS[p.cardId].special === s);
-  if (!bann && has('umkehr')) {
+  // Riss-Stich (Dennis, 31.12.2026): keine Sonderkarten-Effekte – die
+  // Bannkreis-Auslöschung ist unterdrückt (Umkehr-/Irrlicht-Wertung
+  // läuft wie ohne Bannkreis), die Fluchweberin verflucht nichts.
+  const bannGate = bann && !rissStich;
+  if (!bannGate && has('umkehr')) {
     const narr = plays.find(p => { const c=CARDS[p.cardId]; return c.kind==='narr' || (c.special==='gestaltenwandler' && p.choice==='narr'); });
     if (narr) return { play:narr, reason:'umkehr' };
   }
-  if (!bann && has('drache') && has('fee') && !t.grossmagier) {
+  if (!bannGate && has('drache') && has('fee') && !t.grossmagier) {
     return { play: plays.find(p => CARDS[p.cardId].special === 'fee'), reason:'fee' };
   }
-  if (!bann && has('fluchweberin')) {
+  if (!bannGate && !rissStich && has('fluchweberin')) {
     // Fluchweberin: Magier/Drache bleiben unberührt, sonst gewinnt die
     // niedrigste Zahlenkarte (Jongleur/Wolke/Bannkreis/Dieb/Bluttrinker zählen mit).
     const strong = plays.some(p => { const c=CARDS[p.cardId];
@@ -792,10 +822,13 @@ function winningPlay(t, plays) {
 function trickResult(t) {
   const bann = t.trick.some(p => CARDS[p.cardId].special === 'bannkreis');
   const has = s => t.trick.some(p => CARDS[p.cardId].special === s);
-  if (!bann && has('bombe')) {
-    // Niemand bekommt den Stich, aber der ohne Bombe/Nebel höchste Spieler
-    // (inkl. Umkehr/Fee-gegen-Drache/Magier/Trumpf) spielt als Nächster aus.
-    const wb = winningPlay(t, t.trick.filter(p => !['bombe','nebel'].includes(CARDS[p.cardId].special)));
+  if (has('bombe')) {
+    // Riss: Niemand bekommt den Stich – auch nicht, wenn ein Bannkreis
+    // mit im Stich liegt (der Riss erstickt dessen Auslöschung wie
+    // alle anderen Sonderkarten-Effekte). Der ohne Bombe/Nebel höchste
+    // Spieler (inkl. Umkehr/Fee-gegen-Drache/Magier/Trumpf) spielt
+    // als Nächster aus.
+    const wb = winningPlay(t, t.trick.filter(p => !['bombe','nebel'].includes(CARDS[p.cardId].special)), true);
     // Nur Bombe/Nebel im (Teil-)Stich: Bombe-Spieler bleibt Ausspieler.
     if (!wb.play) { const bp = t.trick.find(p => CARDS[p.cardId].special==='bombe'); return { winner:null, reason:'bombe', leader: bp.seat, cardId: bp.cardId }; }
     return { winner:null, reason:'bombe', leader: wb.play.seat, cardId: wb.play.cardId };
@@ -848,17 +881,45 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
   if (tutPause) tutSpecMarkPlayed(t, c.special);
   // Sofort-Effekte / Ansagen
   if (c.special === 'farbwechsel') {
-    t.trump = choice; t.trumpViaFarbwechsel = true;
-    emit(t, `Farbwechsel! ${p.name} macht ${SUIT_LABEL[choice]} zum Trumpf.`, cardId, false, 5400, ACTION_DELAY);
+    // Bannkreis-Regel (Dennis, 31.12.2026): Liegt schon ein Bannkreis
+    // im selben Stich, löscht er auch den Farbwechsel aus – der
+    // Trumpfwechsel gilt nicht. Kommt der Bannkreis erst später in
+    // diesen Stich, nimmt er den Wechsel dort zurück (siehe unten);
+    // dafür wird der Trumpf von vor dem Wechsel gemerkt.
+    // Dasselbe gilt mit einem Riss im Stich: Im Riss-Stich gelten
+    // keine Sonderkarten-Effekte, auch kein Trumpfwechsel.
+    if (t.trick.some(x => CARDS[x.cardId].special === 'bannkreis')) {
+      emit(t, `Farbwechsel! ${p.name} spielt den Farbwechsel – der Bannkreis löscht ihn aus, der Trumpf bleibt.`, cardId, false, 5400, ACTION_DELAY);
+    } else if (t.trick.some(x => CARDS[x.cardId].special === 'bombe')) {
+      emit(t, `Farbwechsel! ${p.name} spielt den Farbwechsel – der Riss erstickt seine Wirkung, der Trumpf bleibt.`, cardId, false, 5400, ACTION_DELAY);
+    } else {
+      if (!t.farbTrumpBefore) t.farbTrumpBefore = { trump: t.trump, via: t.trumpViaFarbwechsel };
+      t.trump = choice; t.trumpViaFarbwechsel = true;
+      emit(t, `Farbwechsel! ${p.name} macht ${SUIT_LABEL[choice]} zum Trumpf.`, cardId, false, 5400, ACTION_DELAY);
+    }
   } else if (c.special === 'bannkreis') {
-    const dead = t.trick.filter(x=>x.cardId!==cardId && (CARDS[x.cardId].kind==='special'||CARDS[x.cardId].kind==='zauberer') && CARDS[x.cardId].special!=='farbwechsel')
+    // Ein Farbwechsel desselben Stichs wird mit ausgelöscht: Sein
+    // bereits angewendeter Trumpfwechsel wird zurückgenommen, der
+    // Trumpf ist wieder wie vor dem Farbwechsel.
+    if (t.farbTrumpBefore && t.trick.some(x => CARDS[x.cardId].special === 'farbwechsel')) {
+      t.trump = t.farbTrumpBefore.trump; t.trumpViaFarbwechsel = t.farbTrumpBefore.via;
+    }
+    const dead = t.trick.filter(x=>x.cardId!==cardId && (CARDS[x.cardId].kind==='special'||CARDS[x.cardId].kind==='zauberer'))
       .map(x=>CARDS[x.cardId].name);
     const choiceText = choice ? ` Zählt als 3 in ${SUIT_LABEL[choice]}.` : '';
     emit(t, dead.length ? `Bannkreis! ${p.name} zerstört: ${dead.join(', ')}.${choiceText}`
       : choice ? `Bannkreis! ${p.name} wählt ${SUIT_LABEL[choice]}.${choiceText}`
       : `Bannkreis! ${p.name} spielt die ${trumpValueText(t, 3)}.`, cardId, false, 5400, ACTION_DELAY);
   }
-  else if (c.special === 'bombe') emit(t, `Riss! ${p.name} reißt den Stich ins Nichts.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'bombe') {
+    // Der Riss erstickt auch einen schon gespielten Farbwechsel
+    // dieses Stichs: Dessen Trumpfwechsel wird zurückgenommen
+    // (Trumpf wie davor – wie beim Bannkreis).
+    if (t.farbTrumpBefore && t.trick.some(x => CARDS[x.cardId].special === 'farbwechsel')) {
+      t.trump = t.farbTrumpBefore.trump; t.trumpViaFarbwechsel = t.farbTrumpBefore.via;
+    }
+    emit(t, `Riss! ${p.name} reißt den Stich ins Nichts.`, cardId, false, 5400, ACTION_DELAY);
+  }
   else if (c.special === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'umkehr') emit(t, `Umkehr! Erster Gaukler sticht alles.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'gestaltenwandler') emit(t, `Doppelgänger! ${p.name} spielt ihn als ${choice==='zauberer'?'Magier':'Gaukler'}.`, cardId, false, 5400, ACTION_DELAY);
@@ -868,7 +929,10 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
   else if (c.special === 'bluttrinker') emit(t, `Bluttrinker! ${p.name} spielt die ${trumpValueText(t, 8)}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'dieb') {
     const canSwap = p.hand.length > 0 && t.players.some(x => x.seat !== seat && x.hand.length > 0);
-    if (!canSwap) emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – niemand zum Tauschen da.`, cardId, false, 5400, ACTION_DELAY);
+    // Riss im Stich: keine Sonderkarten-Effekte – auch kein Tausch.
+    if (t.trick.some(x => CARDS[x.cardId].special === 'bombe'))
+      emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – der Riss erstickt den Tausch.`, cardId, false, 5400, ACTION_DELAY);
+    else if (!canSwap) emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – niemand zum Tauschen da.`, cardId, false, 5400, ACTION_DELAY);
     else {
       emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} und tauscht.`, cardId, false, 5400, ACTION_DELAY);
       // Erst erklären, dann tauschen: Die Erklär-Pause kommt VOR der
@@ -978,8 +1042,8 @@ function collectTrick(t, rng) {
     wolkeDue = (wolke && !bann) || t.potWolke; t.potWolke = false;
   }
   else if (res.reason === 'nebel') { t.pot += 1; if (wolke && !bann) t.potWolke = true; t.leader = res.leader ?? t.leader; } // höchster Spieler ohne Nebel spielt aus
-  else { t.leader = res.leader ?? t.leader; t.pot = 0; t.potWolke = false; } // Bombe: höchster Spieler ohne Bombe spielt aus, Pott verfällt
-  t.trick = []; t.pending = null;
+  else { t.leader = res.leader ?? t.leader; } // Riss: höchster Spieler ohne Riss spielt aus. Ein schon liegender Nebel-Pott bleibt unberührt liegen – er wird durch diesen Stich nur nicht vergeben (Dennis, 31.12.2026).
+  t.trick = []; t.pending = null; t.farbTrumpBefore = null;
   const cardsLeft = t.players.some(p=>p.hand.length>0);
   if (wolkeDue) {
     t.phase='wolkeChoice'; t.pending={type:'wolke', seat:res.winner};
@@ -987,7 +1051,8 @@ function collectTrick(t, rng) {
     emit(t, `Sturmwirbel-Stich an ${t.players[res.winner].name} – Ansage um 1 ändern!`, 'sonder-wolke', false, 5400, ACTION_DELAY);
     t.version++; return;
   }
-  afterTrickEffects(t, !!jongleur && !bann, cardsLeft, rng);
+  // Riss-Stich: kein Klingentänzer-Weitergeben (keine Sonderkarten-Effekte).
+  afterTrickEffects(t, !!jongleur && !bann && res.reason !== 'bombe', cardsLeft, rng);
 }
 function wolkeAdjust(t, seat, delta, rng) {
   if (t.phase !== 'wolkeChoice' || t.pending.seat !== seat) throw new Error('Kein Sturmwirbel offen.');
@@ -1309,7 +1374,9 @@ function round1WinProb(t, seat) {
   const outcome = (plays, idx = 0) => {
     if (idx >= plays.length) {
       let trump = t.trump;
-      for (const pl of plays) if (CARDS[pl.cardId].special === 'farbwechsel') trump = pl.choice;
+      const fwPlay = plays.find(pl => CARDS[pl.cardId].special === 'farbwechsel');
+      // Bannkreis im Stich löscht den Farbwechsel aus: Trumpf bleibt.
+      if (fwPlay && !plays.some(pl => CARDS[pl.cardId].special === 'bannkreis')) trump = fwPlay.choice;
       return trickResult(Object.assign({}, t, { trump, trick: plays })).winner;
     }
     let best = null, bestScore = -1;
@@ -1541,8 +1608,9 @@ function couldBeat(t, cand, myPlay, trump) {
     : (c.special === 'bannkreis' && !trump && !ledNow) ? SUITS
     : [null];
   for (const choice of choices) {
-    const sim = { ...t, trump: c.special === 'farbwechsel' ? choice : trump,
-      trick: [...plays, { seat: -99, cardId: c.id, choice }] };
+    const simPlays = [...plays, { seat: -99, cardId: c.id, choice }];
+    const sim = { ...t, trump: farbTrumpForTrick(trump, simPlays, t.farbTrumpBefore ? t.farbTrumpBefore.trump : null),
+      trick: simPlays };
     if (trickResult(sim).winner === -99) return true;
   }
   return false;
@@ -1615,8 +1683,8 @@ function simResolveTrick(st, rng) {
   } else if (res.reason === 'nebel') {
     st.pot += 1; if (wolke && !bann) st.potWolke = true;
     st.leader = res.leader ?? st.leader;
-  } else { st.leader = res.leader ?? st.leader; st.pot = 0; st.potWolke = false; }
-  st.trick = [];
+  } else { st.leader = res.leader ?? st.leader; } // Riss: Pott bleibt unberührt liegen (wie im echten Spiel)
+  st.trick = []; st.farbTrumpBefore = null;
   if (wolkeDue && winnerSeat !== null) {
     // Sturmwirbel: Gewinner korrigiert seine Ansage Richtung Soll-Wert.
     const w = st.players[winnerSeat];
@@ -1630,7 +1698,7 @@ function simResolveTrick(st, rng) {
     }
     w.bid += bestDelta;
   }
-  if (jongleur && !bann && st.players.some(x=>x.hand.length)) {
+  if (jongleur && !bann && res.reason !== 'bombe' && st.players.some(x=>x.hand.length)) {
     const gives = st.players.map((x,i)=>rolloutGive(st, i));
     st.players.forEach((x,i)=>{ x.hand = x.hand.filter(id=>id!==gives[i]); });
     st.players.forEach((x,i)=>{ x.hand.push(gives[(i - 1 + st.playerCount) % st.playerCount]); });
@@ -1643,8 +1711,21 @@ function simApply(st, seat, move, rng) {
   p.hand = p.hand.filter(id => id !== move.cardId);
   st.trick.push({ seat, cardId: move.cardId, choice: move.choice || null });
   if (st.playedCards) st.playedCards.push(move.cardId);
-  if (c.special === 'farbwechsel') st.trump = move.choice;
-  if (c.special === 'dieb') {
+  // Wie im echten Spiel (playCard): Bannkreis löscht auch den
+  // Farbwechsel desselben Stichs aus – Trumpfwechsel gilt nicht bzw.
+  // wird zurückgenommen. Dasselbe gilt mit einem Riss im Stich
+  // (keine Sonderkarten-Effekte): kein Trumpfwechsel, kein Tausch.
+  if (c.special === 'farbwechsel'
+      && !st.trick.some(x => CARDS[x.cardId].special === 'bannkreis')
+      && !st.trick.some(x => CARDS[x.cardId].special === 'bombe')) {
+    if (!st.farbTrumpBefore) st.farbTrumpBefore = { trump: st.trump, via: st.trumpViaFarbwechsel };
+    st.trump = move.choice;
+  }
+  if ((c.special === 'bannkreis' || c.special === 'bombe') && st.farbTrumpBefore
+      && st.trick.some(x => CARDS[x.cardId].special === 'farbwechsel')) {
+    st.trump = st.farbTrumpBefore.trump; st.trumpViaFarbwechsel = st.farbTrumpBefore.via;
+  }
+  if (c.special === 'dieb' && !st.trick.some(x => CARDS[x.cardId].special === 'bombe')) {
     // Näherung: sofort tauschen (wertloseste eigene gegen Zufallskarte
     // eines zufälligen Gegners mit Karten).
     const targets = st.players.map((x,i)=>i).filter(i => i !== seat && st.players[i].hand.length);
@@ -1678,8 +1759,8 @@ function rolloutChoose(st, seat, rng) {
   let best = moves[0], bestU = -Infinity;
   for (const m of moves) {
     const c = CARDS[m.cardId];
-    const trumpAfter = c.special === 'farbwechsel' ? m.choice : st.trump;
     const simTrick = [...st.trick, { seat, cardId: m.cardId, choice: m.choice || null }];
+    const trumpAfter = farbTrumpForTrick(st.trump, simTrick, st.farbTrumpBefore ? st.farbTrumpBefore.trump : null);
     const bann = simTrick.some(x => CARDS[x.cardId].special === 'bannkreis');
     const dead = !bann && simTrick.some(x => ['bombe','nebel'].includes(CARDS[x.cardId].special));
     let wins = false;
@@ -1732,8 +1813,8 @@ function rolloutChooseStrong(st, seat, rng) {
   let best = moves[0], bestU = -Infinity;
   for (const m of moves) {
     const c = CARDS[m.cardId];
-    const trumpAfter = c.special === 'farbwechsel' ? m.choice : st.trump;
     const simTrick = [...st.trick, { seat, cardId: m.cardId, choice: m.choice || null }];
+    const trumpAfter = farbTrumpForTrick(st.trump, simTrick, st.farbTrumpBefore ? st.farbTrumpBefore.trump : null);
     const bann = simTrick.some(x => CARDS[x.cardId].special === 'bannkreis');
     const dead = !bann && simTrick.some(x => ['bombe','nebel'].includes(CARDS[x.cardId].special));
     let wins = false;
@@ -2194,10 +2275,11 @@ function botPlay(t, seat, rng, level) {
   const scored = [];
   for (const move of moves) {
     const c = CARDS[move.cardId];
-    const trumpAfter = c.special==='farbwechsel' ? move.choice : t.trump;
+    const simTrick = [...t.trick, { seat, cardId:move.cardId, choice:move.choice }];
+    const trumpAfter = farbTrumpForTrick(t.trump, simTrick, t.farbTrumpBefore ? t.farbTrumpBefore.trump : null);
     const restHand = p.hand.filter(id => id !== move.cardId);
     // Stich simulieren, als wäre er jetzt zu Ende
-    const sim = Object.assign({}, t, { trump: trumpAfter, trick: [...t.trick, { seat, cardId:move.cardId, choice:move.choice }] });
+    const sim = Object.assign({}, t, { trump: trumpAfter, trick: simTrick });
     const res = trickResult(sim);
     const iWinNow = res.winner === seat;
     const nobodyWins = res.winner === null;

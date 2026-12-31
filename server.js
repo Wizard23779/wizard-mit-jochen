@@ -1091,7 +1091,12 @@ function pace(t) {
   if (t.dev) return { card: 150, trick: 250, collect: 500, announce: 0.08, delayFactor: 0.08 };
   if (FAST) return { card: CARD_PAUSE_MS, trick: TRICK_PAUSE_MS, collect: BOT_MS, announce: 1, delayFactor: 1 };
   let base;
-  if (t.difficulty === 'lehrling' || t.tutorial)
+  if (t.tutorialSpecial)
+    // Sonderkarten-Tutorial läuft flotter (Dennis): alle Pausen gut
+    // ein Drittel kürzer als im (ebenfalls gemütlichen) Basis-Tutorial,
+    // damit es sich nicht zieht. Nur dieser Modus – sonst nichts.
+    base = { card: 1550, trick: 2100, collect: 5850, announce: 1.1 };
+  else if (t.difficulty === 'lehrling' || t.tutorial)
     base = { card: 2400, trick: 3200, collect: 9000, announce: 1.7 };
   else if (t.difficulty === 'bannkreis')
     base = { card: 1200, trick: 1700, collect: 5500, announce: 0.9 };
@@ -1104,9 +1109,12 @@ function pace(t) {
   // Optionen des Gastgebers: Tempo skaliert alle Pausen, Ansagen-Dauer
   // skaliert nur, wie lange Ansagen stehen bleiben.
   const tempoFactor = t.tempoFactor || 1;
+  // Auch die clientseitigen Ansage-Verzögerungen (delayFactor) ziehen
+  // im Sonderkarten-Tutorial im selben Maß an (~35 % flotter).
+  const delayFactor = tempoFactor * (t.tutorialSpecial ? 0.65 : 1);
   return { card: base.card * tempoFactor, trick: base.trick * tempoFactor,
     collect: base.collect * tempoFactor,
-    announce: base.announce * (t.announceFactor || 1), delayFactor: tempoFactor };
+    announce: base.announce * (t.announceFactor || 1), delayFactor };
 }
 // Nach einer gespielten Karte Fristen setzen: nächste Karte frühestens nach
 // CARD_PAUSE_MS, Stich-Auswertung frühestens nach TRICK_PAUSE_MS.
@@ -2599,6 +2607,7 @@ function aiSocialStep(now = Date.now(), rand = Math.random) {
   if (onlineChanged) saveRanking();
   return out;
 }
+server._pace = (t) => pace(t);
 server._ranking = () => ranking;
 server._dbReady = () => dbReadyPromise;
 server._dbActive = () => dbActive;

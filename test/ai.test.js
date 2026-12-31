@@ -29,15 +29,15 @@ function mulberry32(seed) {
   };
 }
 
-// --- Seeden: 28 Bewohner, wilder Gamer-Tag-Mix, ai-Markierung ---
+// --- Seeden: 27 Bewohner, wilder Gamer-Tag-Mix, ai-Markierung ---
 {
   const store = R.emptyStore();
   assert.strictEqual(R.aiProfiles(store).length, 0, 'frischer Store ohne KI');
   const created = R.seedAiResidents(store);
-  assert.strictEqual(created, 28, '28 KI-Bewohner angelegt');
+  assert.strictEqual(created, 27, '27 KI-Bewohner angelegt');
   assert.strictEqual(R.seedAiResidents(store), 0, 'Seeden ist idempotent');
   const residents = R.aiProfiles(store);
-  assert.strictEqual(residents.length, 28, '28 KI-Profile im Store');
+  assert.strictEqual(residents.length, 27, '27 KI-Profile im Store');
   const fantasyNames = new Set(E.BOT_PROFILES.map(b => b.name));
   // Stil-Regel (Dennis, finale Kalibrierung): WILDER Mix ohne
   // erkennbares System – DE + EN gemischt: kurze Tags, Wort-Kombis
@@ -71,7 +71,7 @@ function mulberry32(seed) {
   for (const n of ['Nox', 'FrostyVolt', 'miesepeter', 'Vexa', 'TurboSchnecke', 'hxze',
     'QuietStorm', 'Pausenbrot', '1Tap', 'Pesto', 'Starkk', 'SnackScout', 'Onyx', 'Keksdose',
     'Nxva', 'LagMuffin', 'Frostyy', 'Donnerwetter', 'famos', 'PixelPilgrim', 'SofaSurfer',
-    'kyro', 'Fehler404', 'Bolt', 'mondlicht', 'Rogue', 'Zimtschnecke', 'Luna'])
+    'kyro', 'Fehler404', 'Bolt', 'mondlicht', 'Rogue', 'Zimtschnecke'])
     assert.ok(names.includes(n), 'Gamer-Tag vorhanden: ' + n);
   assert.strictEqual(new Set(names).size, names.length, 'keine doppelten Bewohner-Namen');
   assert.strictEqual(new Set(names.map(n => n.toLowerCase())).size, names.length,
@@ -97,7 +97,7 @@ function mulberry32(seed) {
   // Nach einem Komplett-Reset (frischer Store) entstehen sie neu.
   const fresh = R.emptyStore();
   R.seedAiResidents(fresh);
-  assert.strictEqual(R.aiProfiles(fresh).length, 28, 'nach Reset neu geseedet');
+  assert.strictEqual(R.aiProfiles(fresh).length, 27, 'nach Reset neu geseedet');
   console.log('OK KI-Welt: Seeden, wilder Gamer-Tag-Mix ohne System, ai-Markierung, Reset-Neuanlage');
 }
 
@@ -116,15 +116,14 @@ function mulberry32(seed) {
     'ai-elias-d': 'el06', 'ai-marie-p': 'Mika', 'ai-lena': 'Nala',
     'ai-paul': 'pa08', 'ai-felix': 'fe03', 'ai-noah': 'no04', 'ai-ben': 'be99',
     'ai-luis': 'Lio', 'ai-anna': 'Nia', 'ai-clara': 'Kira', 'ai-david': 'da.07',
-    'ai-simon': 'si10', 'ai-julia': 'Juna', 'ai-nico': 'ni.06', 'ai-lisa': 'Ivy',
-    'ai-lara': 'Luna' };
+    'ai-simon': 'si10', 'ai-julia': 'Juna', 'ai-nico': 'ni.06', 'ai-lisa': 'Ivy' };
   for (const p of R.aiProfiles(store)) if (altNamen[p.id]) p.name = altNamen[p.id];
   const leon = store.players['ai-leon-k'];
   leon.xp = 250;
   leon.aiStats.games = 7; leon.aiStats.wins = 3; leon.aiStats.points = 180;
   const created = R.seedAiResidents(store);
   assert.strictEqual(created, 0, 'Umbenennung legt keine neuen Profile an');
-  assert.strictEqual(R.aiProfiles(store).length, 28, 'weiterhin genau 28 KI-Profile (keine Duplikate)');
+  assert.strictEqual(R.aiProfiles(store).length, 27, 'weiterhin genau 27 KI-Profile (keine Duplikate)');
   const defById = new Map(R.AI_RESIDENTS.map(d => [d.id, d.name]));
   for (const p of R.aiProfiles(store))
     assert.strictEqual(p.name, defById.get(p.id), 'Name entspricht der Definition: ' + p.id);
@@ -133,7 +132,7 @@ function mulberry32(seed) {
   assert.strictEqual(store.players['ai-leon-k'].aiStats.games, 7, 'KI-Spiele bleiben erhalten');
   assert.strictEqual(store.players['ai-leon-k'].aiStats.wins, 3, 'KI-Siege bleiben erhalten');
   assert.strictEqual(store.players['ai-marie-p'].name, 'Keksdose', 'auch letzter Stamm-Bewohner umbenannt');
-  assert.strictEqual(store.players['ai-lara'].name, 'Luna', '„Luna“ bleibt im Pool (existiert auch bei echtem Spieler)');
+  assert.strictEqual(store.players['ai-lara'], undefined, 'ai-lara („Luna“) existiert nach dem Seed NICHT mehr im Pool (Dennis, 31.12.2026: echte Spielerin heißt so)');
   // Die Umbenennung darf die einmalige Reset-Migration NICHT erneut
   // auslösen: Flag bleibt gesetzt, Fortschritt bleibt stehen.
   assert.strictEqual(store.aiProgressResetV1, true, 'Reset-Flag bleibt nach der Umbenennung gesetzt');
@@ -141,6 +140,41 @@ function mulberry32(seed) {
   assert.strictEqual(store.players['ai-leon-k'].xp, 250, 'kein erneuter Reset durch die Umbenennung');
   assert.strictEqual(store.players['ai-leon-k'].aiStats.games, 7, 'Statistik auch nach ensureStore intakt');
   console.log('OK KI-Welt: Umbenennung des Bestands über stabile IDs, Statistiken bleiben, Reset-Flag bleibt');
+}
+
+// --- Entfernung: Bewohner außerhalb des Pools wird gelöscht
+// (Dennis, 31.12.2026: „Luna“/ai-lara raus – eine echte Spielerin
+// heißt Luna, Verwechslungsgefahr). Ein menschliches Profil namens
+// „Luna“ darf dabei NIE angefasst werden. ---
+{
+  const store = R.emptyStore();
+  R.seedAiResidents(store);
+  assert.strictEqual(R.aiProfiles(store).length, 27, 'Ausgangslage: 27 Bewohner');
+  assert.strictEqual(store.players['ai-lara'], undefined, 'ai-lara wird gar nicht erst angelegt');
+  // Altbestand simulieren: ai-lara liegt noch im Store (mit
+  // Fortschritt und Online-Eintrag), wie vor dem Update live.
+  store.players['ai-lara'] = { id: 'ai-lara', name: 'Luna', avatar: 'gruen-13', title: '',
+    color: '#7a9cc6', categories: {}, ai: true };
+  R.ensureStore(store); // normalisiert das Profil (Fortschritts-Felder)
+  store.players['ai-lara'].xp = 500;
+  store.aiOnline['ai-lara'] = true;
+  // Dazu die echte Spielerin Luna (menschliches Profil, kein ai).
+  const humanLuna = R.upsertProfile(store, { id: 'mensch-luna', name: 'Luna', avatar: 'rot-zauberer' });
+  humanLuna.xp = 321;
+  const created = R.seedAiResidents(store);
+  assert.strictEqual(created, 0, 'Entfernung legt keine neuen Profile an');
+  assert.strictEqual(store.players['ai-lara'], undefined, 'ai-lara-Profil ist gelöscht');
+  assert.ok(!('ai-lara' in store.aiOnline), 'ai-lara-Online-Eintrag ist gelöscht');
+  assert.strictEqual(R.aiProfiles(store).length, 27, 'weiterhin genau 27 Bewohner');
+  assert.ok(!R.aiProfiles(store).some(p => p.name === 'Luna'), 'kein Bewohner heißt mehr „Luna“');
+  assert.strictEqual(store.players['mensch-luna'].name, 'Luna', 'echte Spielerin „Luna“ bleibt bestehen');
+  assert.strictEqual(store.players['mensch-luna'].xp, 321, 'echte Spielerin „Luna“: Fortschritt unberührt');
+  assert.ok(!store.players['mensch-luna'].ai, 'echtes Profil bleibt ohne ai-Markierung');
+  // Idempotent: ein zweiter Seed ändert nichts mehr.
+  assert.strictEqual(R.seedAiResidents(store), 0, 'Entfernung ist idempotent');
+  assert.strictEqual(R.aiProfiles(store).length, 27, 'nach zweitem Seed weiterhin 27 Bewohner');
+  assert.strictEqual(store.players['ai-lara'], undefined, 'ai-lara bleibt auch nach zweitem Seed weg');
+  console.log('OK KI-Welt: Bewohner außerhalb des Pools gelöscht (ai-lara/„Luna“), echte Spielerin „Luna“ unberührt');
 }
 
 // --- Einmaliger Level-Reset aller Bewohner (Dennis) ---
@@ -155,8 +189,8 @@ function mulberry32(seed) {
   leon.aiStats = { games: 55, wins: 20, points: 900, streak: 2, bestStreak: 6, lossStreak: 0, bestLossStreak: 3 };
   leon.achievements = { 'first-win': 111, 'wins-10': 222 };
   leon.categories = { 'bots-leicht': { points: 10, games: 1, wins: 1, bestStreak: 1, streak: 1 } };
-  const luna = store.players['ai-lara'];
-  luna.xp = 800; luna.aiStats.games = 12; luna.achievements = { 'first-win': 333 };
+  const lisa = store.players['ai-lisa'];
+  lisa.xp = 800; lisa.aiStats.games = 12; lisa.achievements = { 'first-win': 333 };
   human.xp = 1234; human.ladder.points = 64; human.ladder.games = 9; human.ladder.wins = 4;
   human.achievements = { 'first-win': 999 };
   human.categories = { online: { points: 300, games: 9, wins: 4, bestStreak: 2, streak: 1 } };
@@ -185,10 +219,10 @@ function mulberry32(seed) {
   assert.strictEqual(JSON.stringify(human), humanBefore, 'Menschen-Profil vom Reset unberührt');
   assert.strictEqual(human.xp, 1234, 'Menschen-EP unverändert');
   // Zweiter Start (nächster Deploy) darf NICHT erneut zurücksetzen.
-  leon.xp = 300; luna.aiStats.games = 5;
+  leon.xp = 300; lisa.aiStats.games = 5;
   R.ensureStore(store);
   assert.strictEqual(leon.xp, 300, 'kein zweiter Reset bei späteren Starts');
-  assert.strictEqual(luna.aiStats.games, 5, 'neuer Bewohner-Fortschritt bleibt erhalten');
+  assert.strictEqual(lisa.aiStats.games, 5, 'neuer Bewohner-Fortschritt bleibt erhalten');
   console.log('OK KI-Welt: einmaliger Level-Reset (nur Bewohner), Menschen unberührt, kein Doppel-Reset');
 }
 
@@ -507,7 +541,7 @@ function mulberry32(seed) {
   try {
     const ranking = server._ranking();
     const tick = server._aiWorldTick(mulberry32(5), { hour: 20 }); // feste Stunde → Online-Zahl uhrzeitunabhängig prüfbar
-    assert.ok(tick.created >= 28 || R.aiProfiles(ranking).length === 28, 'Server-Takt seedet KI-Bewohner');
+    assert.ok(tick.created >= 27 || R.aiProfiles(ranking).length === 27, 'Server-Takt seedet KI-Bewohner');
     const onlineCount = R.aiOnlineIds(ranking).length;
     assert.ok(onlineCount >= 2, 'nach dem Takt sind KI-Bewohner online');
     const res = await fetch(base + '/api/lobby');
@@ -516,7 +550,7 @@ function mulberry32(seed) {
     assert.strictEqual(data.onlinePlayers, onlineCount,
       'Online-Anzeige zählt KI-Bewohner mit: ' + data.onlinePlayers);
     const aiInList = (data.profiles || []).filter(p => p.ai);
-    assert.strictEqual(aiInList.length, 28, 'Alle Profile enthält die KI-Bewohner');
+    assert.strictEqual(aiInList.length, 27, 'Alle Profile enthält die KI-Bewohner');
     assert.ok(aiInList.filter(p => p.online).length === onlineCount, 'Online-Status in der Liste stimmt');
     assert.ok((data.onlinePeople || []).some(p => p.ai), 'KI-Bewohner in „Gerade online“');
     console.log('OK KI-Welt: Lobby-Online-Anzeige inklusive KI-Bewohner');

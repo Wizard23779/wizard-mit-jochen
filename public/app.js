@@ -114,7 +114,7 @@ const CARD_INFO = {
   jongleur:'Klingentänzer: Wert 7½, Farbe beim Spielen wählen. Danach gibt jeder eine Karte nach links.',
   wolke:'Sturmwirbel: Wert 9½, Farbe beim Spielen wählen. Wer den Stich mit dem Sturmwirbel gewinnt, muss seine Ansage um 1 ändern.',
   gestaltenwandler:'Doppelgänger: beim Spielen als Magier oder Gaukler ansagen.',
-  bannkreis:'Bannkreis: zählt als 3 in Trumpf, ohne Trumpf als 3 in der aufgespielten Farbe; spielst du ihn ohne Trumpf als erste Karte, wählst du selbst die Farbe, in der er als 3 zählt. Zerstört Magier und Sonderkarten im Stich (außer Farbwechsel).',
+  bannkreis:'Bannkreis: zählt als 3 in Trumpf, ohne Trumpf als 3 in der aufgespielten Farbe; spielst du ihn ohne Trumpf als erste Karte, wählst du selbst die Farbe, in der er als 3 zählt. Zerstört alle Magier und alle anderen Sonderkarten im Stich – auch den Farbwechsel.',
   umkehr:'Umkehr: der erste Gaukler im Stich gewinnt alles.',
   farbwechsel:'Farbwechsel: neue Trumpffarbe bestimmen (nicht die aktuelle Trumpffarbe), gilt sofort und rückwirkend.',
   nebel:'Nebel: der Stich bleibt liegen, wer den nächsten gewinnt, bekommt beide.',
@@ -2659,8 +2659,8 @@ async function startTutorial() {
     startPolling();
   } catch (e) { showErr(e); }
 }
-// Zweites Tutorial (Dennis): alle 12 Sonderkarten über 5 Runden ab
-// Runde 10 – der Server steuert die Austeilung und hält bei jeder
+// Zweites Tutorial (Dennis): alle 12 Sonderkarten über 3 Runden ab
+// Runde 5 – der Server steuert die Austeilung und hält bei jeder
 // gespielten Sonderkarte für die Erklärung an (Phase „tutInfo“).
 async function startSpecialTutorial() {
   try {
@@ -3592,6 +3592,7 @@ const ICONS = {
   gear: svgIcon('<circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>'),
   key: svgIcon('<circle cx="8" cy="16" r="5"/><path d="M11.6 12.4L21 3"/><path d="M16.5 7.5l3 3"/>'),
   install: svgIcon('<path d="M12 3v11"/><path d="M6.5 10.5L12 16l5.5-5.5"/><path d="M4 20h16"/>'),
+  news: svgIcon('<path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M10.3 21a2 2 0 0 1 3.4 0"/>'),
 };
 // Tages-Challenge-Symbol: Kalenderblatt mit der HEUTIGEN Tageszahl
 // (Europe/Berlin), Wochentags-Kürzel klein darüber (Dennis).
@@ -3706,41 +3707,86 @@ async function checkUnlockNews() {
     presentUnlockItems(items, '🏆 Neue Erfolge freigeschaltet!');
   } catch { unlockNewsChecked = false; }
 }
-// ---------- „Was ist neu“-Overlay (Dennis) ----------
-// Nach jedem Update zeigt das Hauptmenü beim ersten Start einmalig,
-// was sich geändert hat – kurz und knackig in Spielersprache, ohne
-// Technik-Jargon. Die Stichpunkte stehen in UPDATE_NOTES; künftige
-// Builds tragen ihre Punkte NUR dort ein (eine Stelle, pro Version
-// ein Eintrag). Gezeigt wird alles, was neuer ist als der zuletzt
-// gesehene Stand (localStorage „wiz-news-seen“) – wer Versionen
-// überspringt, bekommt die fehlenden Punkte nachgereicht. Der
-// Gesehen-Stand wird erst beim Wegklicken gespeichert. Die eigene
-// Version kommt aus der Asset-Version der Seite (app.js?v=…) –
-// dieselbe Versionsführung wie SW-Cache und Cache-Busting, keine
-// zweite Versions-Wahrheit.
+// ---------- Update-Infos (Dennis) ----------
+// Nach jedem Update zeigt das Hauptmenü, was sich geändert hat –
+// kurz und knackig in Spielersprache, ohne Technik-Jargon, als
+// TAGES-ZUSAMMENFASSUNG: Alle Versionen eines Tages (Kalendertag
+// Europe/Berlin) werden zu einem Eintrag „Neues vom <Datum>“
+// zusammengeführt, und gezeigt wird immer nur der JÜNGSTE Tag mit
+// Updates – dieser Eintrag bleibt stehen, bis ein Update an einem
+// anderen Tag erscheint. Die Stichpunkte stehen in UPDATE_NOTES;
+// künftige Builds tragen ihre Punkte NUR dort ein (eine Stelle, pro
+// Version ein Eintrag mit Veröffentlichungs-Datum). Automatisches
+// Aufpoppen beim ersten Start gibt es NUR, wenn der jüngste
+// Update-Tag der HEUTIGE Tag ist und seine neueste Version noch
+// ungesehen ist; bei älteren Neuigkeiten ploppt nichts auf – dann
+// weist nur der rote Punkt am Update-Symbol in der Kopfleiste
+// darauf hin, und die Infos lassen sich dort jederzeit nachlesen.
+// Der Gesehen-Stand (localStorage „wiz-news-seen“) wird erst beim
+// Wegklicken gespeichert. Die eigene Version kommt aus der
+// Asset-Version der Seite (app.js?v=…) – dieselbe Versionsführung
+// wie SW-Cache und Cache-Busting, keine zweite Versions-Wahrheit.
 const UPDATE_NOTES = {
-  121: [
+  121: { date: '2026-12-31', items: [
     'Tisch bei 6 Spielern komplett neu angeordnet: alle Namen gut lesbar, jede Karte klar an ihrem Platz',
     'Keine schwarze Leerfläche mehr unter dem Tisch',
-  ],
-  122: [
+  ] },
+  122: { date: '2026-12-31', items: [
     'Neu: Nach jedem Update zeigen wir dir hier kurz, was sich geändert hat',
-  ],
-  123: [
+  ] },
+  123: { date: '2026-12-31', items: [
     'Tisch bei 6 Spielern neu angeordnet: oben und unten je drei Spieler, die Karten liegen direkt an den Kästen – sofort klar, wer was gespielt hat',
-  ],
-  124: [
-    'Neues Sonderkarten-Tutorial: Alle Sonderkarten über 5 Runden kennenlernen – mit Erklärung, sobald eine gespielt wird',
-  ],
+  ] },
+  124: { date: '2026-12-31', items: [
+    'Neues Sonderkarten-Tutorial: Alle Sonderkarten über 3 Runden kennenlernen – mit Erklärung, sobald eine gespielt wird',
+  ] },
+  125: { date: '2026-12-31', items: [
+    'Update-Infos jetzt oben in der Leiste: Tages-Zusammenfassung jederzeit nachlesen, roter Punkt bei Neuigkeiten',
+  ] },
+  127: { date: '2026-12-31', items: [
+    'Fehler bei Sonderkarte Bannkreis wurde behoben',
+  ] },
 };
-// Reine Logik (testbar): alle Einträge neuer als der gesehene Stand
-// und nicht neuer als die eigene Version, neueste Version zuerst.
-function unseenUpdateNotes(seenVersion, currentVersion) {
-  return Object.keys(UPDATE_NOTES)
-    .map(Number)
-    .filter(v => v > (seenVersion || 0) && v <= currentVersion)
-    .sort((a, b) => b - a)
-    .map(v => ({ version: v, items: UPDATE_NOTES[v] }));
+// Reine Logik (testbar): Versionen nach Kalendertag gruppieren –
+// neuester Tag zuerst, innerhalb des Tages neueste Version zuerst,
+// Stichpunkte in dieser Reihenfolge zusammengeführt. Nur Versionen
+// bis zur eigenen Version zählen. (`notes` nur für Tests.)
+function updateDayGroups(currentVersion, notes) {
+  const src = notes || UPDATE_NOTES;
+  const byDate = new Map();
+  for (const v of Object.keys(src).map(Number).filter(v => v <= currentVersion).sort((a, b) => b - a)) {
+    const entry = src[v];
+    if (!entry || !entry.date || !Array.isArray(entry.items)) continue;
+    if (!byDate.has(entry.date)) byDate.set(entry.date, { date: entry.date, versions: [], items: [] });
+    const g = byDate.get(entry.date);
+    g.versions.push(v);
+    g.items.push(...entry.items);
+  }
+  return [...byDate.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+// Gezeigt wird immer nur der jüngste Tag mit Updates.
+function latestUpdateDay(currentVersion, notes) {
+  return updateDayGroups(currentVersion, notes)[0] || null;
+}
+// Datumsschlüssel '2026-12-31' → '31.12.2026' (reine Zeichenarbeit,
+// keine Zeitzonen-Fallen).
+function formatUpdateDate(dateKey) {
+  const p = String(dateKey || '').split('-');
+  return p.length === 3 ? `${p[2]}.${p[1]}.${p[0]}` : String(dateKey || '');
+}
+// Ungesehen = es gibt eine Version, die neuer ist als der
+// Gesehen-Stand (steuert den roten Punkt am Update-Symbol –
+// unabhängig vom Alter der Updates).
+function hasUnseenUpdateNews(seenVersion, currentVersion) {
+  return Object.keys(UPDATE_NOTES).map(Number)
+    .some(v => v > (seenVersion || 0) && v <= currentVersion);
+}
+// Automatisches Aufpoppen NUR, wenn der jüngste Update-Tag der
+// heutige Tag ist und seine neueste Version noch ungesehen ist.
+function shouldAutoShowUpdateNews(seenVersion, currentVersion, todayKey, notes) {
+  const day = latestUpdateDay(currentVersion, notes);
+  if (!day || day.date !== todayKey) return false;
+  return day.versions[0] > (seenVersion || 0);
 }
 function updateNewsSeenVersion() {
   try { return parseInt(localStorage.getItem('wiz-news-seen'), 10) || 0; } catch { return 0; }
@@ -3762,8 +3808,10 @@ const APP_BUILD = detectAppBuild();
 let updateNewsState = 'idle'; // idle | waiting | shown
 function maybeShowUpdateNews() {
   if (updateNewsState !== 'idle') return;
-  const entries = unseenUpdateNotes(updateNewsSeenVersion(), APP_BUILD);
-  if (!entries.length) return;
+  refreshNewsDot();
+  // Aufpoppen nur bei Updates von HEUTE (Europe/Berlin) und nur
+  // einmal pro Version – Älteres meldet allein der rote Punkt.
+  if (!shouldAutoShowUpdateNews(updateNewsSeenVersion(), APP_BUILD, berlinToday().key)) return;
   if (currentScreen !== 'main') return; // nur im Hauptmenü, nie im Spiel
   updateNewsState = 'waiting';
   let tries = 0;
@@ -3778,18 +3826,30 @@ function maybeShowUpdateNews() {
       return;
     }
     updateNewsState = 'shown';
-    showUpdateNewsOverlay(entries);
+    showUpdateNewsOverlay(latestUpdateDay(APP_BUILD));
   };
   setTimeout(attempt, 400); // dem Freischalt-Check einen Moment Vorsprung geben
 }
-function showUpdateNewsOverlay(entries) {
-  if (!entries || !entries.length) return;
+// Manuelles Öffnen über das Update-Symbol in der Kopfleiste: zeigt
+// jederzeit dieselbe Ansicht (Tages-Zusammenfassung des jüngsten
+// Update-Tages) – auch wenn die Updates nicht von heute sind.
+// Öffnen zählt als gesehen wie das Wegklicken des Overlays.
+function openUpdateNews() {
+  const el = $('#news-overlay');
+  if (el && !el.classList.contains('hidden')) return; // schon offen
+  const day = latestUpdateDay(APP_BUILD);
+  if (!day) return;
+  updateNewsState = 'shown';
+  showUpdateNewsOverlay(day);
+}
+function showUpdateNewsOverlay(day) {
+  if (!day) return;
   let el = $('#news-overlay');
   if (!el) { el = document.createElement('div'); el.id = 'news-overlay'; document.body.appendChild(el); }
   el.innerHTML = `<div class="news-card"><div class="news-title">SHADOWTRICK Alpha</div>`
-    + `<div class="news-sub">Neues Update – das hat sich geändert:</div>`
-    + entries.map(g => `<div class="news-ver">Update ${g.version}</div><ul class="news-list">`
-      + g.items.map(t => `<li>${esc(t)}</li>`).join('') + `</ul>`).join('')
+    + `<div class="news-date">Neues vom ${esc(formatUpdateDate(day.date))}</div>`
+    + `<ul class="news-list">`
+    + day.items.map(t => `<li>${esc(t)}</li>`).join('') + `</ul>`
     + `<button type="button" class="btn news-close">Alles klar</button></div>`;
   el.classList.remove('hidden');
   el.querySelector('.news-close').onclick = hideUpdateNewsOverlay;
@@ -3799,6 +3859,15 @@ function hideUpdateNewsOverlay() {
   const el = $('#news-overlay');
   if (el) el.classList.add('hidden');
   markUpdateNewsSeen(APP_BUILD); // Gesehen-Stand erst beim Wegklicken speichern
+  updateNewsState = 'idle';
+  refreshNewsDot(); // roter Punkt verschwindet mit dem Gesehen-Stand
+}
+// Roter Punkt am Update-Symbol in der Kopfleiste: sichtbar, solange
+// es ungelesene Update-Infos gibt – egal, von welchem Tag sie sind.
+function refreshNewsDot() {
+  const dot = $('#news-dot');
+  if (!dot) return;
+  dot.classList.toggle('hidden', !hasUnseenUpdateNews(updateNewsSeenVersion(), APP_BUILD));
 }
 function refreshDailyBadge() {
   const t = berlinToday();
@@ -3849,6 +3918,7 @@ function mainMenu() {
         <div class="strip-online-total none-online" id="lobby-online-total" title="Spieler online" aria-label="Spieler online"><span class="online-total-dot" aria-hidden="true"></span><span id="lobby-online-count">… online</span></div>
         <div class="strip-spacer"></div>
         <div class="strip-actions">
+          <button type="button" class="strip-icon" id="menu-news" title="Update-Infos" aria-label="Update-Infos öffnen">${ICONS.news}<span class="news-dot hidden" id="news-dot" aria-hidden="true"></span></button>
           <button type="button" class="strip-icon" id="menu-daily" title="Tages-Challenge" aria-label="Tages-Challenge öffnen">${dailyIconHtml()}</button>
           <button type="button" class="strip-icon" id="menu-ranking" title="Rangliste & Liga" aria-label="Rangliste und Liga öffnen">${ICONS.trophy}</button>
           <button type="button" class="strip-icon" id="menu-chat" title="Chat" aria-label="Chat öffnen">${ICONS.chat}</button>
@@ -3885,6 +3955,7 @@ function mainMenu() {
     </div>`;
   $('#menu-play').onclick = e => portalToSetup(e.currentTarget);
   $('#menu-join').onclick = e => portalToJoin(e.currentTarget);
+  $('#menu-news').onclick = openUpdateNews;
   $('#menu-daily').onclick = dailyMenu;
   $('#menu-chat').onclick = () => openLobby('chat');
   $('#menu-players').onclick = () => openLobby('online');
@@ -3899,6 +3970,7 @@ function mainMenu() {
   enterScreen('main');
   markDailySeen();
   refreshDailyBadge();
+  refreshNewsDot();
   checkUnlockNews();
   maybeShowUpdateNews();
   startPresence();
@@ -4535,7 +4607,7 @@ function setupMenu() {
       <button class="btn secondary" id="setup-tutorial">🎓 Tutorial spielen</button>
       <div class="hint">Neu hier? Das Tutorial erklärt das Spiel in 3 kurzen Runden mit Einblendungen.</div>
       <button class="btn secondary" id="setup-tutorial-special">✨ Sonderkarten-Tutorial</button>
-      <div class="hint">Alle 12 Sonderkarten in 5 Runden kennenlernen – es geht gleich mit 10 Karten los, und bei jeder Sonderkarte erklärt eine Einblendung, was sie tut.</div>
+      <div class="hint">Alle 12 Sonderkarten in 3 Runden kennenlernen – es geht mit 5 Karten los, und bei jeder Sonderkarte erklärt eine Einblendung, was sie tut.</div>
       ${identityFieldHtml()}
       <div class="row2">
         <div><label>Spielerzahl</label>
@@ -5611,7 +5683,7 @@ function tutorialTip() {
     // Karten – hier nur Willkommen und Abschluss als kleine Einblendung.
     const specTips = [
       ['spec-welcome', state.round === 1 && state.phase === 'bidding',
-        '🎓 Willkommen im Sonderkarten-Tutorial! 5 Runden, es geht gleich mit 10 Karten los – wie in Runde 10 eines normalen Spiels. Über die Runden kommen alle 12 Sonderkarten dran, und immer wenn eine gespielt wird, stoppt das Spiel kurz und erklärt sie dir.'],
+        '🎓 Willkommen im Sonderkarten-Tutorial! 3 Runden – es geht mit 5 Karten los, dann 6 und 7. Über die Runden kommen alle 12 Sonderkarten dran, und immer wenn eine gespielt wird, stoppt das Spiel kurz und erklärt sie dir.'],
       ['spec-done', state.phase === 'gameEnd',
         '🎓 Sonderkarten-Tutorial geschafft! Du hast alle 12 Sonderkarten in Aktion gesehen. Im Großen Ritual kommen sie alle vor – viel Spaß im echten Spiel!'],
     ];
@@ -5669,16 +5741,18 @@ function showTutorialTip() {
 const SPECIAL_TUT_INFO = {
   drache: 'Die stärkste Karte im Spiel: Der Weltenfresser schlägt Magier und alles andere. Seine einzige Schwachstelle ist das Irrlicht – liegt es im selben Stich, gewinnt ausgerechnet das Irrlicht.',
   fee: 'Die schwächste Karte im Spiel, noch unter dem Gaukler: Das Irrlicht verliert gegen alles – außer gegen den Weltenfresser. Treffen beide aufeinander, gewinnt das Irrlicht den Stich.',
-  bombe: 'Der Riss reißt den Stich ins Nichts: Niemand bekommt ihn gutgeschrieben. Ausspielen darf danach der Spieler, der den Stich ohne den Riss gewonnen hätte.',
+  bombe: 'Der Riss reißt den Stich ins Nichts: Niemand bekommt ihn gutgeschrieben. Ausspielen darf danach der Spieler, der den Stich ohne den Riss gewonnen hätte. Im Stich mit dem Riss gelten keine Sonderkarten-Effekte – auch kein Weitergeben durch den Klingentänzer.',
   werwolf: 'Die Mondbestie wirkt, bevor angesagt wird: Ihr Besitzer tauscht sie gegen die aufgedeckte Trumpfkarte ein und nimmt sie auf die Hand. Dafür bestimmt er die Trumpffarbe dieser Runde – „kein Trumpf“ geht auch.',
   jongleur: 'Der Klingentänzer ist eine Zahlenkarte mit gebrochenem Wert: 7½ schlägt die 7 und verliert gegen die 8. Beim Ausspielen wird seine Farbe ausgerufen. Nach diesem Stich gibt jeder Spieler eine Karte verdeckt an den linken Nachbarn weiter.',
   wolke: 'Der Sturmwirbel ist eine gebrochene Zahlenkarte: 9½ in der Farbe, die beim Ausspielen ausgerufen wird. Wer diesen Stich gewinnt, muss danach seine Ansage um 1 verschieben – rauf oder runter entscheidet der Gewinner selbst.',
   gestaltenwandler: 'Zwei Gestalten, eine Karte: Beim Ausspielen wird entschieden, ob der Doppelgänger als Magier oder als Gaukler zählt – und genau so spielt er dann auch.',
-  bannkreis: 'Der Bannkreis zählt als 3 in Trumpf – und löscht alle anderen Sonderkarten und alle Magier im Stich aus: Sie verlieren Wirkung und Wert. Nur der Farbwechsel übersteht ihn.',
+  bannkreis: 'Der Bannkreis zählt als 3 in Trumpf – und löscht alle anderen Sonderkarten in diesem Stich aus – auch Magier, Umkehr und Farbwechsel. Deren Wirkungen entfallen.',
   umkehr: 'Die Umkehr stellt die Rangfolge auf den Kopf: Der erste Gaukler im Stich gewinnt alles – Weltenfresser, Magier, einfach alles. Liegt gar kein Gaukler im Stich, verliert die Umkehr gegen alles.',
   farbwechsel: 'Der Farbwechsel ernennt eine neue Trumpffarbe – nur die gerade gültige ist gesperrt. Der Wechsel gilt sofort, auch für Karten, die schon im Stich liegen, und bleibt für den Rest der Runde. Der Farbwechsel selbst kämpft wie ein Gaukler.',
   nebel: 'Der Stich bleibt im Nebel liegen – vorerst bekommt ihn niemand. Wer den nächsten Stich gewinnt, nimmt den Nebel-Stich gleich mit. Endet die Runde vorher, verfällt er.',
   dieb: 'Der Dieb zählt als 7 in Trumpf. Jetzt tauscht sein Spieler verdeckt eine eigene Karte gegen eine Karte eines Mitspielers: Er wählt, wen er bestiehlt und was er abgibt – was er bekommt, bleibt Zufall. Die anderen sehen nur, dass getauscht wird.',
+  fluchweberin: 'Die Fluchweberin verflucht ihren Stich: Die niedrigste Zahlenkarte gewinnt ihn. Klingentänzer, Sturmwirbel, Bannkreis, Dieb und Bluttrinker zählen dabei mit ihrem Wert als Zahlenkarten. Magier und Weltenfresser lässt der Fluch kalt – sie gewinnen wie immer. Liegt gar keine Zahlenkarte im Stich, kassiert die Fluchweberin selbst.',
+  bluttrinker: 'Der Bluttrinker zählt als 8 in Trumpf – ohne Trumpf als 8 in der aufgespielten Farbe. Gewinnt jemand anderes den Stich, saugt er ihm einen Stich ab und bekommt ihn selbst gutgeschrieben.',
 };
 function specialInfoText(p) {
   let text = SPECIAL_TUT_INFO[p.special] || '';
@@ -5691,8 +5765,7 @@ function specialInfoText(p) {
     text += ` Neue Trumpffarbe ist jetzt ${SUIT_LABEL[state.trump]}.`;
   if (play && p.special === 'bannkreis') {
     const dead = (state.trick || []).filter(x => x !== play
-      && (CARDS[x.cardId].kind === 'special' || CARDS[x.cardId].kind === 'zauberer')
-      && CARDS[x.cardId].special !== 'farbwechsel').map(x => CARDS[x.cardId].name);
+      && (CARDS[x.cardId].kind === 'special' || CARDS[x.cardId].kind === 'zauberer')).map(x => CARDS[x.cardId].name);
     if (dead.length) text += ` In diesem Stich löscht er aus: ${dead.join(', ')}.`;
   }
   return text;

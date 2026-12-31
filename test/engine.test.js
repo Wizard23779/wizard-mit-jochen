@@ -168,6 +168,39 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(t.lastTrick.winner, 2);
   console.log('OK Bannkreis zerstört Drache/Magier');
 }
+{ // Bannkreis löscht auch den Farbwechsel aus (Dennis-Regel 31.12.2026):
+  // KEINE Ausnahme mehr – der Trumpfwechsel gilt nicht, in beiden
+  // Reihenfolgen, der Trumpf bleibt wie vor dem Farbwechsel.
+  const setupBW = (hands, trump) => {
+    const t = E.createTable({ playerCount: hands.length, hostToken: 'h' });
+    t.phase = 'playing'; t.round = hands[0].length; t.trump = trump; t.leader = 0; t.current = 0;
+    t.players.forEach((p,i)=>{ p.claimed=true; p.hand=[...hands[i]]; p.bid=0; });
+    return t;
+  };
+  // Reihenfolge 1: Farbwechsel zuerst (setzt Blau), Bannkreis danach
+  // nimmt den Wechsel zurück – Blau 13 ist kein Trumpf mehr.
+  const t1 = setupBW([['sonder-farbwechsel'],['sonder-bannkreis'],['blau-13']], 'rot');
+  E.playCard(t1, 0, 'sonder-farbwechsel', 'blau', rng(3));
+  assert.strictEqual(t1.trump, 'blau', 'Farbwechsel setzt zunächst Blau');
+  E.playCard(t1, 1, 'sonder-bannkreis', null, rng(3));
+  assert.strictEqual(t1.trump, 'rot', 'Bannkreis nimmt den Trumpfwechsel zurück');
+  assert.strictEqual(t1.trumpViaFarbwechsel, false, 'Trumpf nicht mehr per Farbwechsel markiert');
+  assert.ok(t1.events.some(ev => /zerstört: Farbwechsel/.test(ev.text)), 'Bannkreis-Ansage nennt den Farbwechsel als zerstört');
+  E.playCard(t1, 2, 'blau-13', null, rng(3));
+  E.finishTrick(t1);
+  assert.strictEqual(t1.lastTrick.winner, 1, 'Bannkreis (3 in Rot-Trumpf) gewinnt: Farbwechsel ausgelöscht, Blau kein Trumpf');
+  assert.strictEqual(t1.lastTrick.trump, 'rot', 'Stichwertung mit altem Trumpf');
+  // Reihenfolge 2: Bannkreis zuerst, Farbwechsel danach gilt gar nicht erst.
+  const t2 = setupBW([['sonder-bannkreis'],['sonder-farbwechsel'],['rot-02']], 'gruen');
+  E.playCard(t2, 0, 'sonder-bannkreis', null, rng(3));
+  E.playCard(t2, 1, 'sonder-farbwechsel', 'rot', rng(3));
+  assert.strictEqual(t2.trump, 'gruen', 'Trumpf bleibt Grün – Farbwechsel vom Bannkreis ausgelöscht');
+  assert.ok(t2.events.some(ev => /Bannkreis löscht ihn aus/.test(ev.text)), 'Ansage: Farbwechsel wirkungslos');
+  E.playCard(t2, 2, 'rot-02', null, rng(3));
+  E.finishTrick(t2);
+  assert.strictEqual(t2.lastTrick.winner, 0, 'Bannkreis (3 in Grün-Trumpf) schlägt Rot 2 und den ausgelöschten Farbwechsel');
+  console.log('OK Bannkreis löscht Farbwechsel aus (beide Reihenfolgen, Trumpf unverändert)');
+}
 { // Umkehr: erster Gaukler gewinnt gegen Drache
   const t = scenario([['blau-narr'],['sonder-drache'],['sonder-umkehr']],
     [[0,'blau-narr'],[1,'sonder-drache'],[2,'sonder-umkehr']]);
@@ -400,7 +433,9 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(u.leader, 0, 'Umkehr: erster Gaukler hätte gewonnen und spielt aus');
   console.log('OK Bombe mit Fee/Drache und Umkehr');
 }
-{ // Nebel-Pott + Bombe: Bombe sprengt Stich UND Pott, höchster ohne Bombe spielt aus
+{ // Nebel-Pott + Bombe: Riss sprengt den Stich, aber der Pott bleibt
+  // unberührt liegen (Dennis, 31.12.2026) – er wird durch den
+  // Riss-Stich nur nicht vergeben, der nächste Stichgewinner kassiert ihn.
   const t = scenario(
     [['sonder-nebel','rot-13','blau-05'],['blau-02','sonder-bombe','blau-03'],['gruen-02','rot-02','gruen-03']],
     [[0,'sonder-nebel'],[1,'blau-02'],[2,'gruen-02']]);
@@ -409,11 +444,61 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(t.leader, 1, 'Blau 2 hätte ohne Nebel gewonnen und spielt aus');
   E.playCard(t,1,'sonder-bombe'); E.playCard(t,2,'rot-02'); E.playCard(t,0,'rot-13');
   E.finishTrick(t); E.collectTrick(t, rng(3));
-  assert.strictEqual(t.pot, 0, 'Bombe: Pott verfällt');
-  assert.ok(t.players.every(p => p.tricks === 0), 'Bombe: weder Stich noch Pott für jemanden');
+  assert.strictEqual(t.pot, 1, 'Riss: Pott bleibt unberührt liegen');
+  assert.ok(t.players.every(p => p.tricks === 0), 'Riss: weder Stich noch Pott für jemanden');
   assert.strictEqual(t.leader, 0, 'Rot 13 hätte gewonnen und spielt aus');
   assert.strictEqual(t.current, 0);
-  console.log('OK Nebel-Pott + Bombe: Pott verfällt, höchster ohne Bombe spielt aus');
+  E.playCard(t,0,'blau-05'); E.playCard(t,1,'blau-03'); E.playCard(t,2,'gruen-03');
+  E.finishTrick(t); E.collectTrick(t, rng(3));
+  assert.strictEqual(t.players[0].tricks, 2, 'Nächster Stichgewinner (Blau 5) kassiert Stich + liegenden Pott');
+  assert.strictEqual(t.pot, 0, 'Pott danach vergeben');
+  console.log('OK Nebel-Pott + Riss: Pott bleibt liegen, nächster Gewinner kassiert ihn');
+}
+{ // Riss-Stich: KEINE Sonderkarten-Effekte (Dennis, 31.12.2026)
+  // Klingentänzer: kein Weitergeben nach dem Stich.
+  const j = scenario([['sonder-jongleur','rot-02'],['sonder-bombe','blau-02'],['rot-13','gruen-02']],
+    [[0,'sonder-jongleur','rot'],[1,'sonder-bombe'],[2,'rot-13']], 'gruen');
+  assert.strictEqual(j.lastTrick.winner, null, 'Riss: kein Stichgewinner');
+  E.collectTrick(j, rng(3));
+  assert.notStrictEqual(j.phase, 'jongleurPass', 'Riss-Stich: kein Klingentänzer-Weitergeben');
+  assert.deepStrictEqual(j.players.map(p=>p.hand), [['rot-02'],['blau-02'],['gruen-02']], 'Karten bleiben bei ihren Spielern');
+  // Dieb nach dem Riss: kein Tausch (der Riss liegt schon im Stich).
+  // (Sitz 2 hält kein Grün: Der Dieb setzt mit Trumpf Grün die
+  // Bedienfarbe, Rot 13 ist dann als Abwurf legal.)
+  const d = scenario([['sonder-bombe','rot-02'],['sonder-dieb','blau-02'],['rot-13','gelb-02']],
+    [[0,'sonder-bombe'],[1,'sonder-dieb'],[2,'rot-13']], 'gruen');
+  assert.strictEqual(d.lastTrick.winner, null, 'Riss: kein Stichgewinner');
+  assert.deepStrictEqual(d.players.map(p=>p.hand), [['rot-02'],['blau-02'],['gelb-02']], 'Dieb tauscht im Riss-Stich nicht');
+  // Farbwechsel: kein Trumpfwechsel – Riss zuerst …
+  const f1 = scenario([['sonder-bombe'],['sonder-farbwechsel'],['rot-13']],
+    [[0,'sonder-bombe'],[1,'sonder-farbwechsel','blau'],[2,'rot-13']], 'gruen');
+  assert.strictEqual(f1.trump, 'gruen', 'Riss zuerst: Farbwechsel wechselt den Trumpf nicht');
+  assert.strictEqual(f1.lastTrick.winner, null, 'Riss: kein Stichgewinner');
+  // … und Farbwechsel zuerst (Wechsel wird vom Riss zurückgenommen).
+  const f2 = E.createTable({ playerCount: 3, hostToken: 'h' });
+  f2.phase = 'playing'; f2.round = 1; f2.trump = 'gruen'; f2.leader = 0; f2.current = 0;
+  f2.players.forEach((p,i)=>{ p.claimed=true; p.hand=[['sonder-farbwechsel'],['sonder-bombe'],['rot-13']][i]; p.bid=0; });
+  E.playCard(f2, 0, 'sonder-farbwechsel', 'blau', rng(3));
+  assert.strictEqual(f2.trump, 'blau', 'Farbwechsel setzt zunächst Blau');
+  E.playCard(f2, 1, 'sonder-bombe', null, rng(3));
+  assert.strictEqual(f2.trump, 'gruen', 'Riss nimmt den Trumpfwechsel zurück');
+  E.playCard(f2, 2, 'rot-13', null, rng(3));
+  E.finishTrick(f2);
+  assert.strictEqual(f2.lastTrick.winner, null, 'Riss: kein Stichgewinner');
+  // Sturmwirbel: keine Ansage-Anpassung.
+  const w = scenario([['sonder-wolke','rot-02'],['sonder-bombe','blau-02'],['rot-13','gruen-02']],
+    [[0,'sonder-wolke','rot'],[1,'sonder-bombe'],[2,'rot-13']], 'gruen');
+  E.collectTrick(w, rng(3));
+  assert.notStrictEqual(w.phase, 'wolkeChoice', 'Riss-Stich: keine Sturmwirbel-Anpassung');
+  assert.ok(w.players.every(p => p.bid === 0), 'Ansagen unverändert');
+  // Bannkreis im Riss-Stich: keine Auslöschung (folgenlos) – der
+  // Weltenfresser bleibt die höchste Karte fürs nächste Ausspielen.
+  const b = scenario([['sonder-drache'],['sonder-bannkreis'],['sonder-bombe']],
+    [[0,'sonder-drache'],[1,'sonder-bannkreis'],[2,'sonder-bombe']], 'rot');
+  assert.strictEqual(b.lastTrick.winner, null, 'Riss: kein Gewinner trotz Bannkreis');
+  E.collectTrick(b, rng(3));
+  assert.strictEqual(b.leader, 0, 'Weltenfresser hätte ohne Riss gewonnen – Bannkreis löscht im Riss-Stich nicht aus');
+  console.log('OK Riss-Stich: keine Sonderkarten-Effekte (Klingentänzer/Dieb/Farbwechsel/Sturmwirbel/Bannkreis)');
 }
 
 { // Wolke: beim Spielen nur Farbe ansagen, Gewinner muss Vorhersage ändern
@@ -1186,27 +1271,30 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(tut.history.length, 3, 'Tutorial hat 3 Runden');
   assert.strictEqual(E.viewFor(tut, 0).tutorial, true);
   console.log('OK Basis-Tutorial (4 Spieler, 3 Runden, Lehrling)');
-  // Sonderkarten-Tutorial (Dennis): 4 Spieler, 5 Runden ab Runde 10
-  // (10–14 Karten), Großes Ritual, alle 12 Sonderkarten über die
-  // Runden verteilt (max. 3 neue je Runde), Erklär-Pause (tutInfo) bei
-  // jeder gespielten Sonderkarte + beim Mondbestie-Tausch.
+  // Sonderkarten-Tutorial (Dennis): 4 Spieler, 3 Runden ab Runde 5
+  // (5–7 Karten), Deck mit ALLEN 14 Sonderkarten (Großes Ritual +
+  // Fluchweberin/Bluttrinker = 74 Karten) über die Runden verteilt
+  // (max. 5 neue je Runde), Erklär-Pause (tutInfo) bei jeder
+  // gespielten Sonderkarte + beim Mondbestie-Tausch.
   {
     const cfg = E.createTable({ tutorialSpecial:true, hostToken:'h' });
     assert.strictEqual(cfg.playerCount, 4, 'Sonderkarten-Tutorial: 4 Spieler');
-    assert.strictEqual(cfg.totalRounds, 5, 'Sonderkarten-Tutorial: 5 Runden');
+    assert.strictEqual(cfg.totalRounds, 3, 'Sonderkarten-Tutorial: 3 Runden');
     assert.strictEqual(cfg.difficulty, 'lehrling', 'Sonderkarten-Tutorial: Lehrling-Bots');
     assert.strictEqual(cfg.tutorial, true, 'Sonderkarten-Tutorial zählt als Tutorial (keine Wertung)');
     assert.strictEqual(cfg.tutorialSpecial, true);
     assert.strictEqual(cfg.mode, 'dennis', 'Sonderkarten-Tutorial: Großes Ritual');
-    assert.deepStrictEqual(cfg.specials, E.SPECIALS.slice(0, 12), 'Sonderkarten-Tutorial: alle 12 Sonderkarten');
-    assert.strictEqual(cfg.startRound, 10, 'Sonderkarten-Tutorial startet bei Runde 10');
+    assert.deepStrictEqual(cfg.specials, E.SPECIALS, 'Sonderkarten-Tutorial: alle 14 Sonderkarten (inkl. Fluchweberin/Bluttrinker)');
+    assert.strictEqual(cfg.deckSize, 74, 'Sonderkarten-Tutorial: 74 Karten im Deck');
+    assert.strictEqual(cfg.startRound, 5, 'Sonderkarten-Tutorial startet bei Runde 5');
+    assert.deepStrictEqual(E.TUT_SPECIAL_CHUNKS, [5, 5, 4], 'Sonderkarten-Tutorial: Kontingente 5/5/4');
     assert.strictEqual(E.viewFor(cfg, 0).tutorialSpecial, true, 'Ansicht meldet tutorialSpecial');
 
     const playthrough = (seed) => {
       const r = rng(seed);
       const t = E.createTable({ tutorialSpecial:true, profile:{ id:'p-mensch', name:'Mensch' } });
       E.startGame(t, r);
-      assert.strictEqual(t.players[0].hand.length, 10, 'Erste Runde: 10 Karten (Runde 10)');
+      assert.strictEqual(t.players[0].hand.length, 5, 'Erste Runde: 5 Karten (Runde 5)');
       const presented = new Map(); // Sonderkarte -> Runde ihrer ersten Präsentation
       let pauses = 0, werwolfMoments = 0;
       const strongSuitOf = (p) => {
@@ -1252,7 +1340,7 @@ function scenario(hands, plays, trump='rot') {
         if (t.phase === 'trickEnd') { E.collectTrick(t, r); continue; }
         if (t.phase === 'roundEnd') {
           E.nextRound(t, r);
-          assert.strictEqual(t.players[0].hand.length, 9 + t.round, 'Runde ' + t.round + ': ' + (9 + t.round) + ' Karten');
+          assert.strictEqual(t.players[0].hand.length, 4 + t.round, 'Runde ' + t.round + ': ' + (4 + t.round) + ' Karten');
           continue;
         }
         if (t.phase === 'trumpChoice' && t.pending.seat === 0) {
@@ -1272,15 +1360,18 @@ function scenario(hands, plays, trump='rot') {
         assert.ok(E.botStep(t, r), 'Sonderkarten-Tutorial hängt in Phase ' + t.phase);
       }
       assert.strictEqual(t.phase, 'gameEnd', 'Sonderkarten-Tutorial endet (Seed ' + seed + ')');
-      assert.strictEqual(t.history.length, 5, 'Sonderkarten-Tutorial hat 5 Runden');
-      // Alle 12 Sonderkarten wurden präsentiert (Overlay gesehen):
-      assert.strictEqual(presented.size, 12, 'Alle 12 Sonderkarten kamen dran, gesehen: ' + [...presented.keys()].join(','));
+      assert.strictEqual(t.history.length, 3, 'Sonderkarten-Tutorial hat 3 Runden');
+      // Alle 14 Sonderkarten wurden präsentiert (Overlay gesehen) –
+      // Fluchweberin und Bluttrinker ausdrücklich mit dabei:
+      assert.strictEqual(presented.size, 14, 'Alle 14 Sonderkarten kamen dran, gesehen: ' + [...presented.keys()].join(','));
       for (const sp of E.TUT_SPECIAL_PLAN) assert.ok(presented.has(sp), 'Sonderkarte fehlt: ' + sp);
-      // Verteilung: pro Runde höchstens 3 NEUE Sonderkarten:
+      assert.ok(presented.has('fluchweberin'), 'Fluchweberin kam im Tutorial dran');
+      assert.ok(presented.has('bluttrinker'), 'Bluttrinker kam im Tutorial dran');
+      // Verteilung: pro Runde höchstens 5 NEUE Sonderkarten:
       const perRound = {};
       for (const round of presented.values()) perRound[round] = (perRound[round] || 0) + 1;
       for (const [round, n] of Object.entries(perRound))
-        assert.ok(n <= 3, 'Runde ' + round + ' bringt ' + n + ' neue Sonderkarten (max. 3 erlaubt)');
+        assert.ok(n <= 5, 'Runde ' + round + ' bringt ' + n + ' neue Sonderkarten (max. 5 erlaubt)');
       // Genau eine Pause je Präsentation: gespielte Sonderkarten (aus
       // der Stich-Historie) + Mondbestie-Momente (sie wird nie gelegt):
       let specialPlays = 0;
@@ -1295,7 +1386,7 @@ function scenario(hands, plays, trump='rot') {
     playthrough(42);
     playthrough(7);
     playthrough(2026);
-    console.log('OK Sonderkarten-Tutorial (5 Runden ab 10 Karten, 12 Sonderkarten verteilt, Erklär-Pausen)');
+    console.log('OK Sonderkarten-Tutorial (3 Runden ab 5 Karten, 14 Sonderkarten verteilt, Erklär-Pausen)');
   }
   // Simulation: Bannkreis-Meister > Aufsteiger > Lehrling (gemischt, Sitzrotation)
   const mulberry = seed => () => { seed|=0; seed=seed+0x6D2B79F5|0; let x=Math.imul(seed^seed>>>15,1|seed); x=x+Math.imul(x^x>>>7,61|x)^x; return ((x^x>>>14)>>>0)/4294967296; };

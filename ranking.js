@@ -1563,8 +1563,10 @@ function leaderboard(store, profileId = '') {
 // Namen sind nach derselben Formel gebaut. Bewusst KEINE vollen,
 // brav klingenden Vornamen mehr (die frühere Regel „nur Vornamen“
 // ist ausdrücklich überholt) und KEINE Fantasy-Namen wie die
-// Tisch-Bots. „Luna“ bleibt: Der Tag existiert auch bei einem echten
-// Spieler und passt in den Mix.
+// Tisch-Bots. „Luna“ (ai-lara) wurde am 31.12.2026 auf Dennis'
+// Wunsch entfernt, weil eine echte Spielerin so heißt –
+// Verwechslungsgefahr. Kein Bewohner darf je den Namen eines
+// echten Spielers tragen; ai-lara bleibt draußen.
 // Sie haben echte, persistente Profile, sind zeitweise „online“ und
 // spielen untereinander Partien, damit die Welt bewohnt wirkt. Harte
 // Grenzen: Sie nehmen NIE an der Menschen-Liga („Online gegen
@@ -1609,7 +1611,6 @@ const AI_RESIDENTS = [
   { id:'ai-julia', name:'mondlicht', avatar:'gelb-zauberer', color:'#8fd0a8' },
   { id:'ai-nico', name:'Rogue', avatar:'rot-narr', color:'#e6c877' },
   { id:'ai-lisa', name:'Zimtschnecke', avatar:'blau-13', color:'#e0664f' },
-  { id:'ai-lara', name:'Luna', avatar:'gruen-13', color:'#7a9cc6' },
 ];
 function aiResidentId(name) {
   return 'ai-' + String(name || '').toLowerCase()
@@ -1662,6 +1663,20 @@ function aiTempoFactor(id) {
 function seedAiResidents(store) {
   ensureStore(store);
   store.aiOnline = store.aiOnline || {};
+  // Der Pool ist die Wahrheit: KI-Profile, deren ID nicht (mehr) in
+  // AI_RESIDENTS steht, werden entfernt – so verschwindet z. B.
+  // „Luna“ (ai-lara) beim nächsten Seed auch aus einem Live-Bestand,
+  // in dem sie noch herumliegt (Dennis, 31.12.2026: echte Spielerin
+  // heißt so). Gelöscht wird AUSSCHLIESSLICH, was ai:true trägt und
+  // nicht im Pool ist – menschliche Profile (auch eine echte
+  // Spielerin namens „Luna“) werden nie angefasst. Die
+  // Aufräum-Schleifen unten ziehen die aiOnline-/aiOnlineUntil-
+  // Einträge entfernter IDs gleich mit leer. Idempotent.
+  const poolIds = new Set(AI_RESIDENTS.map(d => d.id || aiResidentId(d.name)));
+  for (const id of Object.keys(store.players || {})) {
+    const p = store.players[id];
+    if (p && p.ai && !poolIds.has(id)) delete store.players[id];
+  }
   let created = 0;
   for (const def of AI_RESIDENTS) {
     const id = def.id || aiResidentId(def.name);
