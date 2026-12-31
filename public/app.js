@@ -2659,8 +2659,8 @@ async function startTutorial() {
     startPolling();
   } catch (e) { showErr(e); }
 }
-// Zweites Tutorial (Dennis): alle 12 Sonderkarten über 5 Runden ab
-// Runde 10 – der Server steuert die Austeilung und hält bei jeder
+// Zweites Tutorial (Dennis): alle 12 Sonderkarten über 3 Runden ab
+// Runde 5 – der Server steuert die Austeilung und hält bei jeder
 // gespielten Sonderkarte für die Erklärung an (Phase „tutInfo“).
 async function startSpecialTutorial() {
   try {
@@ -3738,7 +3738,7 @@ const UPDATE_NOTES = {
     'Tisch bei 6 Spielern neu angeordnet: oben und unten je drei Spieler, die Karten liegen direkt an den Kästen – sofort klar, wer was gespielt hat',
   ] },
   124: { date: '2026-12-31', items: [
-    'Neues Sonderkarten-Tutorial: Alle Sonderkarten über 5 Runden kennenlernen – mit Erklärung, sobald eine gespielt wird',
+    'Neues Sonderkarten-Tutorial: Alle Sonderkarten über 3 Runden kennenlernen – mit Erklärung, sobald eine gespielt wird',
   ] },
   125: { date: '2026-12-31', items: [
     'Update-Infos jetzt oben in der Leiste: Tages-Zusammenfassung jederzeit nachlesen, roter Punkt bei Neuigkeiten',
@@ -4604,7 +4604,7 @@ function setupMenu() {
       <button class="btn secondary" id="setup-tutorial">🎓 Tutorial spielen</button>
       <div class="hint">Neu hier? Das Tutorial erklärt das Spiel in 3 kurzen Runden mit Einblendungen.</div>
       <button class="btn secondary" id="setup-tutorial-special">✨ Sonderkarten-Tutorial</button>
-      <div class="hint">Alle 12 Sonderkarten in 5 Runden kennenlernen – es geht gleich mit 10 Karten los, und bei jeder Sonderkarte erklärt eine Einblendung, was sie tut.</div>
+      <div class="hint">Alle 12 Sonderkarten in 3 Runden kennenlernen – es geht mit 5 Karten los, und bei jeder Sonderkarte erklärt eine Einblendung, was sie tut.</div>
       ${identityFieldHtml()}
       <div class="row2">
         <div><label>Spielerzahl</label>
@@ -5680,7 +5680,7 @@ function tutorialTip() {
     // Karten – hier nur Willkommen und Abschluss als kleine Einblendung.
     const specTips = [
       ['spec-welcome', state.round === 1 && state.phase === 'bidding',
-        '🎓 Willkommen im Sonderkarten-Tutorial! 5 Runden, es geht gleich mit 10 Karten los – wie in Runde 10 eines normalen Spiels. Über die Runden kommen alle 12 Sonderkarten dran, und immer wenn eine gespielt wird, stoppt das Spiel kurz und erklärt sie dir.'],
+        '🎓 Willkommen im Sonderkarten-Tutorial! 3 Runden – es geht mit 5 Karten los, dann 6 und 7. Über die Runden kommen alle 12 Sonderkarten dran, und immer wenn eine gespielt wird, stoppt das Spiel kurz und erklärt sie dir.'],
       ['spec-done', state.phase === 'gameEnd',
         '🎓 Sonderkarten-Tutorial geschafft! Du hast alle 12 Sonderkarten in Aktion gesehen. Im Großen Ritual kommen sie alle vor – viel Spaß im echten Spiel!'],
     ];

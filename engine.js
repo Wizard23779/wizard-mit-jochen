@@ -10,12 +10,12 @@ const NAMES = {
 };
 const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'];
 const GROSSES_DECK = SPECIALS.slice(0, 12);
-// Sonderkarten-Tutorial (Dennis): Lehrplan über 5 Runden ab Runde 10 –
+// Sonderkarten-Tutorial (Dennis): Lehrplan über 3 Runden ab Runde 5 –
 // alle 12 Sonderkarten des Großen Rituals kommen dran, aber VERTEILT:
-// pro Runde nur ein paar neue (3/3/2/2/2), in dieser Reihenfolge.
+// pro Runde nur ein paar neue (4/4/4), in dieser Reihenfolge.
 const TUT_SPECIAL_PLAN = ['nebel','dieb','jongleur','wolke','farbwechsel','umkehr',
   'bannkreis','gestaltenwandler','werwolf','bombe','drache','fee'];
-const TUT_SPECIAL_CHUNKS = [3, 3, 2, 2, 2];
+const TUT_SPECIAL_CHUNKS = [4, 4, 4];
 const SPECIAL_LABEL = { drache:'Weltenfresser', fee:'Irrlicht', bombe:'Riss', werwolf:'Mondbestie', jongleur:'Klingentänzer', wolke:'Sturmwirbel', gestaltenwandler:'Doppelgänger', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
 // Bots mit Fantasy-Namen und eigenen Avataren (Kartenmotive).
 // Großer Pool im Dark-Fantasy-Stil (Dennis): Bei jedem Spiel werden
@@ -261,7 +261,7 @@ function createTable(opts = {}) {
   const fullRounds = Math.floor(deckSize / playerCount);
   const standardRounds = Math.min({3:20,4:15,5:12,6:10}[playerCount] || fullRounds, fullRounds);
   const tournament = opts.rounds === 'turnier' || opts.tournament === true || !!(ds && ds.rounds === 'turnier');
-  const wanted = tutorialSpecial ? 5 : tutorial ? 3 : daily ? (tournament ? 10 : (ds && Number.isInteger(ds.totalRounds) ? ds.totalRounds : 8)) : tournament ? 10 : (Number.isInteger(opts.totalRounds) ? opts.totalRounds : [5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
+  const wanted = tutorialSpecial ? 3 : tutorial ? 3 : daily ? (tournament ? 10 : (ds && Number.isInteger(ds.totalRounds) ? ds.totalRounds : 8)) : tournament ? 10 : (Number.isInteger(opts.totalRounds) ? opts.totalRounds : [5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
   const totalRounds = Math.min(wanted, fullRounds);
   // Schatten-Turnier: 2,3,…,11 Karten; wenn das Deck zu sechst nicht reicht
   // (Basis 60), Staffel 1,…,10.
@@ -280,9 +280,9 @@ function createTable(opts = {}) {
   const t = {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
     playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, trumpFirstRound, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, tutorialSpecial,
-    // Sonderkarten-Tutorial: startet bei Runde 10 (10 Karten, dann 11–14);
+    // Sonderkarten-Tutorial: startet bei Runde 5 (5 Karten, dann 6–7);
     // Lehrplan-Fortschritt als Arrays (JSON-sicher für den Tisch-Speicher).
-    startRound: tutorialSpecial ? 10 : 1, tutSpecPlayed: [], tutSpecDealt: [], tutInfoSeq: 0,
+    startRound: tutorialSpecial ? 5 : 1, tutSpecPlayed: [], tutSpecDealt: [], tutInfoSeq: 0,
     dev: opts.dev === true, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], trickHistory:[], emotes:[], emoteSeq:0,

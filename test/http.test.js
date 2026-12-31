@@ -262,5 +262,43 @@ const server = require('../server');
   child.kill('SIGTERM'); await new Promise(r=>child.on('exit',r));
   try { fs.unlinkSync(stateFile); } catch {}
   console.log('OK HTTP Persistenz: Spiel überlebt Server-Neustart (Sicherungsdatei)');
+
+  // Tempo im Sonderkarten-Tutorial (v126, Dennis): Pausen nur in
+  // diesem Modus ~35 % kürzer als im Basis-Tutorial; Basis-Tutorial
+  // und Normalspiel unverändert. Frischer Prozess ohne Test-Env,
+  // damit pace() mit den Produktionswerten rechnet (kein FAST).
+  {
+    const { execFileSync } = require('child_process');
+    const script = `
+      delete process.env.SHADOWTRICK_BOT_MS;
+      delete process.env.SHADOWTRICK_CARD_PAUSE_MS;
+      delete process.env.SHADOWTRICK_TRICK_PAUSE_MS;
+      process.env.PORT = '0';
+      const server = require(${JSON.stringify(require('path').join(__dirname, '..', 'server.js'))});
+      const E = require(${JSON.stringify(require('path').join(__dirname, '..', 'engine.js'))});
+      const out = {
+        spec: server._pace(E.createTable({ tutorialSpecial: true })),
+        basis: server._pace(E.createTable({ tutorial: true })),
+        normal: server._pace(E.createTable({ playerCount: 4, mode: 'dennis' })),
+      };
+      console.log(JSON.stringify(out));
+      process.exit(0);
+    `;
+    const out = JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }).trim().split('\n').pop());
+    // Basis-Tutorial + Normalspiel: unveränderte Produktionswerte.
+    assert.deepStrictEqual(out.basis, { card: 2400, trick: 3200, collect: 9000, announce: 1.7, delayFactor: 1 },
+      'Basis-Tutorial-Tempo unverändert: ' + JSON.stringify(out.basis));
+    assert.deepStrictEqual(out.normal, { card: 1400, trick: 1900, collect: 6000, announce: 1, delayFactor: 1 },
+      'Normalspiel-Tempo unverändert: ' + JSON.stringify(out.normal));
+    // Sonderkarten-Tutorial: jede Pause messbar kürzer (~30–40 %).
+    for (const k of ['card', 'trick', 'collect', 'announce']) {
+      const ratio = out.spec[k] / out.basis[k];
+      assert.ok(ratio >= 0.58 && ratio <= 0.72,
+        'Sonderkarten-Tutorial: ' + k + ' nur ~35 % kürzer (Faktor ' + ratio.toFixed(2) + ')');
+    }
+    assert.ok(Math.abs(out.spec.delayFactor - 0.65) < 1e-9,
+      'Sonderkarten-Tutorial: delayFactor 0,65 statt ' + out.spec.delayFactor);
+    console.log('OK HTTP Tempo: Sonderkarten-Tutorial ~35 % flotter, andere Modi unverändert');
+  }
   server.close(); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -1186,27 +1186,28 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(tut.history.length, 3, 'Tutorial hat 3 Runden');
   assert.strictEqual(E.viewFor(tut, 0).tutorial, true);
   console.log('OK Basis-Tutorial (4 Spieler, 3 Runden, Lehrling)');
-  // Sonderkarten-Tutorial (Dennis): 4 Spieler, 5 Runden ab Runde 10
-  // (10–14 Karten), Großes Ritual, alle 12 Sonderkarten über die
-  // Runden verteilt (max. 3 neue je Runde), Erklär-Pause (tutInfo) bei
+  // Sonderkarten-Tutorial (Dennis): 4 Spieler, 3 Runden ab Runde 5
+  // (5–7 Karten), Großes Ritual, alle 12 Sonderkarten über die
+  // Runden verteilt (max. 4 neue je Runde), Erklär-Pause (tutInfo) bei
   // jeder gespielten Sonderkarte + beim Mondbestie-Tausch.
   {
     const cfg = E.createTable({ tutorialSpecial:true, hostToken:'h' });
     assert.strictEqual(cfg.playerCount, 4, 'Sonderkarten-Tutorial: 4 Spieler');
-    assert.strictEqual(cfg.totalRounds, 5, 'Sonderkarten-Tutorial: 5 Runden');
+    assert.strictEqual(cfg.totalRounds, 3, 'Sonderkarten-Tutorial: 3 Runden');
     assert.strictEqual(cfg.difficulty, 'lehrling', 'Sonderkarten-Tutorial: Lehrling-Bots');
     assert.strictEqual(cfg.tutorial, true, 'Sonderkarten-Tutorial zählt als Tutorial (keine Wertung)');
     assert.strictEqual(cfg.tutorialSpecial, true);
     assert.strictEqual(cfg.mode, 'dennis', 'Sonderkarten-Tutorial: Großes Ritual');
     assert.deepStrictEqual(cfg.specials, E.SPECIALS.slice(0, 12), 'Sonderkarten-Tutorial: alle 12 Sonderkarten');
-    assert.strictEqual(cfg.startRound, 10, 'Sonderkarten-Tutorial startet bei Runde 10');
+    assert.strictEqual(cfg.startRound, 5, 'Sonderkarten-Tutorial startet bei Runde 5');
+    assert.deepStrictEqual(E.TUT_SPECIAL_CHUNKS, [4, 4, 4], 'Sonderkarten-Tutorial: Kontingente 4/4/4');
     assert.strictEqual(E.viewFor(cfg, 0).tutorialSpecial, true, 'Ansicht meldet tutorialSpecial');
 
     const playthrough = (seed) => {
       const r = rng(seed);
       const t = E.createTable({ tutorialSpecial:true, profile:{ id:'p-mensch', name:'Mensch' } });
       E.startGame(t, r);
-      assert.strictEqual(t.players[0].hand.length, 10, 'Erste Runde: 10 Karten (Runde 10)');
+      assert.strictEqual(t.players[0].hand.length, 5, 'Erste Runde: 5 Karten (Runde 5)');
       const presented = new Map(); // Sonderkarte -> Runde ihrer ersten Präsentation
       let pauses = 0, werwolfMoments = 0;
       const strongSuitOf = (p) => {
@@ -1252,7 +1253,7 @@ function scenario(hands, plays, trump='rot') {
         if (t.phase === 'trickEnd') { E.collectTrick(t, r); continue; }
         if (t.phase === 'roundEnd') {
           E.nextRound(t, r);
-          assert.strictEqual(t.players[0].hand.length, 9 + t.round, 'Runde ' + t.round + ': ' + (9 + t.round) + ' Karten');
+          assert.strictEqual(t.players[0].hand.length, 4 + t.round, 'Runde ' + t.round + ': ' + (4 + t.round) + ' Karten');
           continue;
         }
         if (t.phase === 'trumpChoice' && t.pending.seat === 0) {
@@ -1272,15 +1273,15 @@ function scenario(hands, plays, trump='rot') {
         assert.ok(E.botStep(t, r), 'Sonderkarten-Tutorial hängt in Phase ' + t.phase);
       }
       assert.strictEqual(t.phase, 'gameEnd', 'Sonderkarten-Tutorial endet (Seed ' + seed + ')');
-      assert.strictEqual(t.history.length, 5, 'Sonderkarten-Tutorial hat 5 Runden');
+      assert.strictEqual(t.history.length, 3, 'Sonderkarten-Tutorial hat 3 Runden');
       // Alle 12 Sonderkarten wurden präsentiert (Overlay gesehen):
       assert.strictEqual(presented.size, 12, 'Alle 12 Sonderkarten kamen dran, gesehen: ' + [...presented.keys()].join(','));
       for (const sp of E.TUT_SPECIAL_PLAN) assert.ok(presented.has(sp), 'Sonderkarte fehlt: ' + sp);
-      // Verteilung: pro Runde höchstens 3 NEUE Sonderkarten:
+      // Verteilung: pro Runde höchstens 4 NEUE Sonderkarten:
       const perRound = {};
       for (const round of presented.values()) perRound[round] = (perRound[round] || 0) + 1;
       for (const [round, n] of Object.entries(perRound))
-        assert.ok(n <= 3, 'Runde ' + round + ' bringt ' + n + ' neue Sonderkarten (max. 3 erlaubt)');
+        assert.ok(n <= 4, 'Runde ' + round + ' bringt ' + n + ' neue Sonderkarten (max. 4 erlaubt)');
       // Genau eine Pause je Präsentation: gespielte Sonderkarten (aus
       // der Stich-Historie) + Mondbestie-Momente (sie wird nie gelegt):
       let specialPlays = 0;
@@ -1295,7 +1296,7 @@ function scenario(hands, plays, trump='rot') {
     playthrough(42);
     playthrough(7);
     playthrough(2026);
-    console.log('OK Sonderkarten-Tutorial (5 Runden ab 10 Karten, 12 Sonderkarten verteilt, Erklär-Pausen)');
+    console.log('OK Sonderkarten-Tutorial (3 Runden ab 5 Karten, 12 Sonderkarten verteilt, Erklär-Pausen)');
   }
   // Simulation: Bannkreis-Meister > Aufsteiger > Lehrling (gemischt, Sitzrotation)
   const mulberry = seed => () => { seed|=0; seed=seed+0x6D2B79F5|0; let x=Math.imul(seed^seed>>>15,1|seed); x=x+Math.imul(x^x>>>7,61|x)^x; return ((x^x>>>14)>>>0)/4294967296; };

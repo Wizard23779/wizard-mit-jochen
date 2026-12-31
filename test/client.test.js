@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v125'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=125') && swJs.includes('/style.css?v=125'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v126'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=126') && swJs.includes('/style.css?v=126'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -2288,6 +2288,23 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.strictEqual(nctx.seen(), 125, 'Gesehen-Stand wurde nicht gespeichert');
   assert.strictEqual(nctx.unseenFlag(nctx.seen(), 125), false, 'Nach dem Öffnen: Punkt aus');
   assert.strictEqual(nctx.auto(nctx.seen(), 125, '2026-12-31'), false, 'Nach dem Öffnen: kein Aufpoppen mehr');
+  // v126 (Dennis): KEIN eigener UPDATE_NOTES-Eintrag – die Version
+  // korrigiert nur den v124-Text (Tutorial: 3 statt 5 Runden). Die
+  // Tages-Zusammenfassung bleibt dadurch unverändert, und v126 allein
+  // löst weder roten Punkt noch Overlay aus.
+  const notesBlock = appJs.match(/const UPDATE_NOTES = \{([\s\S]*?)\n\};/);
+  assert.ok(notesBlock, 'UPDATE_NOTES-Block gefunden');
+  assert.ok(!/\n\s+126:\s*\{/.test(notesBlock[1]), 'UPDATE_NOTES darf KEINEN Eintrag für 126 haben');
+  days = nctx.groups(126);
+  const v124Item = days[0].items.find(t => t.includes('Neues Sonderkarten-Tutorial'));
+  assert.ok(v124Item && v124Item.includes('über 3 Runden'), 'v124-Text nennt jetzt 3 Runden: ' + v124Item);
+  assert.ok(!days[0].items.some(t => t.includes('über 5 Runden')), 'Alter 5-Runden-Text ist weg');
+  assert.strictEqual(days.length, 1, 'v126-Client: weiterhin ein Tages-Eintrag');
+  assert.strictEqual(JSON.stringify(days[0].versions), '[125,124,123,122,121]',
+    'v126 ohne Eintrag: Tages-Versionen unverändert');
+  assert.strictEqual(days[0].items.length, 6, 'v126 ohne Eintrag: Stichpunkte unverändert');
+  assert.strictEqual(nctx.unseenFlag(125, 126), false, 'v126 allein: KEIN roter Punkt');
+  assert.strictEqual(nctx.auto(125, 126, '2026-12-31'), false, 'v126 allein: KEIN Aufpoppen');
   console.log('OK Client: Update-Infos – Tages-Zusammenfassung (nur jüngster Tag), Overlay nur bei Updates von heute, roter Punkt bis zum Öffnen, Gesehen erst beim Wegklicken');
 }
 {
