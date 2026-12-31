@@ -131,8 +131,10 @@ console.log('OK Zombie: Boot-Aufräumer trennt Geister von echten Tischen');
 
   // --- 4) Erstellen: Wartende eigene Lobby = Wiedereinstieg wie
   // bisher; ein toter Bestandstisch (laufende Phase, seit > 60 Min.
-  // kein Mensch) wird verworfen und frisch erstellt; ein lebendiges
-  // laufendes Spiel blockiert weiter.
+  // kein Mensch) wird verworfen und frisch erstellt; und seit v129
+  // (Dennis) ersetzt die Neuanlage auch ein LEBENDIGES eigenes
+  // laufendes Spiel – kein Blockieren (400) mehr, Neuanlage gewinnt
+  // immer (Solo-Tisch wird gelöscht, bei Mitspielern Ausstieg).
   {
     const prof = id => ({ id, name: 'Spieler ' + id });
     const h = await post('/api/tables', { name: 'Host', profile: prof('p-rejoin-1'),
@@ -159,10 +161,12 @@ console.log('OK Zombie: Boot-Aufräumer trennt Geister von echten Tischen');
     const live = await post('/api/tables', { name: 'Live', profile: prof('p-live-1'),
       playerCount: 4, rounds: 8, mode: 'basis' });
     await post(`/api/tables/${live.tableId}/action`, { token: live.token, type: 'start' });
-    const blocked = await raw('POST', '/api/tables', { name: 'Live', profile: prof('p-live-1'),
+    const replaced = await post('/api/tables', { name: 'Live', profile: prof('p-live-1'),
       playerCount: 4, rounds: 8, mode: 'basis', rejoinLobby: true });
-    assert.strictEqual(blocked.status, 400, 'lebendiges laufendes Spiel blockiert ein zweites Spiel weiter');
-    console.log('OK Zombie: Erstellen – Lobby-Wiedereinstieg ok, toter Tisch verworfen, lebendiges Spiel blockiert');
+    assert.ok(replaced.tableId && replaced.tableId !== live.tableId,
+      'Neuanlage ersetzt das lebendige eigene Spiel (v129) statt zu blockieren');
+    assert.ok(!server._tables.has(live.tableId), 'Ersetztes Solo-Spiel ist gelöscht');
+    console.log('OK Zombie: Erstellen – Lobby-Wiedereinstieg ok, toter Tisch verworfen, Neuanlage ersetzt lebendiges Spiel (v129)');
   }
 
   // --- 5) Laufender Aufräumer: Verwaiste Lobby fliegt raus,

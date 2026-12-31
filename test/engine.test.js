@@ -433,9 +433,9 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(u.leader, 0, 'Umkehr: erster Gaukler hätte gewonnen und spielt aus');
   console.log('OK Bombe mit Fee/Drache und Umkehr');
 }
-{ // Nebel-Pott + Bombe: Riss sprengt den Stich, aber der Pott bleibt
-  // unberührt liegen (Dennis, 31.12.2026) – er wird durch den
-  // Riss-Stich nur nicht vergeben, der nächste Stichgewinner kassiert ihn.
+{ // Nebel-Pott + Bombe: Kommt ein Riss-Stich, VERFLIEGT der liegende
+  // Nebel-Pott (Dennis-Korrektur, 31.12.2026) – er wird nicht
+  // mitgenommen und auch nicht später vergeben.
   const t = scenario(
     [['sonder-nebel','rot-13','blau-05'],['blau-02','sonder-bombe','blau-03'],['gruen-02','rot-02','gruen-03']],
     [[0,'sonder-nebel'],[1,'blau-02'],[2,'gruen-02']]);
@@ -444,15 +444,15 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(t.leader, 1, 'Blau 2 hätte ohne Nebel gewonnen und spielt aus');
   E.playCard(t,1,'sonder-bombe'); E.playCard(t,2,'rot-02'); E.playCard(t,0,'rot-13');
   E.finishTrick(t); E.collectTrick(t, rng(3));
-  assert.strictEqual(t.pot, 1, 'Riss: Pott bleibt unberührt liegen');
+  assert.strictEqual(t.pot, 0, 'Riss: Nebel-Pott verfliegt');
   assert.ok(t.players.every(p => p.tricks === 0), 'Riss: weder Stich noch Pott für jemanden');
   assert.strictEqual(t.leader, 0, 'Rot 13 hätte gewonnen und spielt aus');
   assert.strictEqual(t.current, 0);
   E.playCard(t,0,'blau-05'); E.playCard(t,1,'blau-03'); E.playCard(t,2,'gruen-03');
   E.finishTrick(t); E.collectTrick(t, rng(3));
-  assert.strictEqual(t.players[0].tricks, 2, 'Nächster Stichgewinner (Blau 5) kassiert Stich + liegenden Pott');
-  assert.strictEqual(t.pot, 0, 'Pott danach vergeben');
-  console.log('OK Nebel-Pott + Riss: Pott bleibt liegen, nächster Gewinner kassiert ihn');
+  assert.strictEqual(t.players[0].tricks, 1, 'Nächster Stichgewinner (Blau 5) kassiert nur seinen Stich – der Pott ist verflogen');
+  assert.strictEqual(t.pot, 0, 'Pott bleibt leer');
+  console.log('OK Nebel-Pott + Riss: Pott verfliegt');
 }
 { // Riss-Stich: KEINE Sonderkarten-Effekte (Dennis, 31.12.2026)
   // Klingentänzer: kein Weitergeben nach dem Stich.
@@ -491,14 +491,31 @@ function scenario(hands, plays, trump='rot') {
   E.collectTrick(w, rng(3));
   assert.notStrictEqual(w.phase, 'wolkeChoice', 'Riss-Stich: keine Sturmwirbel-Anpassung');
   assert.ok(w.players.every(p => p.bid === 0), 'Ansagen unverändert');
-  // Bannkreis im Riss-Stich: keine Auslöschung (folgenlos) – der
-  // Weltenfresser bleibt die höchste Karte fürs nächste Ausspielen.
+  // Bannkreis zerstört den Riss (Dennis-Korrektur, 31.12.2026):
+  // Liegt ein Bannkreis im Stich, ist der Riss AUSGELÖSCHT – der
+  // Stich wird normal gewertet, der Bannkreis (3 in Trumpf Rot)
+  // gewinnt gegen den ebenfalls ausgelöschten Weltenfresser, und
+  // es gibt KEINE Riss-Wirkung (kein nichtiger Stich).
   const b = scenario([['sonder-drache'],['sonder-bannkreis'],['sonder-bombe']],
     [[0,'sonder-drache'],[1,'sonder-bannkreis'],[2,'sonder-bombe']], 'rot');
-  assert.strictEqual(b.lastTrick.winner, null, 'Riss: kein Gewinner trotz Bannkreis');
+  assert.strictEqual(b.lastTrick.winner, 1, 'Bannkreis löscht Riss + Weltenfresser aus und gewinnt den Stich normal');
+  assert.notStrictEqual(b.lastTrick.reason, 'bombe', 'Ausgelöschter Riss macht den Stich nicht nichtig');
   E.collectTrick(b, rng(3));
-  assert.strictEqual(b.leader, 0, 'Weltenfresser hätte ohne Riss gewonnen – Bannkreis löscht im Riss-Stich nicht aus');
-  console.log('OK Riss-Stich: keine Sonderkarten-Effekte (Klingentänzer/Dieb/Farbwechsel/Sturmwirbel/Bannkreis)');
+  assert.strictEqual(b.leader, 1, 'Bannkreis-Spieler spielt als Nächster aus');
+  assert.strictEqual(b.players[1].tricks, 1, 'Bannkreis-Spieler bekommt den Stich gutgeschrieben');
+  // Umgekehrte Reihenfolge: Riss zuerst, Bannkreis danach löscht
+  // ihn ebenfalls aus – Ansage nennt den Riss als zerstört.
+  const b2 = scenario([['sonder-bombe'],['sonder-bannkreis'],['blau-13']],
+    [[0,'sonder-bombe'],[1,'sonder-bannkreis'],[2,'blau-13']], 'rot');
+  assert.ok(b2.events.some(ev => /zerstört: Riss/.test(ev.text)), 'Bannkreis-Ansage nennt den Riss als zerstört');
+  assert.strictEqual(b2.lastTrick.winner, 1, 'Bannkreis (3 in Trumpf) schlägt Blau 13, Riss ausgelöscht');
+  // Riss in einen schon liegenden Bannkreis gespielt: Ansage sagt
+  // die Auslöschung, der Stich wird normal gewertet.
+  const b3 = scenario([['sonder-bannkreis'],['sonder-bombe'],['blau-13']],
+    [[0,'sonder-bannkreis'],[1,'sonder-bombe'],[2,'blau-13']], 'rot');
+  assert.ok(b3.events.some(ev => /Bannkreis löscht ihn aus/.test(ev.text)), 'Riss-Ansage: vom Bannkreis ausgelöscht');
+  assert.strictEqual(b3.lastTrick.winner, 0, 'Bannkreis gewinnt, Riss wirkungslos');
+  console.log('OK Riss-Stich: keine Sonderkarten-Effekte (Klingentänzer/Dieb/Farbwechsel/Sturmwirbel); Bannkreis löscht den Riss aus');
 }
 
 { // Wolke: beim Spielen nur Farbe ansagen, Gewinner muss Vorhersage ändern
@@ -707,8 +724,10 @@ function scenario(hands, plays, trump='rot') {
     t.trick=trick; t.playedCards=trick.map(x=>x.cardId);
     return t;
   }
+  // (Der Stichführer hat hier schon einen Stich – nur dann saugt der
+  // Bluttrinker überhaupt ab, Dennis-Regel 31.12.2026.)
   let bt = playScen([['blau-02'],['blau-03'],['sonder-bluttrinker','blau-04']],
-    [{seat:0,cardId:'rot-13'},{seat:1,cardId:'gruen-13'}], [1,1,1], [0,0,0], 'gruen', { difficulty:'bannkreis' });
+    [{seat:0,cardId:'rot-13'},{seat:1,cardId:'gruen-13'}], [1,1,1], [0,1,0], 'gruen', { difficulty:'bannkreis' });
   assert.strictEqual(E.botPlay(bt, 2, rng(1), 'bannkreis').cardId, 'sonder-bluttrinker', 'Bluttrinker saugt Stich ab statt wertlos abzuwerfen');
   // Großmagier: Magier schlägt den Weltenfresser – Meister nutzt das, wenn der
   // Stich gebraucht wird (normal wäre der Magier hier verschwendet).
@@ -974,17 +993,33 @@ function scenario(hands, plays, trump='rot') {
   E.finishTrick(fl);
   assert.strictEqual(fl.lastTrick.winner,2,'Fluchweberin: niedrigste Zahl (2) gewinnt');
 
-  // Bluttrinker: 8 Trumpf, saugt Gewinner einen Stich ab
+  // Bluttrinker: 8 Trumpf, saugt Gewinner einen Stich ab – aber nur,
+  // wenn der Gewinner VORHER schon einen Stich hatte (Dennis-Regel,
+  // 31.12.2026). Fall 1: Gewinner hatte schon einen Stich → Absaugen.
   const bl = E.createTable({playerCount:3, mode:'custom', specials:['bluttrinker'], hostToken:'h'});
   bl.phase='playing'; bl.round=2; bl.trump='rot'; bl.leader=0; bl.current=0;
-  bl.players.forEach((p,i)=>{p.claimed=true;p.bid=0;p.tricks=[0,0,1][i];
+  bl.players.forEach((p,i)=>{p.claimed=true;p.bid=0;p.tricks=[1,0,0][i];
     p.hand=[['rot-13','blau-02'],['sonder-bluttrinker','blau-03'],['rot-02','blau-04']][i];});
   E.playCard(bl,0,'rot-13'); E.playCard(bl,1,'sonder-bluttrinker'); E.playCard(bl,2,'rot-02');
   E.finishTrick(bl);
   assert.strictEqual(bl.lastTrick.winner,0,'Rot 13 gewinnt Stich');
   E.collectTrick(bl, rng(2));
-  assert.strictEqual(bl.players[0].tricks,0,'Bluttrinker saugt den Stich ab');
+  assert.strictEqual(bl.players[0].tricks,1,'Bluttrinker saugt einen Stich ab (1 alter + 1 neuer − 1)');
   assert.strictEqual(bl.players[1].tricks,1,'Bluttrinker-Spieler bekommt den Stich');
+  // Fall 2: Der gewonnene Stich ist der ERSTE des Gewinners → der
+  // Bluttrinker saugt nichts ab, keine Absaug-Ansage.
+  const bl2 = E.createTable({playerCount:3, mode:'custom', specials:['bluttrinker'], hostToken:'h'});
+  bl2.phase='playing'; bl2.round=2; bl2.trump='rot'; bl2.leader=0; bl2.current=0;
+  bl2.players.forEach((p,i)=>{p.claimed=true;p.bid=0;p.tricks=[0,0,1][i];
+    p.hand=[['rot-13','blau-02'],['sonder-bluttrinker','blau-03'],['rot-02','blau-04']][i];});
+  E.playCard(bl2,0,'rot-13'); E.playCard(bl2,1,'sonder-bluttrinker'); E.playCard(bl2,2,'rot-02');
+  E.finishTrick(bl2);
+  assert.strictEqual(bl2.lastTrick.winner,0,'Rot 13 gewinnt auch hier');
+  const evBefore = bl2.events.length;
+  E.collectTrick(bl2, rng(2));
+  assert.strictEqual(bl2.players[0].tricks,1,'Erster Stich des Gewinners bleibt – kein Absaugen');
+  assert.strictEqual(bl2.players[1].tricks,0,'Bluttrinker-Spieler bekommt nichts');
+  assert.ok(!bl2.events.slice(evBefore).some(ev => /saugt .* einen Stich ab/.test(ev.text)), 'Keine Absaug-Ansage beim ersten Stich');
 
   // Bots kommen mit Turnier + beiden Toggles + neuen Sonderkarten klar
   const all = E.createTable({playerCount:4, rounds:'turnier', einfarbig:true, grossmagier:true,
@@ -1629,6 +1664,31 @@ function scenario(hands, plays, trump='rot') {
   assert.notStrictEqual(t.hostSeat, hostBefore, 'Führung bleibt beim Aussteiger');
   assert.strictEqual(E.leaveTable(t, hostBefore), false, 'Bot-Platz kann nicht „verlassen“ werden');
   console.log('OK Verlassen + Host-Nachfolge nach Beitrittsreihenfolge (Lobby frei, Spiel: Bot)');
+}
+
+{ // Verlassen mit Wiedereinstieg (v129, „Wer geht, wird ersetzt“):
+  // leaveTable mit { away: true } in einer laufenden Partie – der
+  // Bot spielt den Platz weiter, aber Zugang + Profil-ID bleiben
+  // als Away-Vermerk erhalten (Server-Reclaim übernimmt ihn zurück).
+  const t = E.createTable({ playerCount: 3, hostName: 'Morrigan', hostToken: 'h1',
+    profile: { id: 'p-m', name: 'Morrigan' } });
+  E.startGame(t);
+  const p0 = t.players[0];
+  const tokBefore = p0.token;
+  assert.strictEqual(E.leaveTable(t, 0, { away: true }), true);
+  assert.strictEqual(p0.isBot, true, 'Away-Platz wird vom Bot gespielt');
+  assert.strictEqual(p0.away, true, 'Away-Vermerk fehlt');
+  assert.strictEqual(p0.awayProfileId, 'p-m', 'Away-Profil-ID fehlt');
+  assert.strictEqual(p0.profileId, null, 'Away-Platz trägt keine aktive Profil-ID (keine Wertung)');
+  assert.strictEqual(p0.token, tokBefore, 'Away-Zugang muss für den Wiedereinstieg gültig bleiben');
+  // Ohne away (Standard) bleibt alles wie bisher: Zugang tot.
+  const t2 = E.createTable({ playerCount: 3, hostName: 'Vargrim', hostToken: 'h2',
+    profile: { id: 'p-v', name: 'Vargrim' } });
+  E.startGame(t2);
+  E.leaveTable(t2, 0);
+  assert.strictEqual(t2.players[0].away, false, 'Standard-Verlassen darf keinen Away-Vermerk setzen');
+  assert.strictEqual(t2.players[0].token, null, 'Standard-Verlassen legt den Zugang tot');
+  console.log('OK Verlassen mit Wiedereinstieg: Away-Vermerk + Zugang bleibt, Standard unverändert');
 }
 
 // Lobby-Einstellungen nachträglich ändern (Dennis): Der Gastgeber geht

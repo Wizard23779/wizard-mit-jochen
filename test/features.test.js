@@ -120,6 +120,53 @@ assert.strictEqual(dailyHands('x').rounds, 8);
     assert.strictEqual(R.dailyStatus(s2,'2026-12-28','p1').score, 70, 'Verfallenes Spiel hat das Tages-Ergebnis verändert');
     console.log('features.test.js Tages-Challenge: eine pro Tag, Vortag verfällt OK');
   }
+  // Wochen-Challenge (v129): Alle 7 Tages-Challenges einer Woche
+  // (Mo–So) schalten die Wochen-Belohnung frei (Kartenrücken +
+  // Titel, dauerhaft), Wochen-Punkte = Summe der Tages-Bestwerte,
+  // Rotation deterministisch.
+  {
+    assert.strictEqual(R.berlinWeekKey('2026-12-28'), '2026-12-28', 'Montag bleibt Montag');
+    assert.strictEqual(R.berlinWeekKey('2027-01-03'), '2026-12-28', 'Sonntag gehört zur selben Woche');
+    assert.strictEqual(R.berlinWeekKey('2027-01-04'), '2027-01-04', 'Nächster Montag = neue Woche');
+    const r0 = R.weeklyRewardFor('2026-12-28'), r1 = R.weeklyRewardFor('2027-01-04'),
+      r2 = R.weeklyRewardFor('2027-01-11'), r3 = R.weeklyRewardFor('2027-01-18');
+    assert.ok(r0.key !== r1.key && r1.key !== r2.key && r0.key !== r2.key, 'Rotation: 3 verschiedene Wochen-Belohnungen');
+    assert.strictEqual(r3.key, r0.key, 'Rotation wiederholt sich nach 3 Wochen');
+    const s3 = R.emptyStore();
+    R.upsertProfile(s3, { id:'p1', name:'Dennis' });
+    const days = ['2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01','2027-01-02','2027-01-03'];
+    let lastAward = null;
+    days.forEach((day, i) => {
+      const td = E.createTable({ daily:true, dailyDate:day, seed:'s', profile:{id:'p1',name:'Dennis'} });
+      E.startGame(td); td.phase='gameEnd'; td.players[0].score = 100 + i * 10;
+      lastAward = R.recordGame(s3, td, day);
+      assert.ok(lastAward && lastAward.dailyAward, 'Tages-Abschluss muss gewertet werden: ' + day);
+      if (i < 6) assert.ok(!lastAward.dailyAward.awards[0].weeklyUnlock, 'Vor Tag 7 keine Wochen-Freischaltung');
+    });
+    const unlock = lastAward.dailyAward.awards[0].weeklyUnlock;
+    assert.ok(unlock, 'Am 7. Tag muss die Wochen-Belohnung freischalten');
+    assert.strictEqual(unlock.key, r0.key, 'Freischaltung = Belohnung dieser Woche');
+    assert.deepStrictEqual(s3.players.p1.weeklyUnlocks, [r0.key], 'weeklyUnlocks im Profil');
+    const weekEntry = s3.weekly['2026-12-28'].p1;
+    assert.strictEqual(Object.keys(weekEntry.days).length, 7, '7 Tage in der Wochen-Wertung');
+    assert.strictEqual(weekEntry.points, 100+110+120+130+140+150+160, 'Wochen-Punkte = Summe der Tages-Bestwerte');
+    // Rücken + Titel sind im Profil verfügbar (dauerhaft).
+    const ach3 = R.achievementsFor(s3, 'p1');
+    assert.ok(ach3.unlockedCardBacks.includes(r0.back), 'Wochen-Rücken freigeschaltet');
+    assert.ok(ach3.unlockedTitles.includes(r0.title), 'Wochen-Titel freigeschaltet');
+    assert.ok(ach3.titles.find(x => x.title === r0.title && x.unlocked), 'Wochen-Titel in der Titel-Liste als freigeschaltet');
+    // Freischaltung erscheint einmalig als „neu“ und lässt sich abhaken.
+    assert.ok(R.newUnlocksFor(s3, 'p1').some(u => u.id === 'weekly:' + r0.key), 'Wochen-Freischaltung als neu gemeldet');
+    R.markUnlocksSeen(s3, 'p1', ['weekly:' + r0.key]);
+    assert.ok(!R.newUnlocksFor(s3, 'p1').some(u => u.id === 'weekly:' + r0.key), 'Wochen-Freischaltung nach Abhaken nicht mehr neu');
+    // Wochen-Status: Struktur + laufende Woche (deterministisch aus
+    // dem heutigen Berlin-Datum abgeleitet).
+    const ws = R.weeklyStatus(s3, 'p1');
+    assert.strictEqual(ws.weekKey, R.berlinWeekKey(R.berlinDateKey()), 'weeklyStatus nutzt die laufende Woche');
+    assert.ok(R.WEEKLY_REWARDS.some(r => r.key === ws.reward.key), 'weeklyStatus liefert eine gültige Belohnung');
+    assert.ok(Array.isArray(ws.list), 'weeklyStatus liefert eine Liste');
+    console.log('features.test.js Wochen-Challenge: 7 Tage → Rücken + Titel, Punkte, Rotation OK');
+  }
   // Freischalt-Overlays: Neue Erfolge sind genau einmal „neu“ – nach
   // dem Als-gesehen-Markieren (serverseitig im Profil) kommen sie
   // nicht wieder, auch nicht über achievementsFor.

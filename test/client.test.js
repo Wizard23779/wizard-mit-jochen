@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v128'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=128') && swJs.includes('/style.css?v=128'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v129'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=129') && swJs.includes('/style.css?v=129'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -478,6 +478,40 @@ for (const marker of ['.cardback-grid{display:grid;grid-template-columns:repeat(
   '.cardback-btn span{display:block', 'overflow-wrap:anywhere', 'min-width:0;overflow:hidden'])
   assert.ok(css.includes(marker) || appJs.includes(marker), `Kartenrücken-Anzeige-Marker fehlt: ${marker}`);
 console.log('OK Client: Neue Kartenrücken-Motive, alte ersetzt, Label-Anzeige repariert');
+// Wochen-Challenge-Rücken (v129): drei neue Rücken (Mondphasen,
+// Sternenrunen, Drachenauge) mit eigenen IDs/Dateien, in der
+// Client-Liste, im SW-Cache und als echte Bilddateien vorhanden.
+for (const marker of ["'mondphasen','Mondphasen','/cards/rueck-mondphasen.webp'",
+  "'sternenrunen','Sternenrunen','/cards/rueck-sternenrunen.webp'",
+  "'drachenauge','Drachenauge','/cards/rueck-drachenauge.webp'",
+  "'Mondwächter','Sternenläufer','Drachenhüter'"])
+  assert.ok(appJs.includes(marker), `Wochen-Rücken-Marker fehlt: ${marker}`);
+for (const f of ['rueck-mondphasen.webp','rueck-sternenrunen.webp','rueck-drachenauge.webp']) {
+  const st = fs.statSync(path.join(__dirname, '..', 'public', 'cards', f));
+  assert.ok(st.size > 5000, `${f} zu klein: ${st.size}`);
+  assert.ok(swJs.includes('/cards/' + f), `Wochen-Rücken fehlt im SW-Cache: ${f}`);
+}
+console.log('OK Client: Wochen-Challenge-Rücken verdrahtet (Liste, Dateien, SW-Cache)');
+// Hauptmenü v129: Reihenfolge Schnelles Spiel → Spiel erstellen →
+// Spiel beitreten, alle drei mit der flacheren Trio-Klasse im
+// bestehenden Portal-Stil; Quick-Play-Funktion vorhanden.
+{
+  const iQ = appJs.indexOf('id="menu-quick"'), iP = appJs.indexOf('id="menu-play"'), iJ = appJs.indexOf('id="menu-join"');
+  assert.ok(iQ > -1 && iQ < iP && iP < iJ, 'Hauptmenü-Reihenfolge falsch (Schnelles Spiel zuerst)');
+  assert.strictEqual((appJs.match(/portal-play menu-trio/g) || []).length, 3, 'Alle drei Hauptknöpfe brauchen die Trio-Klasse');
+  assert.ok(appJs.includes('async function quickPlay('), 'quickPlay fehlt');
+  assert.ok(appJs.includes("pick(['basis', 'jubilaeum', 'dennis'])"), 'Quick-Play: Zufalls-Pack fehlt');
+  assert.ok(appJs.includes("pick(['lehrling', 'schatten', 'bannkreis', 'erzmagier'])"), 'Quick-Play: Zufalls-Schwierigkeit fehlt');
+  assert.ok(css.includes('.btn.main-btn.primary.menu-trio{padding:12px 14px;font-size:21px}'), 'Trio-CSS (flacher) fehlt');
+  console.log('OK Client: Hauptmenü-Trio mit Schnellem Spiel, flacher, Portal-Stil');
+}
+// Ausgelöschte Sonderkarten (v129): Client unterdrückt Effekt +
+// Sound per destroyedOnEntry, und die Riss-Einsaug-Animation hängt
+// am echten Stich-Ergebnis (reason === 'bombe'), nicht an der
+// bloßen Anwesenheit eines Riss im letzten Stich.
+assert.ok(appJs.includes('function destroyedOnEntry('), 'destroyedOnEntry fehlt');
+assert.ok(appJs.includes("s.lastTrick.reason === 'bombe'"), 'Riss-Einsaug-Animation nicht ans Stich-Ergebnis gebunden');
+console.log('OK Client: Ausgelöschte Sonderkarten ohne Effekt/Sound verdrahtet');
 assert.ok(!appJs.includes('id="menu-scan"'), 'QR-Scanner-Button noch im Hauptmenü');
 console.log('OK Client: Freunde statt QR-Scanner im Hauptmenü');
 
@@ -1539,17 +1573,21 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   console.log('OK Client: Tutorial-Einstieg unter „Spiel starten“ (Setup)');
 }
 
-// Wiedereinstieg direkt in der Setup-Ansicht (Dennis-Bug): Wer aus der
-// Lobby per „← Zurück“ ins Setup geht, sieht dort „Zurück ins Spiel“
-// (+ rotes ✕) und landet per „Spiel erstellen“ wieder in seiner
-// wartenden Lobby – keine rote Sackgasse mehr, kein Umweg übers
-// Hauptmenü.
+// Einrichten-Ansicht OHNE Wiedereinstieg-Leiste (Dennis, v129): Die
+// „↩ Zurück ins Spiel“-Leiste steht NUR noch im Hauptmenü – wer ein
+// neues Spiel einrichten will, wird dort nicht mehr von seinem alten
+// Spiel begrüßt. Der Setup-Ablauf selbst bleibt verdrahtet: Die
+// Ansicht prüft weiter das gespeicherte eigene Spiel (checkSavedTable
+// läuft auch ohne Anzeige-Elemente), damit der Hook (savedTableHook)
+// den „Änderungen übernehmen“-Weg für eine bestehende eigene Lobby
+// verdrahten kann, und die Erstellanfrage meldet den Wiedereinstieg-
+// Kontext (rejoinLobby) für die wartende Lobby.
 {
   const setupAt = appJs.indexOf('function setupMenu()');
   const setupEnd = appJs.indexOf('async function checkSavedTable()', setupAt);
   const setupSrc = appJs.slice(setupAt, setupEnd);
   for (const marker of ['id="rejoin-row"', 'id="rejoin"', 'id="rejoin-leave"', 'id="rejoin-hint"'])
-    assert.ok(setupSrc.includes(marker), `Rejoin-Element fehlt im Setup: ${marker}`);
+    assert.ok(!setupSrc.includes(marker), `Rejoin-Element darf im Setup nicht mehr stehen: ${marker}`);
   assert.ok(setupSrc.includes('checkSavedTable();'),
     'Setup-Ansicht prüft das gespeicherte eigene Spiel nicht (checkSavedTable)');
   assert.ok(setupSrc.includes('rejoinLobby: true'),
@@ -1558,30 +1596,26 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
     'Setup behandelt die wartende Lobby (existing) nicht');
   assert.ok(setupSrc.includes('savedSeats().find(c => c.tableId === d.tableId)'),
     'Setup sucht den gespeicherten Platz-Token für die wartende Lobby nicht');
-  console.log('OK Client: Wiedereinstieg „Zurück ins Spiel“ direkt in der Setup-Ansicht');
+  console.log('OK Client: Einrichten-Ansicht ohne Rejoin-Leiste, Lobby-Übernahme weiter verdrahtet');
 }
 
 // „Zurück ins Spiel“ als eigene, frei stehende Leiste ÜBER dem
-// Einstellungs-Panel (Dennis): Im Setup steht die Zeile außerhalb/
-// oberhalb des Panels, im Hauptmenü trägt sie dieselbe Leisten-
-// Klasse (konsistent). Dazu: Start-Countdown-Anzeige in der Lobby.
+// Panel gibt es nur noch im Hauptmenü (v129); im Setup ist sie weg.
+// Dazu: Start-Countdown-Anzeige in der Lobby.
 {
-  const barAt = appJs.indexOf('function setupMenu()');
-  const barEnd = appJs.indexOf('async function checkSavedTable()', barAt);
-  const barSrc = appJs.slice(barAt, barEnd);
-  assert.ok(barSrc.indexOf('id="rejoin-row"') > -1
-    && barSrc.indexOf('id="rejoin-row"') < barSrc.indexOf('class="panel menu-panel"'),
-    'Rejoin-Zeile steht im Setup nicht ÜBER dem Panel');
-  assert.ok(barSrc.includes('rejoin-row rejoin-bar'), 'Rejoin-Zeile im Setup ohne Leisten-Klasse');
-  assert.strictEqual((appJs.match(/rejoin-row rejoin-bar/g) || []).length, 2,
-    'Leisten-Klasse muss in Setup + Hauptmenü auftauchen (konsistent)');
+  const menuAt = appJs.indexOf('function mainMenu()');
+  const menuEnd = appJs.indexOf('function setupMenu()', menuAt);
+  const menuSrc = appJs.slice(menuAt, menuEnd);
+  assert.ok(menuSrc.includes('rejoin-row rejoin-bar'), 'Rejoin-Leiste fehlt im Hauptmenü');
+  assert.strictEqual((appJs.match(/rejoin-row rejoin-bar/g) || []).length, 1,
+    'Leisten-Klasse darf nur noch im Hauptmenü auftauchen');
   const cssBar = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
   assert.ok(cssBar.includes('.rejoin-bar{'), 'Leisten-CSS (.rejoin-bar) fehlt');
   assert.ok(cssBar.includes('.start-countdown{'), 'Countdown-CSS (.start-countdown) fehlt');
   assert.ok(appJs.includes('id="start-countdown"') && appJs.includes('Spiel startet in'),
     'Start-Countdown-Anzeige in der Lobby fehlt');
   assert.ok(appJs.includes('state.startCountdown'), 'Lobby liest den Server-Countdown nicht');
-  console.log('OK Client: „Zurück ins Spiel“ als eigene Leiste über dem Panel + Countdown-Anzeige');
+  console.log('OK Client: „Zurück ins Spiel“-Leiste nur im Hauptmenü + Countdown-Anzeige');
 }
 
 // Stich-Aufpopp-Fix (Dennis): Nach der Riss-Einzieh-Animation
@@ -1920,7 +1954,7 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
     'function dmBadgeFor() { return ""; }',
     grabFn('displayName'), grabFn('softHyphenHtml'), grabFn('nameWordParts'),
     grabFn('nameSyllableParts'), grabFn('nameSpanHtml'), grabFn('friendButtons'),
-    grabFn('friendRequestsHtml'), grabFn('socialFriendRow'),
+    grabFn('friendRequestsHtml'), grabFn('socialFriendRow'), grabFn('statusText'),
     '; this.friendButtons = friendButtons; this.friendRequestsHtml = friendRequestsHtml;',
     'this.socialFriendRow = socialFriendRow; this.nameSpanHtml = nameSpanHtml;'
   ].join('\n'), ctx);
@@ -2329,6 +2363,24 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.strictEqual(days[0].items.length, 7, 'v128 ohne Eintrag: Stichpunkte unverändert');
   assert.strictEqual(nctx.unseenFlag(127, 128), false, 'v128 allein: KEIN roter Punkt');
   assert.strictEqual(nctx.auto(127, 128, '2026-12-31'), false, 'v128 allein: KEIN Aufpoppen');
+  // v129 (Dennis): Sammelpaket mit genau den sieben freigegebenen
+  // Stichpunkten. Die Riss-/Nebel-Korrektur wird auch hier NICHT
+  // erwähnt, und nirgends steht „echte Spieler“ (immer nur „Spieler“).
+  assert.ok(appJs.includes("  129: { date: '2026-12-31'"), 'UPDATE_NOTES: Eintrag 129 fehlt');
+  assert.ok(!notesBlock[1].includes('echte Spieler'), 'Update-Infos: „echte Spieler“ ist verboten (nur „Spieler“)');
+  days = nctx.groups(129);
+  assert.strictEqual(JSON.stringify(days[0].versions), '[129,127,125,124,123,122,121]',
+    'v129-Client: Tages-Versionen inkl. 129');
+  assert.strictEqual(days[0].items.length, 14, 'v129 bringt genau sieben neue Stichpunkte');
+  assert.strictEqual(days[0].items[0], 'Neu: „Schnelles Spiel“ im Hauptmenü – ein Tipp und die Partie startet mit zufälligen Einstellungen.', 'v129 Punkt 1 (Schnelles Spiel)');
+  assert.strictEqual(days[0].items[1], 'Neu: Wochen-Challenge – schaffst du alle 7 Tages-Challenges einer Woche, schaltest du einen exklusiven Kartenrücken und einen Titel frei. Was diese Woche zu holen ist, steht bei der Tages-Challenge – dazu gibt es eine Wochen-Rangliste.', 'v129 Punkt 2 (Wochen-Challenge)');
+  assert.strictEqual(days[0].items[2], 'Rangliste neu sortiert: alle Spieler mit Punkten und Liga-Symbol in einer Liste. Die Bot-Statistiken findest du jetzt in deinem Profil.', 'v129 Punkt 3 (Rangliste)');
+  assert.strictEqual(days[0].items[3], 'Neu: Bei Freunden und allen Spielern steht jetzt kurz dabei: „Spiel offen“, „Online“ oder „Im Spiel“.', 'v129 Punkt 4 (Spieler-Status)');
+  assert.strictEqual(days[0].items[4], 'Wer eine laufende Partie verlässt, wird durch einen Bot ersetzt – die Partie läuft für die anderen weiter, und du kannst über „Zurück ins Spiel“ wieder einsteigen.', 'v129 Punkt 5 (Bot-Ersatz)');
+  assert.strictEqual(days[0].items[5], 'Bluttrinker wirkt jetzt nur, wenn der Stich-Gewinner schon einen Stich hat.', 'v129 Punkt 6 (Bluttrinker)');
+  assert.strictEqual(days[0].items[6], 'Fehler behoben: Ausgelöschte Sonderkarten zeigen keine Wirkung mehr.', 'v129 Punkt 7 (Ausgelöschte Karten)');
+  assert.strictEqual(nctx.unseenFlag(128, 129), true, 'v129 ungesehen: roter Punkt an');
+  assert.strictEqual(nctx.auto(128, 129, '2026-12-31'), true, 'v129 von heute: Overlay poppt auf');
   console.log('OK Client: Update-Infos – Tages-Zusammenfassung (nur jüngster Tag), Overlay nur bei Updates von heute, roter Punkt bis zum Öffnen, Gesehen erst beim Wegklicken');
 }
 {

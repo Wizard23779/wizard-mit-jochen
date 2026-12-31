@@ -84,7 +84,10 @@ const PROFILE_TITLES = ['Schattenwanderer','Bannkreis-Novize','Stichjäger','Neb
   'Feuerlauf','Unaufhaltsamer','Schattensturm','Pechvogel','Grabwanderer','Untoter','Schattenkönig',
   'Herr der Schatten','Menschenjäger','Duellmeister','Meisterbrecher','Großmagier-Schreck',
   'Ansage-Orakel','Schicksalsleser','Stammgast','Burgherr'];
-const CARD_BACKS = ['standard','drache','fee','werwolf','bannkreis','phoenix','leviathan','baumriese','riesenadler'];
+const CARD_BACKS = ['standard','drache','fee','werwolf','bannkreis','phoenix','leviathan','baumriese','riesenadler',
+  // Wochen-Challenge-Belohnungen (v129): nur über die Wochen-Challenge
+  // freischaltbar (alle 7 Tages-Challenges einer Woche schaffen).
+  'mondphasen','sternenrunen','drachenauge'];
 const PROFILE_COLORS = ['#e6c877','#e0664f','#7a9cc6','#8fd0a8','#b48ce0','#e8e3d5'];
 function normalizeProfile(profile, fallbackName) {
   const pr = profile && typeof profile === 'object' ? profile : {};
@@ -193,6 +196,7 @@ function blankPlayer(seat) {
     avatar: null, avatarImg: '', title: '', color: '', cardBack: 'standard',
     stats: { exactRounds:0, maxExactBid:0, exactZero:0, bombeLast:false, bannVsDrache:false, feeVsDrache:false, umkehrWin:false, nebelPotWin:false },
     isBot: false, claimed: false, ready: false, token: null, tokens: [],
+    away: false, awayProfileId: null, awayGuest: false,
     hand: [], bid: null, tricks: 0, score: 0, newCardId: null };
 }
 // --- Tages-Challenge: rotierende Varianten (Dennis) ---
@@ -418,17 +422,32 @@ function joinTable(t, name, token, profile) {
 // Aussteiger Gastgeber, rutscht die Führung nach Beitrittsreihenfolge
 // nach vorne: Der am frühesten beigetretene verbliebene Mensch wird
 // neuer Gastgeber (Ersteller geht → Nr. 2 führt, dann Nr. 3, …).
-function leaveTable(t, seat) {
+// Option „away“ (Dennis, v129): Beim freiwilligen Verlassen einer
+// LAUFENDEN Partie bleibt der Platz als Wiedereinstieg erhalten –
+// der Bot spielt ihn weiter, aber Zugang (Token) und Profil-ID
+// bleiben als Away-Vermerk am Platz, damit der Spieler über
+// „Zurück ins Spiel“ wieder einsteigen und seinen Platz vom Bot
+// zurückübernehmen kann (Server-Aktion „reclaim“). Ohne „away“
+// (Kick, Neuanlage ersetzt altes Spiel, endgültiges Aufgeben) wird
+// der Zugang wie bisher tot gelegt.
+function leaveTable(t, seat, opts = {}) {
   const p = t.players[seat];
   if (!p || !p.claimed || p.isBot) return false;
   const wasHost = (t.hostSeat ?? 0) === seat;
   if (t.phase === 'lobby') {
     p.claimed = false; p.isBot = false; p.isGuest = false; p.ready = false;
     p.profileId = null; p.token = null; p.tokens = []; p.joinedSeq = null;
+    p.away = false; p.awayProfileId = null; p.awayGuest = false;
     p.name = `Spieler ${seat + 1}`; p.avatar = null; p.avatarImg = ''; p.title = ''; p.color = ''; p.cardBack = 'standard';
     p.hand = []; p.bid = null; p.tricks = 0; p.score = 0; p.newCardId = null;
+  } else if (opts.away) {
+    p.away = true; p.awayProfileId = p.profileId || null; p.awayGuest = !!p.isGuest;
+    p.isBot = true; p.profileId = null; p.isGuest = false;
+    // Token bleibt gültig: darüber findet der Client seinen Platz
+    // für den Wiedereinstieg wieder (seatOf) und kann „reclaim“en.
   } else {
     p.isBot = true; p.profileId = null; p.isGuest = false;
+    p.away = false; p.awayProfileId = null; p.awayGuest = false;
     p.token = null; p.tokens = [];
   }
   if (wasHost) {
@@ -753,12 +772,13 @@ function farbTrumpForTrick(baseTrump, plays, prevTrump) {
 function playStrength(t, play, idx) {
   const c = CARDS[play.cardId];
   const bann = t.trick.some(p => CARDS[p.cardId].special === 'bannkreis');
-  const riss = t.trick.some(p => CARDS[p.cardId].special === 'bombe');
   // Bannkreis löscht ALLE anderen Sonderkarten aus – auch den
-  // Farbwechsel, keine Ausnahme (Dennis-Regel, 31.12.2026). Liegt
-  // aber ein Riss im Stich, ist die Auslöschung unterdrückt: Im
-  // Riss-Stich gelten keine Sonderkarten-Effekte (Dennis, 31.12.2026).
-  const destroyed = bann && !riss && c.special !== 'bannkreis' &&
+  // Farbwechsel, keine Ausnahme (Dennis-Regel, 31.12.2026). Und er
+  // löscht auch den RISS aus (Dennis, 31.12.2026): Ein Riss im
+  // Bannkreis-Stich ist wirkungslos, der Stich wird normal gewertet.
+  // Nur OHNE Bannkreis gilt: Im Riss-Stich sind alle anderen
+  // Sonderkarten-Effekte erstickt (Dennis, 31.12.2026).
+  const destroyed = bann && c.special !== 'bannkreis' &&
     (c.kind === 'special' || c.kind === 'zauberer' || (c.special==='gestaltenwandler'));
   if (destroyed) return -50 - idx;
   if (c.kind === 'zauberer' || (c.special==='gestaltenwandler' && play.choice==='zauberer')) return (t.grossmagier ? 1100 : 900) - idx; // Großmagier schlägt Drache
@@ -822,12 +842,13 @@ function winningPlay(t, plays, rissStich = false) {
 function trickResult(t) {
   const bann = t.trick.some(p => CARDS[p.cardId].special === 'bannkreis');
   const has = s => t.trick.some(p => CARDS[p.cardId].special === s);
-  if (has('bombe')) {
-    // Riss: Niemand bekommt den Stich – auch nicht, wenn ein Bannkreis
-    // mit im Stich liegt (der Riss erstickt dessen Auslöschung wie
-    // alle anderen Sonderkarten-Effekte). Der ohne Bombe/Nebel höchste
-    // Spieler (inkl. Umkehr/Fee-gegen-Drache/Magier/Trumpf) spielt
-    // als Nächster aus.
+  if (has('bombe') && !bann) {
+    // Riss: Niemand bekommt den Stich. Ausnahme Bannkreis: Liegt ein
+    // Bannkreis im Stich, ist der Riss von ihm AUSGELÖSCHT (Dennis,
+    // 31.12.2026) – dann läuft die normale Wertung unten, der Riss
+    // zählt wie jede ausgelöschte Sonderkarte nichts. Der ohne
+    // Bombe/Nebel höchste Spieler (inkl. Umkehr/Fee-gegen-
+    // Drache/Magier/Trumpf) spielt als Nächster aus.
     const wb = winningPlay(t, t.trick.filter(p => !['bombe','nebel'].includes(CARDS[p.cardId].special)), true);
     // Nur Bombe/Nebel im (Teil-)Stich: Bombe-Spieler bleibt Ausspieler.
     if (!wb.play) { const bp = t.trick.find(p => CARDS[p.cardId].special==='bombe'); return { winner:null, reason:'bombe', leader: bp.seat, cardId: bp.cardId }; }
@@ -879,6 +900,10 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
   // Erklär-Pause aus (siehe tutInfoPause) – vermerkt wird sie sofort.
   const tutPause = !!(t.tutorialSpecial && c.kind === 'special');
   if (tutPause) tutSpecMarkPlayed(t, c.special);
+  // Liegt schon ein Bannkreis im Stich, ist die gerade gespielte
+  // Sonderkarte ausgelöscht (Dennis, 31.12.2026): Ihre Wirkungs-
+  // Ansagen werden durch den Auslösch-Hinweis ersetzt.
+  const bannDown = t.trick.some(x => x.cardId !== cardId && CARDS[x.cardId].special === 'bannkreis');
   // Sofort-Effekte / Ansagen
   if (c.special === 'farbwechsel') {
     // Bannkreis-Regel (Dennis, 31.12.2026): Liegt schon ein Bannkreis
@@ -912,25 +937,36 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
       : `Bannkreis! ${p.name} spielt die ${trumpValueText(t, 3)}.`, cardId, false, 5400, ACTION_DELAY);
   }
   else if (c.special === 'bombe') {
-    // Der Riss erstickt auch einen schon gespielten Farbwechsel
-    // dieses Stichs: Dessen Trumpfwechsel wird zurückgenommen
-    // (Trumpf wie davor – wie beim Bannkreis).
-    if (t.farbTrumpBefore && t.trick.some(x => CARDS[x.cardId].special === 'farbwechsel')) {
-      t.trump = t.farbTrumpBefore.trump; t.trumpViaFarbwechsel = t.farbTrumpBefore.via;
+    if (t.trick.some(x => x.cardId !== cardId && CARDS[x.cardId].special === 'bannkreis')) {
+      // Bannkreis liegt schon: Er löscht den Riss aus (Dennis,
+      // 31.12.2026) – keine Wirkung, keine Riss-Ansage, der Stich
+      // wird normal gewertet.
+      emit(t, `Riss! ${p.name} spielt den Riss – der Bannkreis löscht ihn aus.`, cardId, false, 5400, ACTION_DELAY);
+    } else {
+      // Der Riss erstickt auch einen schon gespielten Farbwechsel
+      // dieses Stichs: Dessen Trumpfwechsel wird zurückgenommen
+      // (Trumpf wie davor – wie beim Bannkreis).
+      if (t.farbTrumpBefore && t.trick.some(x => CARDS[x.cardId].special === 'farbwechsel')) {
+        t.trump = t.farbTrumpBefore.trump; t.trumpViaFarbwechsel = t.farbTrumpBefore.via;
+      }
+      emit(t, `Riss! ${p.name} reißt den Stich ins Nichts.`, cardId, false, 5400, ACTION_DELAY);
     }
-    emit(t, `Riss! ${p.name} reißt den Stich ins Nichts.`, cardId, false, 5400, ACTION_DELAY);
   }
-  else if (c.special === 'nebel') emit(t, `Nebel! Der Stich bleibt liegen.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'umkehr') emit(t, `Umkehr! Erster Gaukler sticht alles.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'nebel') emit(t, bannDown ? `Nebel! ${p.name} spielt den Nebel – der Bannkreis löscht ihn aus.` : `Nebel! Der Stich bleibt liegen.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'umkehr') emit(t, bannDown ? `Umkehr! ${p.name} spielt die Umkehr – der Bannkreis löscht sie aus.` : `Umkehr! Erster Gaukler sticht alles.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'gestaltenwandler') emit(t, `Doppelgänger! ${p.name} spielt ihn als ${choice==='zauberer'?'Magier':'Gaukler'}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'jongleur') emit(t, `Klingentänzer! ${p.name} spielt 7½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'wolke') emit(t, `Sturmwirbel! ${p.name} spielt 9½ in ${SUIT_LABEL[choice]}.`, cardId, false, 5400, ACTION_DELAY);
-  else if (c.special === 'fluchweberin') emit(t, `Fluchweberin! Niedrigste Zahlenkarte gewinnt.`, cardId, false, 5400, ACTION_DELAY);
+  else if (c.special === 'fluchweberin') emit(t, bannDown ? `Fluchweberin! ${p.name} spielt die Fluchweberin – der Bannkreis löscht sie aus.` : `Fluchweberin! Niedrigste Zahlenkarte gewinnt.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'bluttrinker') emit(t, `Bluttrinker! ${p.name} spielt die ${trumpValueText(t, 8)}.`, cardId, false, 5400, ACTION_DELAY);
   else if (c.special === 'dieb') {
     const canSwap = p.hand.length > 0 && t.players.some(x => x.seat !== seat && x.hand.length > 0);
+    // Bannkreis liegt schon: Der Dieb ist ausgelöscht – kein Tausch,
+    // keine Wirkung (Dennis, 31.12.2026).
+    if (t.trick.some(x => CARDS[x.cardId].special === 'bannkreis'))
+      emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – der Bannkreis löscht ihn aus, kein Tausch.`, cardId, false, 5400, ACTION_DELAY);
     // Riss im Stich: keine Sonderkarten-Effekte – auch kein Tausch.
-    if (t.trick.some(x => CARDS[x.cardId].special === 'bombe'))
+    else if (t.trick.some(x => CARDS[x.cardId].special === 'bombe'))
       emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – der Riss erstickt den Tausch.`, cardId, false, 5400, ACTION_DELAY);
     else if (!canSwap) emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – niemand zum Tauschen da.`, cardId, false, 5400, ACTION_DELAY);
     else {
@@ -1031,9 +1067,14 @@ function collectTrick(t, rng) {
   // Nebel, entscheidet sich das erst beim Pott-Gewinner; Bombe = keiner.
   let wolkeDue = false;
   if (res.winner !== null) {
+    // Bluttrinker-Regel (Dennis, 31.12.2026): Absaugen geht nur,
+    // wenn der Gewinner VOR diesem Stich schon mindestens einen
+    // Stich hatte – ist der gewonnene Stich sein erster, passiert
+    // nichts. Darum den Stand VOR dem Gutschreiben festhalten.
+    const winnerHadTrick = t.players[res.winner].tricks > 0;
     t.players[res.winner].tricks += 1 + t.pot; t.pot = 0; t.leader = res.winner;
     const blut = t.trick.find(p=>CARDS[p.cardId].special==='bluttrinker');
-    if (blut && !bann && blut.seat !== res.winner && t.players[res.winner].tricks > 0) {
+    if (blut && !bann && blut.seat !== res.winner && winnerHadTrick) {
       // Bluttrinker saugt einen Stich vom Gewinner ab.
       t.players[res.winner].tricks -= 1;
       t.players[blut.seat].tricks += 1;
@@ -1042,7 +1083,10 @@ function collectTrick(t, rng) {
     wolkeDue = (wolke && !bann) || t.potWolke; t.potWolke = false;
   }
   else if (res.reason === 'nebel') { t.pot += 1; if (wolke && !bann) t.potWolke = true; t.leader = res.leader ?? t.leader; } // höchster Spieler ohne Nebel spielt aus
-  else { t.leader = res.leader ?? t.leader; } // Riss: höchster Spieler ohne Riss spielt aus. Ein schon liegender Nebel-Pott bleibt unberührt liegen – er wird durch diesen Stich nur nicht vergeben (Dennis, 31.12.2026).
+  else { // Riss: höchster Spieler ohne Riss spielt aus. Ein schon
+    // liegender Nebel-Pott VERFLIEGT dabei (Dennis, 31.12.2026) –
+    // er wird nicht mitgenommen und nicht später vergeben.
+    t.pot = 0; t.potWolke = false; t.leader = res.leader ?? t.leader; }
   t.trick = []; t.pending = null; t.farbTrumpBefore = null;
   const cardsLeft = t.players.some(p=>p.hand.length>0);
   if (wolkeDue) {
@@ -1673,9 +1717,10 @@ function simResolveTrick(st, rng) {
   let wolkeDue = false, winnerSeat = null;
   if (res.winner !== null) {
     const w = st.players[res.winner];
+    const winnerHadTrick = w.tricks > 0; // Bluttrinker-Regel wie im echten Spiel (Dennis, 31.12.2026)
     w.tricks += 1 + st.pot; st.pot = 0; winnerSeat = res.winner;
     const blut = st.trick.find(x=>CARDS[x.cardId].special==='bluttrinker');
-    if (blut && !bann && blut.seat !== res.winner && w.tricks > 0) {
+    if (blut && !bann && blut.seat !== res.winner && winnerHadTrick) {
       w.tricks -= 1; st.players[blut.seat].tricks += 1;
     }
     wolkeDue = (!!wolke && !bann) || st.potWolke; st.potWolke = false;
@@ -1683,7 +1728,7 @@ function simResolveTrick(st, rng) {
   } else if (res.reason === 'nebel') {
     st.pot += 1; if (wolke && !bann) st.potWolke = true;
     st.leader = res.leader ?? st.leader;
-  } else { st.leader = res.leader ?? st.leader; } // Riss: Pott bleibt unberührt liegen (wie im echten Spiel)
+  } else { st.pot = 0; st.potWolke = false; st.leader = res.leader ?? st.leader; } // Riss: Nebel-Pott verfliegt (wie im echten Spiel)
   st.trick = []; st.farbTrumpBefore = null;
   if (wolkeDue && winnerSeat !== null) {
     // Sturmwirbel: Gewinner korrigiert seine Ansage Richtung Soll-Wert.
@@ -1763,16 +1808,19 @@ function rolloutChoose(st, seat, rng) {
     const trumpAfter = farbTrumpForTrick(st.trump, simTrick, st.farbTrumpBefore ? st.farbTrumpBefore.trump : null);
     const bann = simTrick.some(x => CARDS[x.cardId].special === 'bannkreis');
     const dead = !bann && simTrick.some(x => ['bombe','nebel'].includes(CARDS[x.cardId].special));
-    let wins = false;
+    let wins = false, winSeat = null;
     if (!dead) {
       const shim = { ...st, trick: simTrick, trump: trumpAfter };
-      wins = simTrick.length >= st.playerCount
-        ? trickResult(shim).winner === seat
-        : winningPlay(shim, simTrick).play.seat === seat;
+      winSeat = simTrick.length >= st.playerCount
+        ? trickResult(shim).winner
+        : winningPlay(shim, simTrick).play.seat;
+      wins = winSeat === seat;
     }
     // Bluttrinker ohne Stichgewinn saugt dem Gewinner einen Stich ab –
-    // für die Bedarfs-Rechnung zählt er wie ein halber Gewinn.
-    const drains = !wins && !dead && !bann && c.special === 'bluttrinker' && st.trick.length > 0;
+    // aber nur, wenn der Gewinner schon einen Stich hat (Dennis-Regel,
+    // 31.12.2026). Für die Bedarfs-Rechnung zählt er wie ein halber Gewinn.
+    const drains = !wins && !dead && !bann && c.special === 'bluttrinker' && st.trick.length > 0
+      && winSeat !== null && winSeat !== seat && st.players[winSeat].tricks > 0;
     const cost = rolloutCost(c, st.trump);
     // Zukunfts-Gefahr der gespielten Karte: Wie wahrscheinlich würde
     // sie später selbst einen Stich holen? (Wahl-Karten nach Form.)
@@ -1817,14 +1865,18 @@ function rolloutChooseStrong(st, seat, rng) {
     const trumpAfter = farbTrumpForTrick(st.trump, simTrick, st.farbTrumpBefore ? st.farbTrumpBefore.trump : null);
     const bann = simTrick.some(x => CARDS[x.cardId].special === 'bannkreis');
     const dead = !bann && simTrick.some(x => ['bombe','nebel'].includes(CARDS[x.cardId].special));
-    let wins = false;
+    let wins = false, winSeat = null;
     if (!dead) {
       const shim = { ...st, trick: simTrick, trump: trumpAfter };
-      wins = simTrick.length >= st.playerCount
-        ? trickResult(shim).winner === seat
-        : winningPlay(shim, simTrick).play.seat === seat;
+      winSeat = simTrick.length >= st.playerCount
+        ? trickResult(shim).winner
+        : winningPlay(shim, simTrick).play.seat;
+      wins = winSeat === seat;
     }
-    const drains = !wins && !dead && !bann && c.special === 'bluttrinker' && st.trick.length > 0;
+    // Absaugen nur gegen einen Gewinner, der schon einen Stich hat
+    // (Dennis-Regel, 31.12.2026) – wie im echten Spiel.
+    const drains = !wins && !dead && !bann && c.special === 'bluttrinker' && st.trick.length > 0
+      && winSeat !== null && winSeat !== seat && st.players[winSeat].tricks > 0;
     const rest = p.hand.filter(id => id !== m.cardId);
     const dist = sharpenDist(estimateHandParts(st, rest, trumpAfter, st.seenSample).probs, 1.3);
     const gain = wins ? potValue : (drains ? 1 : 0);
@@ -2329,10 +2381,13 @@ function botPlay(t, seat, rng, level) {
       // Meister rechnet mit der vollen Verteilung: aktueller Stich als
       // Bernoulli (pWin, Pott-Wert), Resthand als Poisson-Binomial.
       // Bluttrinker-Sonderfall: Gewinnt ein anderer den Stich, saugt der
-      // Bluttrinker trotzdem einen Stich ab (außer Bannkreis im Stich).
+      // Bluttrinker trotzdem einen Stich ab (außer Bannkreis im Stich) –
+      // aber nur, wenn der Gewinner schon einen Stich hat (Dennis-Regel,
+      // 31.12.2026); als Gewinner zählt hier der aktuelle Stichführer.
       const dist = sharpenDist(parts.probs, 1.3);
       const bannInTrick = [...t.trick, move].some(x => CARDS[x.cardId].special === 'bannkreis');
-      const drainGain = (c.special === 'bluttrinker' && !nobodyWins && !bannInTrick) ? 1 : 0;
+      const drainGain = (c.special === 'bluttrinker' && !nobodyWins && !bannInTrick
+        && res.winner !== null && res.winner !== seat && t.players[res.winner].tricks > 0) ? 1 : 0;
       // Sturmwirbel im Stich: Gewinnen wir ihn, dürfen wir unsere Ansage
       // selbst um 1 korrigieren – das zählt in der Gewinn-Variante mit.
       const wolkeInTrick = [...t.trick, move].some(x => CARDS[x.cardId].special === 'wolke') && !bannInTrick;
@@ -2402,8 +2457,10 @@ function botPlay(t, seat, rng, level) {
     }
     // Bluttrinker ohne Stichgewinn: Er saugt dem Gewinner einen Stich ab
     // (für Aufsteiger/Lehrling hier pauschal, Meister rechnet es oben in
-    // der Verteilung exakt mit).
+    // der Verteilung exakt mit) – nur, wenn der Gewinner schon einen
+    // Stich hat (Dennis-Regel, 31.12.2026).
     if (!profi && c.special==='bluttrinker' && !iWinNow && !nobodyWins && res.winner !== null && res.winner !== seat
+        && t.players[res.winner].tricks > 0
         && ![...t.trick].some(x => CARDS[x.cardId].special === 'bannkreis')) {
       u += need > 0 ? 2.4 : 0.8;
     }

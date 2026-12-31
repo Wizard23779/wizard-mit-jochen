@@ -587,6 +587,10 @@ button.zoomable:focus-visible{outline:2px solid #f2c531;outline-offset:2px;borde
 .main-menu .btn.main-btn.primary{font-size:23px;padding:19px 14px;text-transform:uppercase;color:#241b0d;
   background:linear-gradient(180deg,#f2d98c,#c9a44e 55%,#9a7527);
   box-shadow:0 8px 26px rgba(0,0,0,.65),0 0 20px rgba(230,200,119,.4)}
+/* Hauptmenü-Trio (v129): Schnelles Spiel / Spiel erstellen / Spiel
+   beitreten etwas flacher als bisher (gleiche Breite, gleicher Stil),
+   damit alle drei Hauptknöpfe kompakt untereinander passen. */
+.main-menu .btn.main-btn.primary.menu-trio{padding:12px 14px;font-size:21px}
 .main-menu .btn.rejoin{margin:0}
 /* Musik an/aus nur in den Optionen; kein Musik-Symbol in der Leiste. */
 .music-option{font-size:19px;font-weight:bold}
@@ -860,6 +864,7 @@ table.scores.score-table td.score-player{text-align:left}
 @media (max-height:760px){
   .lobby-box{margin:2px 0 4px;padding:7px 8px}
   .main-menu .btn.main-btn.primary{padding:15px 12px}
+  .main-menu .btn.main-btn.primary.menu-trio{padding:10px 12px}
   .menu-grid .btn.main-btn{padding:8px 5px}
   .lobby-chat-list,.lobby-profile-list{height:min(44dvh,360px)}
 }
@@ -1025,6 +1030,7 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 /* Rangliste & Liga: eigene Logos pro Liga, Stufen-Liste, eigener Stand */
 .league-logo{display:inline-flex;flex:none;line-height:0}
 .league-logo svg{width:38px;height:38px;filter:drop-shadow(0 2px 4px rgba(0,0,0,.55))}
+.league-logo.small svg{width:20px;height:20px;vertical-align:-5px}
 .league-logo.big svg{width:62px;height:62px}
 .league-open-btn{margin:8px 0 4px;font-size:15px}
 .league-status-head{display:flex;align-items:center;gap:12px}
