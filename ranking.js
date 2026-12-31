@@ -1624,31 +1624,75 @@ function aiIsOnline(store, id) {
   return !!(id && store && store.aiOnline && store.aiOnline[id]
     && store.players && store.players[id] && store.players[id].ai);
 }
-// Online-Rotation: Wer online ist, geht mit 30 % pro Takt wieder,
-// wer offline ist, kommt mit 25 % dazu. Das Band (2–8 von 14) hält
-// die Anzeige plausibel: nie leer, nie alle gleichzeitig da.
-const AI_ONLINE_MIN = 2, AI_ONLINE_MAX = 8;
-function aiRotateOnline(store, rand = Math.random) {
+// --- Uhrzeit-Anwesenheit der Bewohner (Dennis) ---
+// Ziel-Anzahl Online-Bewohner nach Berliner Uhrzeit: nachts fast
+// niemand, abends die Spitze. Innerhalb des Bandes entscheidet der
+// Zufall; die Rotation bewegt sich pro Takt nur 1–2 Schritte auf den
+// Zielwert zu (keine Sprünge, z. B. nicht 6 Leute auf einmal weg).
+// Jeder Bewohner hat einen festen Tages-Schwerpunkt (stabil aus
+// seiner ID abgeleitet): Nachtaktive kommen abends/nachts eher dazu
+// und gehen morgens eher – so variiert das Bild über die Tage, statt
+// dass immer dieselben Gesichter da sind. Bewohner, die gerade in
+// einer Partie oder einer offenen Lobby sitzen (protectedIds),
+// werden nie mitten drin auf offline gesetzt.
+function berlinHour(nowMs) {
+  const h = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', hour: 'numeric', hour12: false })
+    .format(new Date(nowMs === undefined ? Date.now() : nowMs));
+  return parseInt(h, 10) % 24;
+}
+const AI_BANDS = [ // [ab Stunde, min, max] – die letzte passende Zeile gilt
+  [0, 0, 2], [6, 1, 3], [9, 3, 5], [12, 4, 7], [17, 6, 9], [23, 3, 5],
+];
+function aiTargetBand(hour) {
+  let band = AI_BANDS[0];
+  for (const row of AI_BANDS) if (hour >= row[0]) band = row;
+  return [band[1], band[2]];
+}
+function aiTargetCount(hour, rand = Math.random) {
+  const [lo, hi] = aiTargetBand(hour);
+  return lo + Math.floor(rand() * (hi - lo + 1));
+}
+const AI_DAY_TYPES = ['morgen', 'tag', 'abend', 'nacht'];
+function aiDayType(id) {
+  let h = 0; const s = String(id || '');
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return AI_DAY_TYPES[h % AI_DAY_TYPES.length];
+}
+function aiPreferredTypes(hour) {
+  if (hour < 6) return ['nacht', 'abend'];
+  if (hour < 9) return ['morgen', 'tag'];
+  if (hour < 12) return ['tag', 'morgen'];
+  if (hour < 17) return ['tag', 'abend'];
+  return ['abend', 'nacht'];
+}
+const AI_STEP_MAX = 2; // max. Änderungen pro Takt Richtung Zielwert
+function aiRotateOnline(store, rand = Math.random, opts = {}) {
   ensureStore(store);
   store.aiOnline = store.aiOnline || {};
   const residents = aiProfiles(store);
   if (!residents.length) return false;
+  const hour = opts.hour !== undefined ? opts.hour : berlinHour(opts.now);
+  const target = opts.target !== undefined ? opts.target : aiTargetCount(hour, rand);
+  const protectedIds = opts.protectedIds || new Set();
   const before = aiOnlineIds(store).sort().join(',');
   const online = new Set(aiOnlineIds(store));
-  for (const p of residents) {
-    if (online.has(p.id)) { if (rand() < 0.30) online.delete(p.id); }
-    else if (rand() < 0.25) online.add(p.id);
-  }
-  const ids = residents.map(p => p.id);
-  let guard = 0;
-  while (online.size < Math.min(AI_ONLINE_MIN, ids.length) && guard++ < 100) {
-    const id = ids[Math.floor(rand() * ids.length)];
-    if (!online.has(id)) online.add(id);
-  }
-  guard = 0;
-  while (online.size > AI_ONLINE_MAX && guard++ < 100) {
-    const arr = [...online];
-    online.delete(arr[Math.floor(rand() * arr.length)]);
+  const prefs = aiPreferredTypes(hour);
+  const rankOf = p => { const i = prefs.indexOf(aiDayType(p.id)); return i === -1 ? prefs.length : i; };
+  // Nach Schwerpunkt-Rang sortieren (Zufall innerhalb des Rangs):
+  // Dazu kommen passende Schwerpunkte zuerst, weg gehen unpassende.
+  const byPref = (list, matchFirst) => list.slice().sort((a, b) => {
+    const d = rankOf(a) - rankOf(b);
+    return (matchFirst ? d : -d) || (rand() - 0.5);
+  });
+  if (online.size < target) {
+    const need = Math.min(AI_STEP_MAX, target - online.size);
+    const candidates = byPref(residents.filter(p => !online.has(p.id)), true);
+    for (let i = 0; i < need && i < candidates.length; i++) online.add(candidates[i].id);
+  } else if (online.size > target) {
+    const excess = Math.min(AI_STEP_MAX, online.size - target);
+    const removable = byPref(
+      residents.filter(p => online.has(p.id) && !protectedIds.has(p.id)), false);
+    for (let i = 0; i < excess && i < removable.length; i++) online.delete(removable[i].id);
   }
   store.aiOnline = {};
   for (const id of online) store.aiOnline[id] = true;
@@ -1712,11 +1756,11 @@ function aiSimulateMatch(store, rand = Math.random) {
 // Ein Simulations-Takt: Seeden (Selbstheilung nach Reset), Online-
 // Wechsel, mit 65 % eine Partie. Der Server ruft das alle paar
 // Minuten auf und speichert nur, wenn sich etwas geändert hat.
-function aiWorldTick(store, rand = Math.random) {
+function aiWorldTick(store, rand = Math.random, opts = {}) {
   ensureStore(store);
   const created = seedAiResidents(store);
-  const rotated = aiRotateOnline(store, rand);
+  const rotated = aiRotateOnline(store, rand, opts);
   const match = rand() < 0.65 ? aiSimulateMatch(store, rand) : null;
   return { changed: created > 0 || rotated || !!match, created, match };
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, STATS_SESSIONS_MAX, STATS_GAMES_MAX, STATS_SESSION_GAP_MS, STATS_EVENTS_MAX, FUNNEL_KINDS, statsTouchSession, statsPatchSession, statsOpenSession, statsNoteConnEvent, statsNoteEvent, statsRecordGameEntry, statsMarkRematch, statsAggregates, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, emptyAiStats, ensureAiStats, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, STATS_SESSIONS_MAX, STATS_GAMES_MAX, STATS_SESSION_GAP_MS, STATS_EVENTS_MAX, FUNNEL_KINDS, statsTouchSession, statsPatchSession, statsOpenSession, statsNoteConnEvent, statsNoteEvent, statsRecordGameEntry, statsMarkRematch, statsAggregates, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, emptyAiStats, ensureAiStats, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick, berlinHour, aiTargetBand, aiTargetCount, aiDayType, aiPreferredTypes };

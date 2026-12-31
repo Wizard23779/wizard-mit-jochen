@@ -36,6 +36,12 @@ const server = require('../server');
   const gv0 = await get(`/api/tables/${host.tableId}?token=${guest.token}`);
   assert.strictEqual(gv0.mySeat, 1, 'Gast hat eigenen Platz');
   assert.strictEqual(gv0.modeLabel, 'Eigene Mischung', 'Lobby zeigt Modus auch für Gast');
+  // Bereit-System: Gast ist anfangs nicht bereit, der Start des
+  // Gastgebers wird serverseitig abgelehnt, bis er bereit drückt.
+  assert.strictEqual(gv0.players[1].ready, false, 'Neuer Gast startet nicht als „nicht bereit“');
+  const blockedStart = await fetch(`${base}/api/tables/${host.tableId}/action`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ token:host.token, type:'start' }) });
+  assert.strictEqual(blockedStart.status, 400, 'Gastgeber startet trotz unbereitem Gast');
+  await post(`/api/tables/${host.tableId}/action`, { token:guest.token, type:'ready', ready:true });
   await post(`/api/tables/${host.tableId}/action`, { token:host.token, type:'start' });
   // Ansagen: wer dran ist und Mensch ist, sagt 0 (bzw. weicht aus); Bots laufen per Timer
   const tokens = { 0:host.token, 1:guest.token }; const humanBids = new Set();
@@ -204,6 +210,7 @@ const server = require('../server');
   // und kommen nur mit ihrem Token an denselben Platz mit derselben Hand zurück.
   const h5 = await post('/api/tables', { name:'Wieder', playerCount:4, rounds:8, mode:'basis' });
   const g5 = await post(`/api/tables/${h5.tableId}/join`, { name:'Gast' });
+  await post(`/api/tables/${h5.tableId}/action`, { token:g5.token, type:'ready', ready:true });
   await post(`/api/tables/${h5.tableId}/action`, { token:h5.token, type:'start' });
   const hostBefore = await get(`/api/tables/${h5.tableId}?token=${h5.token}`);
   const guestBefore = await get(`/api/tables/${h5.tableId}?token=${g5.token}`);

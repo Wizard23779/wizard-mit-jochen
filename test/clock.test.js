@@ -31,7 +31,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       const post = async (p, b) => (await fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })).json();
       const get = async p => (await fetch(base + p)).json();
       const host = await post('/api/tables', { name: 'A', playerCount: 3, rounds: 5, mode: 'basis' });
-      await post('/api/tables/' + host.tableId + '/join', { name: 'B' });
+      const gb = await post('/api/tables/' + host.tableId + '/join', { name: 'B' });
+      await post('/api/tables/' + host.tableId + '/action', { token: gb.token, type: 'ready', ready: true });
       await post('/api/tables/' + host.tableId + '/action', { token: host.token, type: 'start' });
       for (let i = 0; i < 20; i++) {
         const v = await get('/api/tables/' + host.tableId + '?token=' + host.token);
@@ -60,6 +61,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   async function twoHumanGame() {
     const host = await post('/api/tables', { name: 'Host', playerCount: 3, rounds: 5, mode: 'basis' });
     const guest = await post(`/api/tables/${host.tableId}/join`, { name: 'Gast' });
+    await post(`/api/tables/${host.tableId}/action`, { token: guest.token, type: 'ready', ready: true });
     await post(`/api/tables/${host.tableId}/action`, { token: host.token, type: 'start' });
     return { id: host.tableId, tokens: { 0: host.token, 1: guest.token } };
   }

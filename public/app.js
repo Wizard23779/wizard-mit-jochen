@@ -5193,7 +5193,7 @@ function badge(p) {
 }
 function playerBox(p) { // Lobby-Kacheln
   return `<div class="player">${p.claimed ? playerAvatarHtml(p,'lobby') : ''}
-    <div class="pname ${badgeNameClass(displayName(p))}">${nameSpanHtml(displayName(p))}${p.isBot && !p.aiResident?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}${state && state.phase==='lobby' && p.claimed && (!p.isBot || p.aiResident) && p.seat===(state.hostSeat ?? 0)?' <span class="chip">⭐ Gastgeber</span>':''}</div>
+    <div class="pname ${badgeNameClass(displayName(p))}">${nameSpanHtml(displayName(p))}${p.isBot && !p.aiResident?' <span class="chip">BOT</span>':(guestChip(p)?' '+guestChip(p):'')}${state && state.phase==='lobby' && p.claimed && (!p.isBot || p.aiResident) && p.seat===(state.hostSeat ?? 0)?' <span class="chip">⭐ Gastgeber</span>':''}${state && state.phase==='lobby' && p.claimed && p.seat!==(state.hostSeat ?? 0) ? ((p.isBot || p.ready) ? ' <span class="chip ready-chip">✓ Bereit</span>' : ' <span class="chip notready-chip">Nicht bereit</span>') : ''}</div>
     <div class="pbid">${p.claimed ? (p.isGuest ? 'Gast · ohne EP/Punkte' : (p.isBot && !p.aiResident) ? 'Bot' : (p.ladderPoints ?? 20) + ' Punkte' + (p.league ? ' · ' + p.league.icon + ' ' + p.league.label : '')) : 'frei – Bot füllt auf'}</div></div>`;
 }
 // ---------- Tutorial-Einblendungen ----------
@@ -5275,6 +5275,17 @@ function renderLobby() {
   app.className = 'home'; document.body.className = 'menu-bg';
   applyReduceMotion();
   const humans = state.players.filter(p=>p.claimed && !p.isBot).length;
+  // Bereit-System (Dennis): Der Gastgeber startet per Knopf, sobald
+  // alle menschlichen Gäste bereit sind (Knopf bis dahin gesperrt +
+  // Hinweis, auf wen gewartet wird). Gäste haben einen Bereit-
+  // Umschalter; Bewohner-Gastgeber starten bei „alle bereit“ selbst.
+  const hostSeat = state.hostSeat ?? 0;
+  const isHost = state.mySeat === hostSeat;
+  const meP = state.players[state.mySeat];
+  const notReadyGuests = state.players.filter(p => p.claimed && !p.isBot && p.seat !== hostSeat && !p.ready);
+  const allGuestsReady = notReadyGuests.length === 0;
+  const hostIsResident = !!(state.players[hostSeat] && state.players[hostSeat].aiResident);
+  const waitingNames = notReadyGuests.map(p => esc(displayName(p))).join(', ');
   app.innerHTML = `${bannerHtml(true, `${humans} von ${state.playerCount} Plätzen mit Menschen besetzt · ${state.totalRounds} Runden<br>${esc(modeText(state))}`)}
     <div class="players">${state.players.map(playerBox).join('')}</div>
     ${shareBlock()}
@@ -5282,9 +5293,13 @@ function renderLobby() {
       <h3 class="menu-subheading">${ICONS.friends} Freunde einladen</h3>
       <div id="lobby-invite-list"><div class="hint">Lade Freunde …</div></div>
     </div>` : ''}
-    ${state.mySeat===(state.hostSeat ?? 0)
-      ? `<button class="btn" id="start">Spiel starten (Bots füllen auf)</button>`
-      : `<div class="status">Warte, bis der Gastgeber startet …</div>`}
+    ${isHost
+      ? `<button class="btn" id="start" ${allGuestsReady ? '' : 'disabled'}>Spiel starten (Bots füllen auf)</button>
+         ${allGuestsReady ? '' : `<div class="status">Warte auf Bereit von: ${waitingNames}</div>`}`
+      : `${meP && !meP.isBot ? `<button class="btn ${meP.ready ? '' : 'secondary'}" id="ready">${meP.ready ? '✓ Bereit' : 'Bereit'}</button>` : ''}
+         <div class="status">${allGuestsReady
+           ? (hostIsResident ? 'Alle bereit – der Gastgeber startet gleich …' : 'Alle bereit – warte, bis der Gastgeber startet …')
+           : `Warte auf Bereit von: ${waitingNames}`}</div>`}
     <button class="btn secondary" id="lobby-back">← Zurück</button>
     <button class="btn secondary quit-btn" id="quit">✕ Spiel verlassen</button>
     <div class="err" id="err"></div>`;
@@ -5299,6 +5314,7 @@ function renderLobby() {
   const lb = $('#lobby-back'); if (lb) lb.onclick = () => setupMenu();
   if (hasProfile()) loadLobbyInviteFriends();
   const st = $('#start'); if (st) st.onclick = () => act({ type:'start' });
+  const rd = $('#ready'); if (rd) rd.onclick = () => act({ type:'ready', ready: !(meP && meP.ready) });
   enterScreen('lobby');
 }
 // Freunde direkt in der Spiel-Lobby einladen (nicht nur übers

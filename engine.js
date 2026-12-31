@@ -184,7 +184,7 @@ function blankPlayer(seat) {
     profileId: null, isGuest: false,
     avatar: null, avatarImg: '', title: '', color: '', cardBack: 'standard',
     stats: { exactRounds:0, maxExactBid:0, exactZero:0, bombeLast:false, bannVsDrache:false, feeVsDrache:false, umkehrWin:false, nebelPotWin:false },
-    isBot: false, claimed: false, token: null, tokens: [],
+    isBot: false, claimed: false, ready: false, token: null, tokens: [],
     hand: [], bid: null, tricks: 0, score: 0, newCardId: null };
 }
 // --- Tages-Challenge: rotierende Varianten (Dennis) ---
@@ -350,6 +350,10 @@ function updateLobbySettings(t, opts = {}) {
   t.series = opts.seriesGames > 1
     ? { games: Math.min(5, Math.max(2, opts.seriesGames|0)), current: 1, scores: {}, names: {}, finished: false, winner: null }
     : null;
+  // Bereit-System (Dennis): Ändert der Gastgeber die Einstellungen,
+  // müssen die Gäste erneut „Bereit“ drücken – alle Status zurück.
+  for (const p of t.players)
+    if (p.claimed && !p.isBot && p.seat !== (t.hostSeat ?? 0)) p.ready = false;
   t.version++;
   return t;
 }
@@ -380,6 +384,7 @@ function joinTable(t, name, token, profile) {
   const p = t.players.find(p => !p.claimed);
   if (!p) throw new Error('Das Spiel ist voll.');
   p.claimed = true;
+  p.ready = false; // Bereit-System: Jeder neue Gast startet als „nicht bereit“
   if (t.joinSeq === undefined || t.joinSeq === null) t.joinSeq = 1;
   p.joinedSeq = t.joinSeq++;
   p.name = prof.name || `Spieler ${p.seat+1}`;
@@ -399,7 +404,7 @@ function leaveTable(t, seat) {
   if (!p || !p.claimed || p.isBot) return false;
   const wasHost = (t.hostSeat ?? 0) === seat;
   if (t.phase === 'lobby') {
-    p.claimed = false; p.isBot = false; p.isGuest = false;
+    p.claimed = false; p.isBot = false; p.isGuest = false; p.ready = false;
     p.profileId = null; p.token = null; p.tokens = []; p.joinedSeq = null;
     p.name = `Spieler ${seat + 1}`; p.avatar = null; p.avatarImg = ''; p.title = ''; p.color = ''; p.cardBack = 'standard';
     p.hand = []; p.bid = null; p.tricks = 0; p.score = 0; p.newCardId = null;
@@ -2481,7 +2486,7 @@ function viewFor(t, seat) {
     rankingAward: t.rankingAward || null, achievementAward:t.achievementAward || null, dailyAward:t.dailyAward || null, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
     legal: seat!==null ? legalCards(t,seat) : [],
     players: t.players.map(p=>({
-      seat:p.seat, name:p.name, isBot:p.isBot, isGuest:!!p.isGuest, claimed:p.claimed,
+      seat:p.seat, name:p.name, isBot:p.isBot, isGuest:!!p.isGuest, claimed:p.claimed, ready:!!p.ready,
       avatar:p.avatar || null, avatarImg:p.avatarImg || '', title:p.title || '', color:p.color || '', cardBack:p.cardBack || 'standard',
       profileId: p.seat===seat ? (p.profileId || null) : null,
       aiResident: p.aiResident || null,

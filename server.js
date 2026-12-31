@@ -931,6 +931,29 @@ const KICK_VOTE_MS = +process.env.SHADOWTRICK_KICK_VOTE_MS || 30000;
 const SEAT_OFFLINE_MS = +process.env.SHADOWTRICK_OFFLINE_MS || 8000;
 const REMATCH_VOTE_MS = +process.env.SHADOWTRICK_REMATCH_MS || 30000;
 const humanSeats = t => t.players.filter(p => p.claimed && !p.isBot).map(p => p.seat);
+// --- Bereit-System (Dennis) ---
+// Der Gastgeber behält seinen Start-Knopf, aber starten geht erst,
+// wenn alle anwesenden menschlichen GÄSTE „Bereit“ gedrückt haben.
+// Bots und KI-Bewohner (als Gäste) zählen immer als bereit und
+// blockieren nichts. Serverseitig erzwungen, nicht nur im Client.
+const lobbyGuestsNotReady = t => (t.players || []).filter(p =>
+  p.claimed && !p.isBot && p.seat !== (t.hostSeat ?? 0) && !p.ready);
+// Bewohner-Gastgeber: Er startet seine Lobby selbst – zeitnah, sobald
+// alle menschlichen Gäste bereit sind (kein Zwangs-Start nach Zeit,
+// kein Start, solange ein Gast nicht bereit ist). Geprüft wird bei
+// jedem auslösenden Ereignis (Beitritt, Bereit-Klick, Verlassen) und
+// zusätzlich als Wachhund bei jedem Sozial-Takt. Fehler werden
+// protokolliert statt verschluckt – der alte stille Fehlschlag im
+// Startversuch ließ Lobbys sonst endlos hängen.
+function maybeStartAiLobby(t) {
+  if (!t || !t.aiHost || t.phase !== 'lobby') return false;
+  if (!t.players.some(p => p.claimed && !p.isBot)) return false;
+  if (lobbyGuestsNotReady(t).length) return false;
+  try { startGameTracked(t); }
+  catch (e) { console.error('KI-Lobby-Start fehlgeschlagen:', e.message); return false; }
+  touch(t);
+  return true;
+}
 // Pausen, damit man jede Karte auf dem Tisch sehen kann (Dennis: kein
 // Instant-Verlieren): nach jeder gespielten Karte 1,4 s, am Stichende
 // liegt der volle Stich 1,9 s, bevor Gewinner-Ansage/Einsammeln kommen.
@@ -1825,7 +1848,9 @@ const server = http.createServer(async (req, res) => {
         if (!alreadyHere && seatInOtherGame(joinProf, t.id))
           return json(res, 400, { error: 'Du bist schon in einem anderen Spiel. Verlasse es zuerst (im Hauptmenü über das rote ✕ daneben), dann kannst du hier beitreten.' });
         const tok = token();
-        const p = E.joinTable(t, b.name, tok, b.profile); touch(t);
+        const p = E.joinTable(t, b.name, tok, b.profile);
+        maybeStartAiLobby(t); // Wiederbeitritt eines bereiten Gastes kann den Bewohner-Start auslösen
+        touch(t);
         return json(res, 200, { token: tok, seat: p.seat });
       }
       if (req.method === 'POST' && parts[3] === 'settings') {
@@ -1896,6 +1921,7 @@ const server = http.createServer(async (req, res) => {
             tables.delete(t.id); saveSoon();
             return json(res, 200, { left: true, dissolved: true });
           }
+          maybeStartAiLobby(t); // Bewohner-Lobby: Verlassen löst Neubewertung aus (Rest bereit → Start)
           touch(t); schedule(t);
           return json(res, 200, { left: true });
         }
@@ -1967,7 +1993,24 @@ const server = http.createServer(async (req, res) => {
           throw new Error('Einen Moment – die letzte Karte liegt noch.');
         const trickBefore = t.trick.length;
         switch (b.type) {
-          case 'start': if (seat !== (t.hostSeat ?? 0)) throw new Error('Nur der Gastgeber startet.'); startGameTracked(t); break;
+          case 'start': {
+            if (seat !== (t.hostSeat ?? 0)) throw new Error('Nur der Gastgeber startet.');
+            const missing = lobbyGuestsNotReady(t);
+            if (missing.length) throw new Error('Noch nicht alle Gäste bereit – warte auf: ' + missing.map(p => p.name).join(', ') + '.');
+            startGameTracked(t); break;
+          }
+          case 'ready': {
+            // Bereit-Umschalter der Gäste (Dennis): Nur menschliche
+            // Gäste in der Lobby; der Gastgeber hat keinen Bereit-
+            // Knopf (er startet), Bots/Bewohner sind immer bereit.
+            if (t.phase !== 'lobby') throw new Error('Das Spiel läuft schon.');
+            if (seat === (t.hostSeat ?? 0)) throw new Error('Als Gastgeber startest du das Spiel, sobald alle Gäste bereit sind.');
+            const me = t.players[seat];
+            if (!me || !me.claimed || me.isBot) throw new Error('Kein Platz in diesem Spiel.');
+            me.ready = b.ready === undefined ? !me.ready : !!b.ready;
+            maybeStartAiLobby(t); // Bewohner-Gastgeber startet, sobald alle Gäste bereit sind
+            break;
+          }
           case 'chooseTrump': E.chooseTrump(t, seat, b.suit); break;
           case 'bid': E.bid(t, seat, b.n); break;
           case 'play': E.playCard(t, seat, b.cardId, b.choice); break;
@@ -2067,7 +2110,9 @@ if (require.main === module) {
   const AI_TICK_MS = Math.max(5000, +process.env.SHADOWTRICK_AI_TICK_MS || 3 * 60e3);
   const runAiTick = () => {
     try {
-      const r = R.aiWorldTick(ranking);
+      // Uhrzeit-Anwesenheit: Bewohner in laufenden Partien/offenen
+      // Lobbys sind geschützt und werden nicht auf offline rotiert.
+      const r = R.aiWorldTick(ranking, Math.random, { protectedIds: aiBusyResidentIds() });
       if (r.changed) saveRanking();
     } catch (e) { console.error('KI-Welt-Takt fehlgeschlagen:', e.message); }
   };
@@ -2090,9 +2135,10 @@ if (require.main === module) {
 // Ein online seiender Bewohner macht gelegentlich eine offene Lobby
 // auf – sichtbar in der Liste der offenen Spiele wie die Lobby eines
 // Menschen, aber immer nur eine gleichzeitig. Die Lobby wartet 3–8
-// Minuten: Tritt ein echter Spieler bei, startet der Bewohner das
-// Spiel nach kurzer Verzögerung von selbst; kommt niemand (oder der
-// Gast geht vor dem Start wieder), löst sie sich leise auf.
+// Minuten: Kommt niemand, löst sie sich leise auf. Tritt ein echter
+// Spieler bei, startet der Bewohner als Gastgeber, sobald alle
+// menschlichen Gäste „Bereit“ gedrückt haben (Bereit-System) – nie
+// ungewollt und nie nach bloßer Zeit.
 // Umgekehrt treten Bewohner auch offenen Lobbys echter Spieler bei –
 // verzögert (20–90 s) und höchstens 2 je Lobby, ohne Chat-Texte.
 // Am Tisch spielt der Bewohner mit Bot-Logik unter seiner eigenen
@@ -2101,7 +2147,6 @@ if (require.main === module) {
 // die Partie zählt für den Menschen als normale Bot-Partie.
 const AI_HOST_CHANCE = 0.05;                    // je Sozial-Takt, wenn keine KI-Lobby offen ist
 const AI_HOST_WINDOW_MS = [3 * 60e3, 8 * 60e3]; // Wartefenster einer KI-Lobby
-const AI_HOST_START_MS = [10e3, 20e3];          // Start-Verzögerung nach Beitritt eines Menschen
 const AI_JOIN_DELAY_MS = [20e3, 90e3];          // Beitritts-Verzögerung in echte Lobbys
 const AI_JOIN_CHANCE = 0.85;
 let aiHostCooldownUntil = 0;
@@ -2151,7 +2196,7 @@ function createAiLobby(now, rand) {
   seat0.isBot = true; seat0.aiResident = prof.id;
   seat0.title = prof.title || ''; // Identität exakt wie im Profil (kein Standard-Titel)
   t.aiHost = { residentId: prof.id, openedAt: now,
-    closesAt: now + aiRandBetween(rand, AI_HOST_WINDOW_MS), startAt: null };
+    closesAt: now + aiRandBetween(rand, AI_HOST_WINDOW_MS) };
   tables.set(t.id, t); touch(t);
   return t;
 }
@@ -2175,20 +2220,31 @@ function aiSocialStep(now = Date.now(), rand = Math.random) {
   // 1) Bestehende KI-Lobbys verwalten.
   for (const t of [...tables.values()]) {
     if (!t.aiHost || t.phase !== 'lobby') continue;
-    const humans = t.players.filter(p => p.claimed && !p.isBot).length;
-    if (humans > 0) {
-      if (!t.aiHost.startAt) { t.aiHost.startAt = now + aiRandBetween(rand, AI_HOST_START_MS); touch(t); }
-      else if (now >= t.aiHost.startAt) {
-        try { startGameTracked(t); } catch {}
-        out.started.push(t.id); touch(t);
+    try {
+      // Verwaiste Bewohner-Lobby: Der Gastgeber-Sitz gehört nicht mehr
+      // dem Bewohner (z. B. Führungswechsel/Wiederherstellung) – dann
+      // würde nie jemand starten. Sauber auflösen, statt einen
+      // Menschen endlos auf „Warte, bis der Gastgeber startet …“
+      // hängen zu lassen.
+      const hostP = t.players[t.hostSeat ?? 0];
+      if (!hostP || hostP.aiResident !== t.aiHost.residentId) {
+        dissolveAiLobby(t); out.dissolved.push(t.id);
+        aiHostCooldownUntil = now + aiRandBetween(rand, [2 * 60e3, 5 * 60e3]);
+        continue;
       }
-    } else {
-      if (t.aiHost.startAt) { t.aiHost.startAt = null; touch(t); }
-      if (now >= t.aiHost.closesAt) {
+      const humans = t.players.filter(p => p.claimed && !p.isBot).length;
+      if (humans > 0) {
+        // Wachhund zum Bereit-System: Der Bewohner-Gastgeber startet,
+        // sobald alle menschlichen Gäste bereit sind (der Bereit-
+        // Klick startet sonst direkt beim Ereignis). Kein Zwangs-
+        // Start nach Zeit – niemand legt ungewollt los.
+        if (maybeStartAiLobby(t)) out.started.push(t.id);
+      } else if (now >= t.aiHost.closesAt) {
+        // Niemand beigetreten: nach dem Wartefenster leise auflösen.
         dissolveAiLobby(t); out.dissolved.push(t.id);
         aiHostCooldownUntil = now + aiRandBetween(rand, [2 * 60e3, 5 * 60e3]);
       }
-    }
+    } catch (e) { console.error('KI-Lobby-Verwaltung fehlgeschlagen:', e.message); }
   }
   // 2) Gelegentlich eine neue KI-Lobby eröffnen (immer nur eine).
   const anyAiLobby = [...tables.values()].some(t => t.aiHost && t.phase === 'lobby');
@@ -2226,8 +2282,8 @@ server._tables = tables;
 server._presenceSessions = presenceSessions;
 server._berlinDateKey = berlinDateKey;
 server._setGeoLookupForTest = fn => { geoLookupImpl = fn || null; };
-server._aiWorldTick = rand => {
-  const r = R.aiWorldTick(ranking, rand);
+server._aiWorldTick = (rand, opts) => {
+  const r = R.aiWorldTick(ranking, rand, opts);
   if (r.changed) saveRanking();
   return r;
 };

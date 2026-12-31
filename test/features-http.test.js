@@ -302,6 +302,11 @@ const server=require('../server');
  await post(`/api/tables/${ht.tableId}/action`,{token:ht.token,type:'leave'});
  hv=await get(`/api/tables/${ht.tableId}?token=${j2.token}`);
  assert.strictEqual(hv.hostSeat,j2.seat,'Führung wandert nicht an die Nr. 2');
+ // Bereit-System: Auch die neue Gastgeberin darf erst starten, wenn
+ // die verbliebene Gästin bereit ist.
+ const blockSucc=await fetch(base+`/api/tables/${ht.tableId}/action`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:j2.token,type:'start'})});
+ assert.strictEqual(blockSucc.status,400,'Neue Gastgeberin startet trotz unbereiter Gästin');
+ await post(`/api/tables/${ht.tableId}/action`,{token:j3.token,type:'ready',ready:true});
  await post(`/api/tables/${ht.tableId}/action`,{token:j2.token,type:'start'});
  await post(`/api/tables/${ht.tableId}/action`,{token:j2.token,type:'leave'});
  hv=await get(`/api/tables/${ht.tableId}?token=${j3.token}`);
@@ -339,6 +344,16 @@ const server=require('../server');
  const sp2={...prof,id:'p-http-12',name:'Mitspielerin'}; await post('/api/profile',{create:true,profile:sp2});
  const st=await post('/api/tables',{name:'Steller',profile:sp1,playerCount:4,rounds:5,mode:'basis'});
  const sj=await post(`/api/tables/${st.tableId}/join`,{name:'Mitspielerin',profile:sp2});
+ // Bereit-System: Neue Gästin startet als „nicht bereit“; ihr Klick
+ // setzt den Status (im View sichtbar). Der Gastgeber hat KEINEN
+ // Bereit-Button – seine Bereit-Aktion wird abgelehnt.
+ let svJ=await get('/api/tables/'+st.tableId+'?'+new URLSearchParams({token:sj.token}));
+ assert.strictEqual(svJ.players[sj.seat].ready,false,'Neuer Gast startet nicht als „nicht bereit“');
+ const hostReady=await fetch(base+`/api/tables/${st.tableId}/action`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:st.token,type:'ready',ready:true})});
+ assert.strictEqual(hostReady.status,400,'Gastgeber kann sich selbst „bereit“ setzen');
+ await post(`/api/tables/${st.tableId}/action`,{token:sj.token,type:'ready',ready:true});
+ let sv0=await get('/api/tables/'+st.tableId+'?'+new URLSearchParams({token:sj.token}));
+ assert.strictEqual(sv0.players[sj.seat].ready,true,'Bereit-Status der Gästin wird nicht angezeigt');
  // Nur der Gastgeber darf ändern:
  const fremdSet=await fetch(base+`/api/tables/${st.tableId}/settings`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:sj.token,playerCount:4,rounds:8,mode:'dennis'})});
  assert.strictEqual(fremdSet.status,403,'Nicht-Gastgeber darf Lobby-Einstellungen ändern');
@@ -353,6 +368,7 @@ const server=require('../server');
  let sv=await get('/api/tables/'+st.tableId+'?'+new URLSearchParams({token:sj.token}));
  assert.strictEqual(sv.players[sj.seat].claimed,true,'Beigetretene Spielerin fliegt durch die Änderung raus');
  assert.strictEqual(sv.players[sj.seat].name,'Mitspielerin','Platz der Mitspielerin geht verloren');
+ assert.strictEqual(sv.players[sj.seat].ready,false,'Einstellungsänderung setzt den Bereit-Status der Gästin nicht zurück');
  assert.strictEqual(sv.modeLabel,'Das Große Ritual','Mitspielerin sieht das neue Kartenset nicht in der Lobby');
  assert.strictEqual(sv.totalRounds,8,'Mitspielerin sieht die neue Rundenzahl nicht in der Lobby');
  assert.strictEqual(sv.hostSeat,0,'Gastgeber wechselt durch die Einstellungsänderung');
@@ -366,6 +382,13 @@ const server=require('../server');
  const zuKlein=await fetch(base+`/api/tables/${voll.tableId}/settings`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:voll.token,playerCount:3,rounds:5,mode:'basis'})});
  assert.strictEqual(zuKlein.status,400,'Weniger Plätze als beigetretene Spieler wird nicht abgelehnt');
  // Laufendes Spiel: Einstellungen werden NICHT mehr angewendet.
+ // Erst ist der Start gesperrt (Gästin nach der Änderung unbereit,
+ // Fehlermeldung nennt sie), nach ihrem erneuten Bereit geht er.
+ const blockStart=await fetch(base+`/api/tables/${st.tableId}/action`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:st.token,type:'start'})});
+ assert.strictEqual(blockStart.status,400,'Gastgeber startet trotz unbereiter Gästin');
+ const blockMsg=(await blockStart.json()).error||'';
+ assert.ok(blockMsg.includes('Mitspielerin'),'Start-Fehlermeldung nennt die fehlende Gästin nicht: '+blockMsg);
+ await post(`/api/tables/${st.tableId}/action`,{token:sj.token,type:'ready',ready:true});
  await post(`/api/tables/${st.tableId}/action`,{token:st.token,type:'start'});
  const laufSet=await fetch(base+`/api/tables/${st.tableId}/settings`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:st.token,playerCount:4,rounds:5,mode:'basis'})});
  assert.strictEqual(laufSet.status,400,'Einstellungen werden trotz laufendem Spiel angewendet');

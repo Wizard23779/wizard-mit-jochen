@@ -46,6 +46,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   {
     const host = await post('/api/tables', { name: 'Host', playerCount: 3, rounds: 5, mode: 'basis' });
     const guest = await post(`/api/tables/${host.tableId}/join`, { name: 'Gast' });
+    await post(`/api/tables/${host.tableId}/action`, { token: guest.token, type: 'ready', ready: true });
     await post(`/api/tables/${host.tableId}/action`, { token: host.token, type: 'start' });
     const r = await postRaw(`/api/tables/${host.tableId}/action`, { token: host.token, type: 'pause', paused: true });
     assert.ok(!r.ok && /nur in Spielen gegen Bots/.test(r.data.error), 'Pause mit Mitspieler abgelehnt: ' + JSON.stringify(r.data));
@@ -80,6 +81,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   {
     const host = await post('/api/tables', { name: 'Host', playerCount: 3, rounds: 5, mode: 'basis' });
     const guest = await post(`/api/tables/${host.tableId}/join`, { name: 'Gast' });
+    await post(`/api/tables/${host.tableId}/action`, { token: guest.token, type: 'ready', ready: true });
     await post(`/api/tables/${host.tableId}/action`, { token: host.token, type: 'start' });
     forceEnd(host.tableId);
     let v = await post(`/api/tables/${host.tableId}/action`, { token: host.token, type: 'rematch' });
@@ -102,6 +104,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   {
     const host = await post('/api/tables', { name: 'Host', playerCount: 3, rounds: 5, mode: 'basis' });
     const guest = await post(`/api/tables/${host.tableId}/join`, { name: 'Gast' });
+    await post(`/api/tables/${host.tableId}/action`, { token: guest.token, type: 'ready', ready: true });
     await post(`/api/tables/${host.tableId}/action`, { token: host.token, type: 'start' });
     forceEnd(host.tableId);
     await post(`/api/tables/${host.tableId}/action`, { token: host.token, type: 'rematch' });
@@ -121,6 +124,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   {
     const host = await post('/api/tables', { name: 'Host', playerCount: 3, rounds: 5, mode: 'basis' });
     const guest = await post(`/api/tables/${host.tableId}/join`, { name: 'Gast' });
+    await post(`/api/tables/${host.tableId}/action`, { token: guest.token, type: 'ready', ready: true });
     await post(`/api/tables/${host.tableId}/action`, { token: host.token, type: 'start' });
     forceEnd(host.tableId);
     await post(`/api/tables/${host.tableId}/action`, { token: host.token, type: 'rematch' });
@@ -152,6 +156,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     // Auto-Zug + Vermerk (siehe auch test/clock.test.js).
     const host = await post('/api/tables', { name: 'Host', playerCount: 3, rounds: 5, mode: 'basis' });
     const guest = await post(`/api/tables/${host.tableId}/join`, { name: 'Gast' });
+    await post(`/api/tables/${host.tableId}/action`, { token: guest.token, type: 'ready', ready: true });
     await post(`/api/tables/${host.tableId}/action`, { token: host.token, type: 'start' });
     let sawClock = false, sawVote = false, note = null;
     for (let i = 0; i < 40 && !note; i++) {

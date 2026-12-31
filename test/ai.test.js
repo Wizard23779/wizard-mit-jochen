@@ -86,27 +86,88 @@ function mulberry32(seed) {
   console.log('OK KI-Welt: Umbenennung des Bestands über stabile IDs, Statistiken bleiben');
 }
 
-// --- Online-Simulation: plausibler Wechsel im Band 2–8 ---
+// --- Online-Simulation: Uhrzeit-Bänder (Berlin), schrittweise ---
 {
+  // Ziel-Bänder je Uhrzeit exakt wie vorgegeben.
+  assert.deepStrictEqual(R.aiTargetBand(3), [0, 2], 'Band 3 Uhr');
+  assert.deepStrictEqual(R.aiTargetBand(6), [1, 3], 'Band 6 Uhr');
+  assert.deepStrictEqual(R.aiTargetBand(10), [3, 5], 'Band 10 Uhr');
+  assert.deepStrictEqual(R.aiTargetBand(14), [4, 7], 'Band 14 Uhr');
+  assert.deepStrictEqual(R.aiTargetBand(20), [6, 9], 'Band 20 Uhr');
+  assert.deepStrictEqual(R.aiTargetBand(23), [3, 5], 'Band 23 Uhr');
+  // Zielwert liegt immer im Band, egal welcher Zufallswert kommt.
+  const randB = mulberry32(11);
+  for (let i = 0; i < 200; i++) {
+    for (const h of [0, 3, 7, 10, 14, 20, 23]) {
+      const [lo, hi] = R.aiTargetBand(h);
+      const t = R.aiTargetCount(h, randB);
+      assert.ok(t >= lo && t <= hi, `Zielwert im Band (${h} Uhr): ${t}`);
+    }
+  }
+  // Konvergenz + schrittweise Übergänge: Von leer zur Abend-Spitze
+  // und zurück in die Nacht – pro Takt ändern sich höchstens 2.
   const store = R.emptyStore();
   R.seedAiResidents(store);
   const rand = mulberry32(42);
-  let sawChange = false;
-  for (let i = 0; i < 30; i++) {
-    const before = R.aiOnlineIds(store).join(',');
-    R.aiRotateOnline(store, rand);
-    const ids = R.aiOnlineIds(store);
-    assert.ok(ids.length >= 2 && ids.length <= 8,
-      'Online-Zahl im plausiblen Band: ' + ids.length);
-    if (ids.join(',') !== before) sawChange = true;
-    for (const id of ids) {
-      assert.strictEqual(R.aiIsOnline(store, id), true, 'aiIsOnline stimmt: ' + id);
-      assert.strictEqual(R.publicProfile(store, id).online, true,
-        'Profil zeigt online: ' + id);
+  const runTicks = (hour, n) => {
+    let prev = R.aiOnlineIds(store).length;
+    for (let i = 0; i < n; i++) {
+      R.aiRotateOnline(store, rand, { hour });
+      const cur = R.aiOnlineIds(store).length;
+      assert.ok(Math.abs(cur - prev) <= 2,
+        `Schrittweite pro Takt ≤ 2 (${hour} Uhr): ${prev} → ${cur}`);
+      prev = cur;
     }
+    return prev;
+  };
+  const evening = runTicks(20, 8);
+  assert.ok(evening >= 6 && evening <= 9, 'Abends im Band 6–9: ' + evening);
+  const night = runTicks(3, 8);
+  assert.ok(night >= 0 && night <= 2, 'Nachts im Band 0–2: ' + night);
+  const morning = runTicks(7, 8);
+  assert.ok(morning >= 1 && morning <= 3, 'Morgens im Band 1–3: ' + morning);
+  const midday = runTicks(14, 8);
+  assert.ok(midday >= 4 && midday <= 7, 'Mittags im Band 4–7: ' + midday);
+  for (const id of R.aiOnlineIds(store)) {
+    assert.strictEqual(R.aiIsOnline(store, id), true, 'aiIsOnline stimmt: ' + id);
+    assert.strictEqual(R.publicProfile(store, id).online, true, 'Profil zeigt online: ' + id);
   }
-  assert.ok(sawChange, 'Online-Besetzung wechselt über die Takte');
-  console.log('OK KI-Welt: Online-Rotation wechselt plausibel (Band 2–8)');
+  console.log('OK KI-Welt: Uhrzeit-Bänder (0–2 nachts … 6–9 abends), Übergänge ≤ 2 pro Takt');
+  // Individuelle Färbung: Die Schwerpunkte der Bewohner unterscheiden
+  // sich; nachts (ab leerem Stand) sind nur Nacht-/Abend-Typen online.
+  const types = new Set(R.aiProfiles(store).map(p => R.aiDayType(p.id)));
+  assert.ok(types.size >= 3, 'Bewohner haben unterschiedliche Tages-Schwerpunkte: ' + [...types].join(','));
+  const nightStore = R.emptyStore();
+  R.seedAiResidents(nightStore);
+  const randN = mulberry32(3);
+  for (let i = 0; i < 6; i++) R.aiRotateOnline(nightStore, randN, { hour: 3 });
+  for (const id of R.aiOnlineIds(nightStore)) {
+    const ty = R.aiDayType(id);
+    assert.ok(ty === 'nacht' || ty === 'abend', 'Nachts nur Nacht-/Abend-Typen online, nicht: ' + ty);
+  }
+  const mornStore = R.emptyStore();
+  R.seedAiResidents(mornStore);
+  const randM = mulberry32(4);
+  for (let i = 0; i < 6; i++) R.aiRotateOnline(mornStore, randM, { hour: 7 });
+  for (const id of R.aiOnlineIds(mornStore)) {
+    const ty = R.aiDayType(id);
+    assert.ok(ty === 'morgen' || ty === 'tag', 'Morgens nur Morgen-/Tag-Typen online, nicht: ' + ty);
+  }
+  console.log('OK KI-Welt: individuelle Tages-Schwerpunkte (nachts andere Gesichter als morgens)');
+  // Schutz: Wer in einer Partie/Lobby sitzt (protectedIds), wird
+  // nicht auf offline rotiert – auch nicht bei Zielwert 0.
+  const protStore = R.emptyStore();
+  R.seedAiResidents(protStore);
+  const randP = mulberry32(9);
+  for (let i = 0; i < 6; i++) R.aiRotateOnline(protStore, randP, { hour: 20 });
+  const onlineNow = R.aiOnlineIds(protStore);
+  assert.ok(onlineNow.length >= 4, 'Ausgangslage für Schutz-Test: ' + onlineNow.length);
+  const keep = onlineNow[0];
+  for (let i = 0; i < 10; i++)
+    R.aiRotateOnline(protStore, randP, { hour: 3, target: 0, protectedIds: new Set([keep]) });
+  assert.deepStrictEqual(R.aiOnlineIds(protStore), [keep],
+    'Nur der geschützte Bewohner bleibt online');
+  console.log('OK KI-Welt: sitzende Bewohner werden nicht auf offline rotiert (Schutz)');
 }
 
 // --- Simulierte Spiele: nur KI-Statistiken wachsen ---
@@ -211,7 +272,7 @@ function mulberry32(seed) {
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
     const ranking = server._ranking();
-    const tick = server._aiWorldTick(mulberry32(5));
+    const tick = server._aiWorldTick(mulberry32(5), { hour: 20 }); // feste Stunde → Online-Zahl uhrzeitunabhängig prüfbar
     assert.ok(tick.created >= 14 || R.aiProfiles(ranking).length === 14, 'Server-Takt seedet KI-Bewohner');
     const onlineCount = R.aiOnlineIds(ranking).length;
     assert.ok(onlineCount >= 2, 'nach dem Takt sind KI-Bewohner online');
@@ -282,10 +343,21 @@ function mulberry32(seed) {
       'Bewohner zeigt Liga-Punkte wie ein Profil');
     assert.ok(resLobbySeat.league && resLobbySeat.league.label,
       'Bewohner zeigt Liga wie ein Profil');
-    server._aiSocialStep(zero, now1 + 1000); // setzt nur die Start-Verzögerung (rand 0 → 10 s)
-    assert.strictEqual(aiLobby2.phase, 'lobby', 'Spiel startet nicht sofort beim Beitritt');
-    const step4 = server._aiSocialStep(zero, now1 + 1000 + 10e3 + 1);
-    assert.ok(step4.started.includes(aiLobby2.id), 'KI-Gastgeber startet das Spiel von selbst');
+    // Bereit-System (Dennis): Ohne „Bereit“ des Gastes startet der
+    // Bewohner NIE – auch nicht nach langer Zeit (kein Zwangs-Start).
+    assert.strictEqual(aiLobby2.players.find(p => p.claimed && !p.isBot).ready, false,
+      'Gast startet als „nicht bereit“');
+    server._aiSocialStep(zero, now1 + 1000);
+    assert.strictEqual(aiLobby2.phase, 'lobby', 'kein Start ohne Bereit des Gastes');
+    server._aiSocialStep(zero, now1 + 30 * 60e3);
+    assert.strictEqual(aiLobby2.phase, 'lobby', 'kein Zwangs-Start nach Zeit');
+    // Gast drückt „Bereit“ → der Bewohner-Gastgeber startet zeitnah
+    // (direkt bei der Aktion oder spätestens beim nächsten Takt).
+    const readyRes = await post(`/api/tables/${aiLobby2.id}/action`, { token: joined.data.token, type: 'ready', ready: true });
+    assert.strictEqual(readyRes.status, 200, 'Bereit-Aktion des Gastes ok');
+    const step4 = server._aiSocialStep(zero, now1 + 30 * 60e3 + 1000);
+    assert.ok(step4.started.includes(aiLobby2.id) || aiLobby2.phase !== 'lobby',
+      'KI-Gastgeber startet nach dem Bereit des Gastes');
     assert.notStrictEqual(aiLobby2.phase, 'lobby', 'Spiel läuft nach dem KI-Start');
     const resSeat = aiLobby2.players.find(p => p.aiResident);
     assert.ok(resSeat && resSeat.isBot && resSeat.name === ranking.players[resSeat.aiResident].name,
@@ -310,7 +382,84 @@ function mulberry32(seed) {
       'kein Tages-Eintrag für den Bewohner');
     assert.ok(R.categoryOf(aiLobby2).startsWith('bots-'),
       'Partie zählt für den Menschen als Bot-Partie: ' + R.categoryOf(aiLobby2));
-    console.log('OK KI-Welt: Bewohner-Lobby öffnet, wartet, startet bei Beitritt, löst sich sonst auf');
+    console.log('OK KI-Welt: Bewohner-Lobby öffnet, wartet, startet bei Bereit, löst sich sonst auf');
+
+    // --- Bereit-System vertieft: Wachhund, Verlassen, Waise ---
+    const allOnline = () => { for (const p of R.aiProfiles(ranking)) ranking.aiOnline[p.id] = true; };
+    const mkProfile = async (id, name) => {
+      const prof = { id, name, avatar: 'rot-zauberer', title: 'Schattenwanderer', color: '#e6c877', cardBack: 'standard' };
+      await post('/api/profile', { create: true, profile: prof });
+      return prof;
+    };
+    // Hilfsfunktion: Frische KI-Lobby eröffnen. Zwischen-Takte können
+    // unbemerkt eine leere Ersatz-Lobby eröffnet haben; der erste
+    // Takt räumt sie nach ihrem Fenster auf (setzt den Eröffnungs-
+    // Cooldown neu), der zweite eröffnet nach dem Cooldown – oder der
+    // erste eröffnet direkt, wenn nichts im Weg ist.
+    const hostFreshLobby = (t0) => {
+      const a = server._aiSocialStep(zero, t0);
+      if (a.hosted) return { hosted: a.hosted, at: t0 };
+      const b = server._aiSocialStep(zero, t0 + 2 * 60e3 + 5000);
+      return { hosted: b.hosted, at: t0 + 2 * 60e3 + 5000 };
+    };
+    // Wachhund: Zwei Gäste, einer bereit; beim zweiten geht die
+    // Bereit-Meldung „verloren“ (Flag steht, aber kein Aktions-Aufruf)
+    // → der Sozial-Takt startet die Lobby trotzdem.
+    allOnline();
+    const now3 = now1 + 60 * 60e3;
+    const stepW0 = hostFreshLobby(now3);
+    const nowW = stepW0.at;
+    assert.ok(stepW0.hosted, 'dritte KI-Lobby eröffnet (Wachhund-Test)');
+    const aiLobby3 = server._tables.get(stepW0.hosted);
+    const profA = await mkProfile('ki-gast-3', 'WachhundA');
+    const profB = await mkProfile('ki-gast-4', 'WachhundB');
+    const joinA = await post(`/api/tables/${aiLobby3.id}/join`, { name: 'WachhundA', profile: profA });
+    const joinB = await post(`/api/tables/${aiLobby3.id}/join`, { name: 'WachhundB', profile: profB });
+    assert.strictEqual(joinA.status, 200, 'Gast A tritt bei');
+    assert.strictEqual(joinB.status, 200, 'Gast B tritt bei');
+    const readyA = await post(`/api/tables/${aiLobby3.id}/action`, { token: joinA.data.token, type: 'ready', ready: true });
+    assert.strictEqual(readyA.status, 200, 'Bereit von Gast A ok');
+    assert.strictEqual(aiLobby3.phase, 'lobby', 'ein bereiter Gast allein startet nicht (zweiter fehlt)');
+    aiLobby3.players.find(p => p.profileId === 'ki-gast-4').ready = true; // verlorenes Ereignis simulieren
+    const stepW = server._aiSocialStep(zero, nowW + 5000);
+    assert.ok(stepW.started.includes(aiLobby3.id), 'Wachhund startet die Lobby, sobald alle Gäste bereit sind');
+    assert.notStrictEqual(aiLobby3.phase, 'lobby', 'Wachhund-Partie läuft');
+    console.log('OK Bereit-System: Wachhund startet Bewohner-Lobby trotz verlorener Bereit-Meldung');
+
+    // Verlassen löst Neubewertung aus: Der unbereite Gast geht →
+    // der Bewohner startet mit dem verbliebenen bereiten Gast.
+    allOnline();
+    const stepL0 = hostFreshLobby(nowW + 10 * 60e3);
+    assert.ok(stepL0.hosted, 'vierte KI-Lobby eröffnet (Verlassen-Test)');
+    const aiLobby4 = server._tables.get(stepL0.hosted);
+    const profC = await mkProfile('ki-gast-5', 'BleibtDa');
+    const profD = await mkProfile('ki-gast-6', 'GehtWieder');
+    const joinC = await post(`/api/tables/${aiLobby4.id}/join`, { name: 'BleibtDa', profile: profC });
+    const joinD = await post(`/api/tables/${aiLobby4.id}/join`, { name: 'GehtWieder', profile: profD });
+    assert.strictEqual(joinC.status, 200, 'Gast C tritt bei');
+    assert.strictEqual(joinD.status, 200, 'Gast D tritt bei');
+    await post(`/api/tables/${aiLobby4.id}/action`, { token: joinC.data.token, type: 'ready', ready: true });
+    assert.strictEqual(aiLobby4.phase, 'lobby', 'kein Start, solange ein Gast unbereit ist');
+    const leftD = await post(`/api/tables/${aiLobby4.id}/action`, { token: joinD.data.token, type: 'leave' });
+    assert.strictEqual(leftD.status, 200, 'Verlassen ok');
+    assert.notStrictEqual(aiLobby4.phase, 'lobby', 'nach dem Verlassen des unbereiten Gastes startet der Bewohner');
+    console.log('OK Bereit-System: Verlassen löst Neubewertung aus (Bewohner startet mit dem Rest)');
+
+    // Verwaiste Bewohner-Lobby: Der Gastgeber-Sitz gehört nicht mehr
+    // dem Bewohner → der Takt löst die Lobby sauber auf, statt einen
+    // Menschen endlos warten zu lassen.
+    allOnline();
+    const stepO0 = hostFreshLobby(stepL0.at + 10 * 60e3);
+    assert.ok(stepO0.hosted, 'fünfte KI-Lobby eröffnet (Waisen-Test)');
+    const aiLobby5 = server._tables.get(stepO0.hosted);
+    const profE = await mkProfile('ki-gast-7', 'WaiseGast');
+    const joinE = await post(`/api/tables/${aiLobby5.id}/join`, { name: 'WaiseGast', profile: profE });
+    assert.strictEqual(joinE.status, 200, 'Gast E tritt bei');
+    aiLobby5.players[aiLobby5.hostSeat ?? 0].aiResident = null; // Gastgeber „weg“
+    const stepO = server._aiSocialStep(zero, stepO0.at + 5000);
+    assert.ok(stepO.dissolved.includes(aiLobby5.id), 'verwaiste Bewohner-Lobby wird aufgelöst');
+    assert.ok(!server._tables.has(aiLobby5.id), 'verwaiste Lobby ist weg (kein Endlos-Warten)');
+    console.log('OK Bereit-System: verwaiste Bewohner-Lobby wird sauber aufgelöst');
 
     // Beitritte: Bewohner treten echten offenen Lobbys verzögert bei (max. 2).
     const hostProf2 = { id: 'ki-gast-2', name: 'EchterGastgeber', avatar: 'blau-zauberer', title: 'Schattenwanderer', color: '#7a9cc6', cardBack: 'standard' };

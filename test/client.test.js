@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v114'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=114') && swJs.includes('/style.css?v=114'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v115'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=115') && swJs.includes('/style.css?v=115'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -1972,6 +1972,14 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.ok(menuSrc.includes('▶ Spiel erstellen'), 'Hauptmenü-Button heißt nicht „Spiel erstellen“');
   assert.ok(!menuSrc.includes('▶ Spiel starten'), 'Alter Hauptmenü-Button „Spiel starten“ noch da');
   assert.ok(appJs.includes('Spiel starten (Bots füllen auf)'), 'Lobby-Startbutton umbenannt? Er muss „Spiel starten“ bleiben');
+  // Bereit-System (Dennis): Gäste bekommen einen Bereit-Umschalter in
+  // der Lobby, der Gastgeber sieht „Warte auf Bereit von: …“, und die
+  // Spielerkarten zeigen Bereit/Nicht-bereit-Vermerke.
+  assert.ok(appJs.includes('id="ready"'), 'Bereit-Button der Gäste fehlt in der Lobby');
+  assert.ok(appJs.includes("type:'ready'"), 'Bereit-Aktion wird vom Client nicht geschickt');
+  assert.ok(appJs.includes('Warte auf Bereit von:'), 'Warte-Hinweis auf unbereite Gäste fehlt in der Lobby');
+  assert.ok(appJs.includes('ready-chip') && appJs.includes('notready-chip'), 'Bereit-Vermerke an den Lobby-Karten fehlen');
+  assert.ok(css.includes('.chip.ready-chip') && css.includes('.chip.notready-chip'), 'Bereit-Vermerk-Styles fehlen');
   // Tages-Challenge: kein Grid-Button mehr, dafür Symbol in der Leiste.
   assert.ok(!menuSrc.includes('id="menu-daily"') === false, 'Challenge-Symbol fehlt in der Leiste');
   assert.ok(menuSrc.includes("$('#menu-daily').onclick") || appJs.includes("$('#menu-daily')"),
@@ -2055,7 +2063,8 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.ok(appJs.includes("lb.onclick = () => setupMenu()"), 'Lobby-Zurück führt nicht in die Setup-Ansicht');
   assert.ok(!appJs.includes("lb.onclick = () => leaveGame()"), 'Lobby-Zurück darf nicht mehr verlassen');
   assert.ok(appJs.includes('⭐ Gastgeber'), 'Gastgeber-Kennzeichnung fehlt in der Lobby');
-  assert.ok(appJs.includes('state.mySeat===(state.hostSeat ?? 0)'), 'Start-Recht hängt nicht am hostSeat');
+  assert.ok(appJs.includes('const hostSeat = state.hostSeat ?? 0') && appJs.includes('state.mySeat === hostSeat'),
+    'Start-Recht hängt nicht am hostSeat');
   console.log('OK Client: Lobby-Zurück-Button, Gastgeber-Chip, Start-Recht per hostSeat');
 }
 {
