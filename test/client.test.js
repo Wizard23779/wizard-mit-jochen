@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v120'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=120') && swJs.includes('/style.css?v=120'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v123'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=123') && swJs.includes('/style.css?v=123'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -2154,6 +2154,80 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.ok(appJs.includes("presentUnlockItems(items, '🏆 Neue Erfolge freigeschaltet!')"), 'Hauptmenü-Weg nicht über presentUnlockItems');
   assert.ok(appJs.includes("presentUnlockItems(items, '✨ Neuer Erfolg freigeschaltet!')"), 'Spielende-Weg nicht über presentUnlockItems');
   console.log('OK Client: Freischalt-Overlays am Spielende + im Hauptmenü, Gesehen-Status serverseitig, exakt einmal');
+}
+{
+  // „Was ist neu“-Overlay (Dennis): Nach jedem Update zeigt das
+  // Hauptmenü beim ersten Start einmalig die Änderungen als
+  // Stichpunkte (Titel „SHADOWTRICK Alpha“). Gezeigt wird alles ab
+  // dem zuletzt gesehenen Stand (wiz-news-seen), neueste Version
+  // zuerst – wer Versionen überspringt, bekommt sie nachgereicht.
+  // Der Gesehen-Stand wird erst beim Wegklicken gespeichert
+  // (hideUpdateNewsOverlay -> markUpdateNewsSeen), nicht beim Zeigen.
+  for (const marker of ['const UPDATE_NOTES', 'function unseenUpdateNotes', 'function maybeShowUpdateNews',
+    'function showUpdateNewsOverlay', 'function hideUpdateNewsOverlay', 'wiz-news-seen',
+    'SHADOWTRICK Alpha', 'Neues Update – das hat sich geändert:', 'news-overlay',
+    'markUpdateNewsSeen(APP_BUILD); // Gesehen-Stand erst beim Wegklicken speichern'])
+    assert.ok(appJs.includes(marker), `Update-News-Marker fehlt: ${marker}`);
+  assert.ok(css.includes('#news-overlay') && css.includes('.news-card') && css.includes('.news-list'),
+    'Update-News-Stil fehlt');
+  // Schließen per Button UND per Tipp auf den Hintergrund (wie beim
+  // Freischalt-Overlay).
+  assert.ok(appJs.includes("el.querySelector('.news-close').onclick = hideUpdateNewsOverlay")
+    && appJs.includes('if (e.target === el) hideUpdateNewsOverlay()'),
+    'Update-News nicht per Knopf und Hintergrund-Tipp schließbar');
+  // Nur im Hauptmenü (nie im Spiel) und nie über einem offenen
+  // Freischalt-Overlay: maybeShowUpdateNews bricht außerhalb von
+  // 'main' ab und wartet, solange #unlock-overlay sichtbar ist.
+  const newsAt = appJs.indexOf('function maybeShowUpdateNews()');
+  const newsSrc = appJs.slice(newsAt, appJs.indexOf('function showUpdateNewsOverlay', newsAt));
+  assert.ok(newsSrc.includes("currentScreen !== 'main'"), 'Update-News nicht auf das Hauptmenü beschränkt');
+  assert.ok(newsSrc.includes("$('#unlock-overlay')") && newsSrc.includes("classList.contains('hidden')"),
+    'Update-News wartet nicht auf das Freischalt-Overlay');
+  // Aufruf hängt im Hauptmenü direkt hinter dem Freischalt-Check.
+  const menuAt = appJs.indexOf('function mainMenu()');
+  const menuSrc = appJs.slice(menuAt, appJs.indexOf('function profileMenu()', menuAt));
+  assert.ok(menuSrc.includes('checkUnlockNews();') && menuSrc.includes('maybeShowUpdateNews();'),
+    'Update-News wird im Hauptmenü nicht geprüft');
+  assert.ok(menuSrc.indexOf('checkUnlockNews();') < menuSrc.indexOf('maybeShowUpdateNews();'),
+    'Update-News muss nach dem Freischalt-Check kommen');
+  // Die eigene Version kommt aus der Asset-Version (app.js?v=…) –
+  // keine zweite Versions-Wahrheit im Client.
+  assert.ok(appJs.includes('function detectAppBuild()') && appJs.includes('const APP_BUILD = detectAppBuild();')
+    && appJs.includes('[?&]v=(\\d+)'), 'Update-News-Version hängt nicht an der Asset-Version');
+
+  // Reine Logik als VM-Test: Datentabelle + Gesehen-Stand.
+  const blockAt = appJs.indexOf('const UPDATE_NOTES');
+  const blockEnd = appJs.indexOf('// Ende der reinen Update-News-Logik', blockAt);
+  assert.ok(blockAt > -1 && blockEnd > blockAt, 'Update-News-Logikblock nicht gefunden');
+  const store = {};
+  const nctx = { localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } } };
+  vm.runInNewContext(appJs.slice(blockAt, blockEnd)
+    + '; this.unseen = unseenUpdateNotes; this.seen = updateNewsSeenVersion; this.mark = markUpdateNewsSeen;', nctx);
+  // Frischer Client (nie gesehen), Stand v122 (wie nach dem Update
+  // von Live-v120): v121 + v122 werden nachgereicht, neueste zuerst.
+  // (Versionslisten per JSON vergleichen – VM-Kontext hat eigene
+  // Array-Prototypen, deepStrictEqual würde daran scheitern.)
+  let list = nctx.unseen(nctx.seen(), 122);
+  assert.strictEqual(JSON.stringify(list.map(g => g.version)), '[122,121]', 'Frisch: v122 + v121, neueste zuerst');
+  assert.ok(list[0].items.some(t => t.includes('Nach jedem Update zeigen wir dir hier kurz')),
+    'v122-Punkt fehlt');
+  assert.ok(list[1].items.some(t => t.includes('Tisch bei 6 Spielern komplett neu angeordnet')),
+    'v121-Punkt (Tisch) fehlt');
+  assert.ok(list[1].items.some(t => t.includes('Keine schwarze Leerfläche mehr unter dem Tisch')),
+    'v121-Punkt (Leerfläche) fehlt');
+  // Nach dem Wegklicken (Gesehen-Stand = eigene Version) und einem
+  // Neustart erscheint das Overlay nicht mehr.
+  nctx.mark(122);
+  assert.strictEqual(nctx.seen(), 122, 'Gesehen-Stand wurde nicht gespeichert');
+  assert.strictEqual(nctx.unseen(nctx.seen(), 122).length, 0, 'Nach dem Schließen darf nichts mehr kommen');
+  // Wer v121 schon gesehen hat, bekommt nur die v122-Punkte.
+  store['wiz-news-seen'] = '121';
+  list = nctx.unseen(nctx.seen(), 122);
+  assert.strictEqual(JSON.stringify(list.map(g => g.version)), '[122]', 'Ab v121 gesehen: nur v122 zeigen');
+  // Einträge, die neuer sind als die eigene Version, nie zeigen.
+  assert.strictEqual(JSON.stringify(nctx.unseen(0, 121).map(g => g.version)), '[121]',
+    'v122 darf auf einem v121-Client nicht auftauchen');
+  console.log('OK Client: „Was ist neu“-Overlay – Stichpunkte ab Gesehen-Stand, neueste zuerst, Gesehen erst beim Wegklicken, nur im Hauptmenü');
 }
 {
   // Anleitung komplett neu verfasst (Dennis): eigene Formulierungen,

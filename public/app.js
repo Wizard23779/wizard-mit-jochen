@@ -3689,6 +3689,97 @@ async function checkUnlockNews() {
     presentUnlockItems(items, '🏆 Neue Erfolge freigeschaltet!');
   } catch { unlockNewsChecked = false; }
 }
+// ---------- „Was ist neu“-Overlay (Dennis) ----------
+// Nach jedem Update zeigt das Hauptmenü beim ersten Start einmalig,
+// was sich geändert hat – kurz und knackig in Spielersprache, ohne
+// Technik-Jargon. Die Stichpunkte stehen in UPDATE_NOTES; künftige
+// Builds tragen ihre Punkte NUR dort ein (eine Stelle, pro Version
+// ein Eintrag). Gezeigt wird alles, was neuer ist als der zuletzt
+// gesehene Stand (localStorage „wiz-news-seen“) – wer Versionen
+// überspringt, bekommt die fehlenden Punkte nachgereicht. Der
+// Gesehen-Stand wird erst beim Wegklicken gespeichert. Die eigene
+// Version kommt aus der Asset-Version der Seite (app.js?v=…) –
+// dieselbe Versionsführung wie SW-Cache und Cache-Busting, keine
+// zweite Versions-Wahrheit.
+const UPDATE_NOTES = {
+  121: [
+    'Tisch bei 6 Spielern komplett neu angeordnet: alle Namen gut lesbar, jede Karte klar an ihrem Platz',
+    'Keine schwarze Leerfläche mehr unter dem Tisch',
+  ],
+  122: [
+    'Neu: Nach jedem Update zeigen wir dir hier kurz, was sich geändert hat',
+  ],
+  123: [
+    'Tisch bei 6 Spielern neu angeordnet: oben und unten je drei Spieler, die Karten liegen direkt an den Kästen – sofort klar, wer was gespielt hat',
+  ],
+};
+// Reine Logik (testbar): alle Einträge neuer als der gesehene Stand
+// und nicht neuer als die eigene Version, neueste Version zuerst.
+function unseenUpdateNotes(seenVersion, currentVersion) {
+  return Object.keys(UPDATE_NOTES)
+    .map(Number)
+    .filter(v => v > (seenVersion || 0) && v <= currentVersion)
+    .sort((a, b) => b - a)
+    .map(v => ({ version: v, items: UPDATE_NOTES[v] }));
+}
+function updateNewsSeenVersion() {
+  try { return parseInt(localStorage.getItem('wiz-news-seen'), 10) || 0; } catch { return 0; }
+}
+function markUpdateNewsSeen(version) {
+  try { localStorage.setItem('wiz-news-seen', String(version)); } catch { /* nur lokal */ }
+}
+// Ende der reinen Update-News-Logik (darüber keine DOM-Zugriffe).
+function detectAppBuild() {
+  try {
+    const src = (document.currentScript && document.currentScript.src)
+      || (document.querySelector('script[src*="app.js?v="]') || {}).src || '';
+    const m = /[?&]v=(\d+)/.exec(src);
+    if (m) return parseInt(m[1], 10);
+  } catch { /* ohne erkennbare Asset-Version kein Overlay */ }
+  return 0;
+}
+const APP_BUILD = detectAppBuild();
+let updateNewsState = 'idle'; // idle | waiting | shown
+function maybeShowUpdateNews() {
+  if (updateNewsState !== 'idle') return;
+  const entries = unseenUpdateNotes(updateNewsSeenVersion(), APP_BUILD);
+  if (!entries.length) return;
+  if (currentScreen !== 'main') return; // nur im Hauptmenü, nie im Spiel
+  updateNewsState = 'waiting';
+  let tries = 0;
+  const attempt = () => {
+    if (currentScreen !== 'main') { updateNewsState = 'idle'; return; } // später im Hauptmenü zeigen
+    // Nicht über ein offenes Freischalt-Overlay legen: erst anzeigen,
+    // wenn es weg ist – beide kommen nacheinander, nie übereinander.
+    const u = $('#unlock-overlay');
+    if (u && !u.classList.contains('hidden')) {
+      if (++tries > 40) { updateNewsState = 'idle'; return; } // nicht ewig warten, nächster Menü-Besuch versucht es erneut
+      setTimeout(attempt, 750);
+      return;
+    }
+    updateNewsState = 'shown';
+    showUpdateNewsOverlay(entries);
+  };
+  setTimeout(attempt, 400); // dem Freischalt-Check einen Moment Vorsprung geben
+}
+function showUpdateNewsOverlay(entries) {
+  if (!entries || !entries.length) return;
+  let el = $('#news-overlay');
+  if (!el) { el = document.createElement('div'); el.id = 'news-overlay'; document.body.appendChild(el); }
+  el.innerHTML = `<div class="news-card"><div class="news-title">SHADOWTRICK Alpha</div>`
+    + `<div class="news-sub">Neues Update – das hat sich geändert:</div>`
+    + entries.map(g => `<div class="news-ver">Update ${g.version}</div><ul class="news-list">`
+      + g.items.map(t => `<li>${esc(t)}</li>`).join('') + `</ul>`).join('')
+    + `<button type="button" class="btn news-close">Alles klar</button></div>`;
+  el.classList.remove('hidden');
+  el.querySelector('.news-close').onclick = hideUpdateNewsOverlay;
+  el.onclick = e => { if (e.target === el) hideUpdateNewsOverlay(); };
+}
+function hideUpdateNewsOverlay() {
+  const el = $('#news-overlay');
+  if (el) el.classList.add('hidden');
+  markUpdateNewsSeen(APP_BUILD); // Gesehen-Stand erst beim Wegklicken speichern
+}
 function refreshDailyBadge() {
   const t = berlinToday();
   const dayEl = $('#cal-day'), dowEl = $('#cal-dow');
@@ -3789,6 +3880,7 @@ function mainMenu() {
   markDailySeen();
   refreshDailyBadge();
   checkUnlockNews();
+  maybeShowUpdateNews();
   startPresence();
   startLobbyPolling();
   savedTableHook = null; // Setup-Hook gilt nur in der Setup-Ansicht
@@ -5447,11 +5539,16 @@ function isLeaderSeat(seat) {
   return state.leader === seat && !['lobby','roundEnd','gameEnd'].includes(state.phase);
 }
 // Titel + Name + Level vollständig zeigen: Schrift wird stufenweise
-// kleiner und darf umbrechen, statt mit „...“ abzuschneiden.
+// kleiner und darf umbrechen, statt mit „...“ abzuschneiden. Die
+// Namensfläche in der Box hat eine FESTE Höhe von zwei Zeilen – die
+// Stufen (bis name-xxlong für Titel + langer Name) sind so gewählt,
+// dass auch „Schattenwanderer Dennis · Lv. 1“ sauber in zwei Zeilen
+// passt und die Box nie höher wird als die anderen (Dennis-Befund:
+// eigene Box durch dreizeiligen Namen gesprengt).
 function badgeNameClass(name) {
   const len = String(name || '').length;
   return len <= 14 ? 'name-short' : len <= 21 ? 'name-medium'
-    : len <= 29 ? 'name-long' : 'name-xlong';
+    : len <= 29 ? 'name-long' : len <= 44 ? 'name-xlong' : 'name-xxlong';
 }
 function badge(p) {
   const latestEmote = [...(state.emotes||[])].reverse().find(e=>e.seat===p.seat && Date.now()-e.at<6000);
@@ -5467,10 +5564,10 @@ function badge(p) {
   return `<div class="badge ${turn?'turn':''} ${leader?'leader':''} ${leader && p.seat===state.mySeat?'own-leader':''}">
     ${playerAvatarHtml(p,'small')}
     <div class="bname ${badgeNameClass(displayName(p))}"><span class="bname-text" title="${esc(displayName(p))}">${softHyphenHtml(displayName(p))}</span></div>
-    <div class="bbid">${p.bid!==null ? 'Ansage '+p.bid
+    <div class="bbid"><span class="bbid-text">${p.bid!==null ? 'Ansage '+p.bid
       : p.bidDone ? (state.bidMode==='geheim' ? 'Ansage geheim' : 'Ansage ✓')
-      : 'Ansage –'} ${dots(p)} ${identityChip} <span class="bscore" title="Punkte">${p.score} Pkt</span></div>
-    ${chips ? `<div class="bchips">${chips}</div>` : ''}
+      : 'Ansage –'}</span>${dots(p)}${identityChip}<span class="bscore" title="Punkte">${p.score} Pkt</span></div>
+    <div class="bchips">${chips}</div>
     ${latestEmote ? `<div class="emote-bubble">${latestEmote.icon} ${esc(latestEmote.text)}</div>` : ''}
   </div>`;
 }
@@ -5696,18 +5793,28 @@ const SEATS = {
   // Ebene, kein Versatz: 3 Spieler: oben Mitte + unten zwei Ecken;
   // 4 Spieler: 2×2 (oben zwei, unten zwei); 5 Spieler: oben zwei,
   // Mitte zwei (links/rechts exakt gleich hoch), unten eigene Box
-  // in der Mitte; 6 Spieler: gerades 2-Spalten-Raster mit 3 Reihen
-  // (oben/Mitte/unten je zwei) – die eigene Box steht in der linken
-  // Spalte unter dem Spieler oben links und in der unteren Reihe
-  // neben der Box unten rechts. Alle Boxen einer Spielerzahl sind
-  // gleich groß (CSS). Die Seiten-Sitze der Mittelreihe sind im
-  // Anker so versetzt, dass ihre Box-Kanten trotz der seitlichen
-  // Verankerung (translate) exakt in der Spalte der Eck-Boxen
-  // liegen. Geometrie per Layout-Test geprüft (test/layout.test.js).
+  // in der Mitte; 6 Spieler: zwei Reihen à drei Boxen (oben drei am
+  // Rand, unten drei, eigene Box unten Mitte – nach Dennis'
+  // freigegebenem Mockup). Alle Boxen einer Spielerzahl sind
+  // gleich groß (CSS). Die Seiten-Sitze der Mittelreihe (5 Spieler)
+  // sind im Anker so versetzt, dass ihre Box-Kanten trotz der
+  // seitlichen Verankerung (translate) exakt in der Spalte der
+  // Eck-Boxen liegen. Geometrie per Layout-Test geprüft
+  // (test/layout.test.js).
   3: { 0:[22,100,'bottom'], 1:[50,0,'top'], 2:[78,100,'bottom'] },
   4: { 0:[20,100,'bottom'], 1:[20,0,'top'], 2:[80,0,'top'], 3:[80,100,'bottom'] },
   5: { 0:[50,100,'bottom'], 1:[16.6,50,'left'], 2:[22,0,'top'], 3:[78,0,'top'], 4:[83.4,50,'right'] },
-  6: { 0:[19,100,'bottom'], 1:[14.8,50,'left'], 2:[19,0,'top'], 3:[81,0,'top'], 4:[85.2,50,'right'], 5:[81,100,'bottom'] },
+  // 6 Spieler: NEUE Anordnung nach Dennis' freigegebenem Mockup
+  // (31.12.): oben am Rand EINE Reihe mit drei Boxen nebeneinander,
+  // unten eine Reihe mit drei Boxen (die eigene Box unten in der
+  // Mitte) – keine Mittel-Sitze mehr. Die Boxen sind kleiner als
+  // die alten 140-px-Boxen (min(120px,32.8%), siehe CSS), alle exakt
+  // gleich groß, die Spalten-Anker (17/50/83) teilen den Tisch in
+  // drei gleich breite Spalten. Sitzfolge wie bisher im Uhrzeigersinn
+  // um den Tisch: ich (unten Mitte) → unten links → oben links →
+  // oben Mitte → oben rechts → unten rechts. Geometrie per
+  // Layout-Test geprüft (test/layout.test.js).
+  6: { 0:[50,100,'bottom'], 1:[17,100,'bottom'], 2:[17,0,'top'], 3:[50,0,'top'], 4:[83,0,'top'], 5:[83,100,'bottom'] },
 };
 // Ring-Positionen der Karten auf dem Tisch (Mittelpunkte, % der
 // Tischfläche) – gespielte Karten und in Runde 1 die verdeckten
@@ -5726,8 +5833,18 @@ const RING = {
   // (test/layout.test.js).
   3: { 0:[30,69], 1:[50,31], 2:[70,69] },
   4: { 0:[30,69], 1:[30,31], 2:[70,31], 3:[70,69] },
-  5: { 0:[50,70], 1:[16,70], 2:[33,30], 3:[67,30], 4:[84,70] },
-  6: { 0:[38,70], 1:[18,70], 2:[30,30], 3:[70,30], 4:[82,70], 5:[62,70] },
+  // 5 Spieler: Karten der oberen Boxen stehen jetzt in deren Spalte
+  // (29/71 statt 33/67) und die untere Reihe liegt einen Tick tiefer
+  // (71), damit die Mittel-Boxen trotz fester Boxhöhe (62 px) frei
+  // bleiben – Zuordnung Box ↔ Karte ist damit eindeutig.
+  5: { 0:[50,71], 1:[16,71], 2:[29,29], 3:[71,29], 4:[84,71] },
+  // 6 Spieler (Mockup-Anordnung): Jede Karte steht exakt in der
+  // Spalte ihrer Box (x = Box-Anker 17/50/83) – die Karten der
+  // oberen Reihe (rel2/3/4) direkt UNTER ihren Boxen (obere
+  // Karten-Reihe, y=29), die Karten der unteren Reihe (rel0/1/5)
+  // direkt ÜBER ihren Boxen (untere Karten-Reihe, y=71). Zwei
+  // saubere Reihen in der Tischmitte, Zuordnung auf einen Blick.
+  6: { 0:[50,71], 1:[17,71], 2:[17,29], 3:[50,29], 4:[83,29], 5:[83,71] },
 };
 function renderGame() {
   app.className = 'game'; document.body.className = '';
@@ -5835,13 +5952,19 @@ function renderGame() {
     const rel = (p.seat - state.mySeat + n) % n;
     const [x, y, side] = SEATS[n][rel];
     const play = trickSucked ? null : playOf(p.seat); // abgeräumter Stich bleibt vom Tisch
+    // 6 Spieler, untere Reihe: Das Karten-Label steht ÜBER der Karte
+    // (zur Tischmitte hin, wie bei der eigenen Karte) – unter der
+    // Karte würde es auf kurzen Tischen mit der Box darunter
+    // kollidieren. So sitzt jedes Label in der eigenen Spalte
+    // mittig bei seiner Karte (Mockup-Anordnung).
+    const lowerCls = n===6 && side==='bottom' && rel!==0 ? ' lower-card' : '';
     html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}</div>`;
     if (!play && forehead && p.seat !== state.mySeat && p.hand.length) {
       // Verdeckte Karte (Runde 1) liegt wie eine gespielte Karte auf
       // dem Ring-Platz des Spielers – nicht mehr in der Box-Spalte.
       const tag = tableLabel(p.hand[0]);
       const [rx, ry] = RING[n][rel];
-      ringHtml += `<button type="button" class="seat-card table-card zoomable ${rel===0?'own-card':''}" style="left:${rx}%;top:${ry}%" data-zoom-card="${p.hand[0]}" data-zoom-owner="Verdeckte Karte von ${esc(displayName(p))}" aria-label="Verdeckte Karte von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(p.hand[0])}" src="${cardImg(p.hand[0])}" alt="">
+      ringHtml += `<button type="button" class="seat-card table-card zoomable ${rel===0?'own-card':''}${lowerCls}" style="left:${rx}%;top:${ry}%" data-zoom-card="${p.hand[0]}" data-zoom-owner="Verdeckte Karte von ${esc(displayName(p))}" aria-label="Verdeckte Karte von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(p.hand[0])}" src="${cardImg(p.hand[0])}" alt="">
         ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}</button>`;
     }
     if (play) {
@@ -5849,7 +5972,7 @@ function renderGame() {
       const justPlayed = state.trick.length && state.trick[state.trick.length-1].seat===p.seat && ['playing','trickPause'].includes(state.phase);
       const tag = tableLabel(play.cardId, play);
       const [rx, ry] = RING[n][rel];
-      ringHtml += `<button type="button" class="seat-card table-card zoomable ${rel===0?'own-card':''} ${winner?'winner':''} ${justPlayed?'just-played':''}" style="left:${rx}%;top:${ry}%" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, state.trick, state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><span class="card-wrap"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">${suitChoiceBadge(play)}${derivedSuitBadge(play, state.trick, state.trump, state.einfarbig)}</span>
+      ringHtml += `<button type="button" class="seat-card table-card zoomable ${rel===0?'own-card':''}${lowerCls} ${winner?'winner':''} ${justPlayed?'just-played':''}" style="left:${rx}%;top:${ry}%" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, state.trick, state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><span class="card-wrap"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">${suitChoiceBadge(play)}${derivedSuitBadge(play, state.trick, state.trump, state.einfarbig)}</span>
         ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}${winner?'<span class="crown">👑</span>':''}</button>`;
     }
   }
