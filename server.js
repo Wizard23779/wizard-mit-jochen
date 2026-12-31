@@ -1624,6 +1624,7 @@ const server = http.createServer(async (req, res) => {
           einfarbig: b.daily ? dv.einfarbig : b.einfarbig, grossmagier: b.daily ? dv.grossmagier : b.grossmagier,
           trumpFirstRound: b.daily ? dv.trumpFirstRound : b.trumpFirstRound === true,
           difficulty: b.daily ? dv.difficulty : b.difficulty, tempo: b.tempo, announce: b.announce, tutorial: b.tutorial === true,
+          tutorialSpecial: b.tutorialSpecial === true,
           daily: b.daily === true, dailyDate, dailySpec: dv, seed: b.daily ? 'shadowtrick-daily-' + dailyDate : null,
           seriesGames: b.seriesGames });
         tables.set(t.id, t); noteHumanContact(t); touch(t);
@@ -2199,6 +2200,7 @@ const server = http.createServer(async (req, res) => {
           case 'dieb': E.diebSwap(t, seat, b.target, b.giveCardId); break;
           case 'wolke': E.wolkeAdjust(t, seat, b.delta); break;
           case 'jongleur': E.jongleurPass(t, seat, b.cardId); break;
+          case 'tutAck': E.tutAck(t, seat); break;
           case 'collect': E.collectTrick(t); break;
           case 'nextRound':
             if (t.phase !== 'roundEnd') throw new Error('Runde läuft noch.');
