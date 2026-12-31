@@ -1551,12 +1551,19 @@ function leaderboard(store, profileId = '') {
   return result;
 }
 // --- Lebendige Welt: Stamm-KI-Spieler (Dennis) ---
-// Feste KI-Bewohner mit kurzen GAMER-TAGS, so wie sich echte Spieler
-// nennen (Dennis: Vorbild sind echte Spieler-Tags wie „ka06“ oder
-// „Luna“) – entweder Buchstaben+Zahlen-Codes („le04“, „mi.12“) oder
-// knappe Ein-Wort-Tags („Luna“, „Fynn“). Bewusst KEINE vollen, brav
-// klingenden Vornamen mehr (die frühere Regel „nur Vornamen“ ist
-// ausdrücklich überholt) und KEINE Fantasy-Namen wie die Tisch-Bots.
+// Feste KI-Bewohner mit GAMER-TAGS, so wie sich echte Spieler nennen.
+// Finale Kalibrierung (Dennis): ein WILDER, zufällig wirkender Mix,
+// der bewusst NICHT nach System aussieht – deutsche und englische
+// Namen gemischt: kurze Tags, Wort-Kombis (CamelCase, DE + EN),
+// klein geschriebene Tags, gestylte Varianten (Doppel-Buchstabe,
+// sinnvolle Zahl). Einzelne Namen dürfen Zahlen tragen, wenn sie in
+// den Mix passen – aber NICHT mehr alle einheitlich Initialen +
+// Ziffern („le04“/„ha03“ & Co. sind ausdrücklich raus). Keine zwei
+// Namen sind nach derselben Formel gebaut. Bewusst KEINE vollen,
+// brav klingenden Vornamen mehr (die frühere Regel „nur Vornamen“
+// ist ausdrücklich überholt) und KEINE Fantasy-Namen wie die
+// Tisch-Bots. „Luna“ bleibt: Der Tag existiert auch bei einem echten
+// Spieler und passt in den Mix.
 // Sie haben echte, persistente Profile, sind zeitweise „online“ und
 // spielen untereinander Partien, damit die Welt bewohnt wirkt. Harte
 // Grenzen: Sie nehmen NIE an der Menschen-Liga („Online gegen
@@ -1572,35 +1579,35 @@ function leaderboard(store, profileId = '') {
 // IDs deshalb ausdrücklich mit (sie entstanden ursprünglich aus
 // aiResidentId der alten Vornamen, z. B. ai-lena).
 const AI_RESIDENTS = [
-  { id:'ai-leon-k', name:'le04', avatar:'rot-zauberer', color:'#e6c877' },
-  { id:'ai-lukas-m', name:'lu07', avatar:'blau-zauberer', color:'#7a9cc6' },
-  { id:'ai-mia-s', name:'mi.12', avatar:'gruen-zauberer', color:'#8fd0a8' },
-  { id:'ai-emma-l', name:'Emmi', avatar:'gelb-zauberer', color:'#e0664f' },
-  { id:'ai-finn-b', name:'Fynn', avatar:'rot-narr', color:'#7a9cc6' },
-  { id:'ai-hanna-r', name:'ha03', avatar:'blau-narr', color:'#b48ce0' },
-  { id:'ai-jonas-w', name:'Jo05', avatar:'gruen-narr', color:'#e6c877' },
-  { id:'ai-lea-h', name:'Leax', avatar:'gelb-narr', color:'#8fd0a8' },
-  { id:'ai-tim-g', name:'ti08', avatar:'rot-13', color:'#e0664f' },
-  { id:'ai-laura-n', name:'Milo', avatar:'blau-13', color:'#b48ce0' },
-  { id:'ai-max-f', name:'Maxx', avatar:'gruen-13', color:'#e6c877' },
-  { id:'ai-sophie-a', name:'so09', avatar:'gelb-13', color:'#7a9cc6' },
-  { id:'ai-elias-d', name:'el06', avatar:'sonder-drache', color:'#e0664f' },
-  { id:'ai-marie-p', name:'Mika', avatar:'sonder-fee', color:'#b48ce0' },
+  { id:'ai-leon-k', name:'Nox', avatar:'rot-zauberer', color:'#e6c877' },
+  { id:'ai-lukas-m', name:'FrostyVolt', avatar:'blau-zauberer', color:'#7a9cc6' },
+  { id:'ai-mia-s', name:'miesepeter', avatar:'gruen-zauberer', color:'#8fd0a8' },
+  { id:'ai-emma-l', name:'Vexa', avatar:'gelb-zauberer', color:'#e0664f' },
+  { id:'ai-finn-b', name:'TurboSchnecke', avatar:'rot-narr', color:'#7a9cc6' },
+  { id:'ai-hanna-r', name:'hxze', avatar:'blau-narr', color:'#b48ce0' },
+  { id:'ai-jonas-w', name:'QuietStorm', avatar:'gruen-narr', color:'#e6c877' },
+  { id:'ai-lea-h', name:'Pausenbrot', avatar:'gelb-narr', color:'#8fd0a8' },
+  { id:'ai-tim-g', name:'1Tap', avatar:'rot-13', color:'#e0664f' },
+  { id:'ai-laura-n', name:'Pesto', avatar:'blau-13', color:'#b48ce0' },
+  { id:'ai-max-f', name:'Starkk', avatar:'gruen-13', color:'#e6c877' },
+  { id:'ai-sophie-a', name:'SnackScout', avatar:'gelb-13', color:'#7a9cc6' },
+  { id:'ai-elias-d', name:'Onyx', avatar:'sonder-drache', color:'#e0664f' },
+  { id:'ai-marie-p', name:'Keksdose', avatar:'sonder-fee', color:'#b48ce0' },
   // Erweiterung des Pools (Dennis): mehr Tags, damit über den Tag
   // verteilt unterschiedliche Gesichter auftauchen. IDs fix wie oben.
-  { id:'ai-lena', name:'Nala', avatar:'sonder-werwolf', color:'#8fd0a8' },
-  { id:'ai-paul', name:'pa08', avatar:'sonder-dieb', color:'#e6c877' },
-  { id:'ai-felix', name:'fe03', avatar:'sonder-jongleur', color:'#7a9cc6' },
-  { id:'ai-noah', name:'no04', avatar:'sonder-gestaltenwandler', color:'#e0664f' },
-  { id:'ai-ben', name:'be99', avatar:'sonder-bannkreis', color:'#b48ce0' },
-  { id:'ai-luis', name:'Lio', avatar:'sonder-umkehr', color:'#8fd0a8' },
-  { id:'ai-anna', name:'Nia', avatar:'sonder-fluchweberin', color:'#e6c877' },
-  { id:'ai-clara', name:'Kira', avatar:'sonder-bluttrinker', color:'#7a9cc6' },
-  { id:'ai-david', name:'da.07', avatar:'blau-zauberer', color:'#e0664f' },
-  { id:'ai-simon', name:'si10', avatar:'gruen-narr', color:'#b48ce0' },
-  { id:'ai-julia', name:'Juna', avatar:'gelb-zauberer', color:'#8fd0a8' },
-  { id:'ai-nico', name:'ni.06', avatar:'rot-narr', color:'#e6c877' },
-  { id:'ai-lisa', name:'Ivy', avatar:'blau-13', color:'#e0664f' },
+  { id:'ai-lena', name:'Nxva', avatar:'sonder-werwolf', color:'#8fd0a8' },
+  { id:'ai-paul', name:'LagMuffin', avatar:'sonder-dieb', color:'#e6c877' },
+  { id:'ai-felix', name:'Frostyy', avatar:'sonder-jongleur', color:'#7a9cc6' },
+  { id:'ai-noah', name:'Donnerwetter', avatar:'sonder-gestaltenwandler', color:'#e0664f' },
+  { id:'ai-ben', name:'famos', avatar:'sonder-bannkreis', color:'#b48ce0' },
+  { id:'ai-luis', name:'PixelPilgrim', avatar:'sonder-umkehr', color:'#8fd0a8' },
+  { id:'ai-anna', name:'SofaSurfer', avatar:'sonder-fluchweberin', color:'#e6c877' },
+  { id:'ai-clara', name:'kyro', avatar:'sonder-bluttrinker', color:'#7a9cc6' },
+  { id:'ai-david', name:'Fehler404', avatar:'blau-zauberer', color:'#e0664f' },
+  { id:'ai-simon', name:'Bolt', avatar:'gruen-narr', color:'#b48ce0' },
+  { id:'ai-julia', name:'mondlicht', avatar:'gelb-zauberer', color:'#8fd0a8' },
+  { id:'ai-nico', name:'Rogue', avatar:'rot-narr', color:'#e6c877' },
+  { id:'ai-lisa', name:'Zimtschnecke', avatar:'blau-13', color:'#e0664f' },
   { id:'ai-lara', name:'Luna', avatar:'gruen-13', color:'#7a9cc6' },
 ];
 function aiResidentId(name) {
@@ -1665,7 +1672,8 @@ function seedAiResidents(store) {
     const p = store.players[id];
     p.ai = true;
     // Name wird über die stabile ID mit der Liste abgeglichen und bei
-    // Abweichung umbenannt (Bestand „Leon“ → Gamer-Tag „le04“);
+    // Abweichung umbenannt (Bestand zieht bei jeder Namensgeneration
+    // per ID mit, z. B. „Leon“ → … → aktueller Gamer-Tag);
     // Statistiken, EP und Level des Profils bleiben dabei vollständig
     // erhalten – der einmalige Level-Reset läuft getrennt davon über
     // die Migration in ensureStore (Flag aiProgressResetV1).

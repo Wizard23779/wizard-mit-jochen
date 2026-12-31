@@ -1,9 +1,10 @@
 'use strict';
-// Lebendige Welt: Stamm-KI-Spieler mit kurzen Gamer-Tags (wie echte
-// Spieler, z. B. „ka06“/„Luna“) haben persistente Profile (ai: true),
-// sind zeitweise online und spielen untereinander – aber nie in der
-// Menschen-Liga/Tages-Rangliste, keine Freundschaftsanfragen und
-// keine DMs mit ihnen.
+// Lebendige Welt: Stamm-KI-Spieler mit Gamer-Tags in wildem Mix
+// (DE + EN, kurze Tags, Wort-Kombis, klein geschriebene und gestylte
+// Varianten – kein erkennbares System) haben persistente Profile
+// (ai: true), sind zeitweise online und spielen untereinander – aber
+// nie in der Menschen-Liga/Tages-Rangliste, keine
+// Freundschaftsanfragen und keine DMs mit ihnen.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -28,7 +29,7 @@ function mulberry32(seed) {
   };
 }
 
-// --- Seeden: 28 Bewohner, kurze Gamer-Tags, ai-Markierung ---
+// --- Seeden: 28 Bewohner, wilder Gamer-Tag-Mix, ai-Markierung ---
 {
   const store = R.emptyStore();
   assert.strictEqual(R.aiProfiles(store).length, 0, 'frischer Store ohne KI');
@@ -38,34 +39,57 @@ function mulberry32(seed) {
   const residents = R.aiProfiles(store);
   assert.strictEqual(residents.length, 28, '28 KI-Profile im Store');
   const fantasyNames = new Set(E.BOT_PROFILES.map(b => b.name));
-  // Stil-Regel (Dennis): NUR kurze Tags – entweder Buchstaben+Zahlen-
-  // Code („ka06“-Art, gern mit Punkt/Unterstrich oder Großbuchstabe)
-  // oder knappes Ein-Wort-Tag (3–5 Buchstaben, „Luna“-Art). Volle,
-  // brav klingende Vornamen sind verboten (Dennis: „Sophia klingt
-  // kacke“) – die komplette alte Vornamens-Generation ist tabu.
-  const tagCode = /^[A-Za-z]{2}[._]?\d{2}$/;
-  const tagWord = /^[A-Za-zÄÖÜäöü]{3,5}$/;
+  // Stil-Regel (Dennis, finale Kalibrierung): WILDER Mix ohne
+  // erkennbares System – DE + EN gemischt: kurze Tags, Wort-Kombis
+  // (CamelCase), klein geschriebene Tags, gestylte Varianten.
+  // Verboten: die alte Einheits-Formel Initialen+Ziffern („le04“,
+  // „mi.12“ & Co.), volle/brave Vornamen und Fantasy-Figuren.
+  // Einzelne gestylte Zahlen-Tags („1Tap“, „Fehler404“) sind erlaubt.
+  const codeFormel = /^[A-Za-z]{2}[._]?\d{2}$/; // alte Einheits-Formel: 2 Buchstaben + 2 Ziffern
   const verboteneNamen = ['Leon', 'Lukas', 'Mia', 'Emma', 'Finn', 'Hanna', 'Jonas', 'Lea',
     'Tim', 'Laura', 'Max', 'Sophie', 'Sophia', 'Elias', 'Marie', 'Lena', 'Paul', 'Felix',
     'Noah', 'Ben', 'Luis', 'Anna', 'Clara', 'David', 'Simon', 'Julia', 'Nico', 'Lisa', 'Lara'];
+  const alteTags = ['le04', 'lu07', 'mi.12', 'Emmi', 'Fynn', 'ha03', 'Jo05', 'Leax', 'ti08',
+    'Milo', 'Maxx', 'so09', 'el06', 'Mika', 'Nala', 'pa08', 'fe03', 'no04', 'be99', 'Lio',
+    'Nia', 'Kira', 'da.07', 'si10', 'Juna', 'ni.06', 'Ivy'];
+  const zahlenTagsErlaubt = new Set(['1Tap', 'Fehler404']); // gestylte Ausnahmen mit Zahl
   for (const p of residents) {
     assert.strictEqual(p.ai, true, 'KI-Profil ist als ai markiert: ' + p.id);
     assert.ok(!fantasyNames.has(p.name), 'kein Fantasy-Name aus dem Bot-Pool: ' + p.name);
-    assert.ok(p.name.length <= 5, 'Tag ist kurz (max. 5 Zeichen): ' + p.name);
-    assert.ok(tagCode.test(p.name) || tagWord.test(p.name),
-      'Tag folgt der Stil-Regel (Code oder Kurz-Tag): ' + p.name);
+    assert.ok(p.name.length >= 3 && p.name.length <= 14, 'Tag-Länge im Rahmen (3–14): ' + p.name);
+    assert.ok(!codeFormel.test(p.name), 'keine Initialen+Ziffern-Formel mehr: ' + p.name);
+    assert.ok(!alteTags.includes(p.name), 'kein Tag der alten Generation mehr: ' + p.name);
     assert.ok(!verboteneNamen.includes(p.name), 'kein voller/braver Vorname mehr: ' + p.name);
+    if (/\d/.test(p.name))
+      assert.ok(zahlenTagsErlaubt.has(p.name), 'Zahl nur in gestylten Ausnahme-Tags: ' + p.name);
     assert.ok(E.AVATARS.includes(p.avatar), 'normales Profil-Avatar: ' + p.avatar);
     assert.ok(p.id.startsWith('ai-'), 'stabile KI-ID: ' + p.id);
     assert.deepStrictEqual(p.categories, {}, 'KI startet ohne Menschen-Kategorien');
     assert.strictEqual(p.ladder.games, 0, 'KI startet ohne Liga-Spiele');
   }
   const names = residents.map(p => p.name);
-  for (const n of ['le04', 'lu07', 'mi.12', 'Emmi', 'Fynn', 'ha03', 'Jo05', 'Leax', 'ti08',
-    'Milo', 'Maxx', 'so09', 'el06', 'Mika', 'Nala', 'pa08', 'fe03', 'no04', 'be99', 'Lio',
-    'Nia', 'Kira', 'da.07', 'si10', 'Juna', 'ni.06', 'Ivy', 'Luna'])
+  for (const n of ['Nox', 'FrostyVolt', 'miesepeter', 'Vexa', 'TurboSchnecke', 'hxze',
+    'QuietStorm', 'Pausenbrot', '1Tap', 'Pesto', 'Starkk', 'SnackScout', 'Onyx', 'Keksdose',
+    'Nxva', 'LagMuffin', 'Frostyy', 'Donnerwetter', 'famos', 'PixelPilgrim', 'SofaSurfer',
+    'kyro', 'Fehler404', 'Bolt', 'mondlicht', 'Rogue', 'Zimtschnecke', 'Luna'])
     assert.ok(names.includes(n), 'Gamer-Tag vorhanden: ' + n);
   assert.strictEqual(new Set(names).size, names.length, 'keine doppelten Bewohner-Namen');
+  assert.strictEqual(new Set(names.map(n => n.toLowerCase())).size, names.length,
+    'keine doppelten Bewohner-Namen (auch nicht nur anders geschrieben)');
+  // Streuung der Stile: Kein Stil darf den Pool dominieren, und alle
+  // Stil-Familien müssen vorkommen – sonst sähe es wieder nach
+  // System aus.
+  const camelCase = names.filter(n => /[a-zäöü][A-ZÄÖÜ]/.test(n)).length;
+  const klein = names.filter(n => n === n.toLowerCase() && /[a-zäöü]/.test(n)).length;
+  const kurz = names.filter(n => n.length <= 5 && !/\d/.test(n)).length;
+  const mitZahl = names.filter(n => /\d/.test(n));
+  assert.ok(camelCase >= 5, 'genug Wort-Kombis (CamelCase) im Mix: ' + camelCase);
+  assert.ok(klein >= 4, 'genug klein geschriebene Tags im Mix: ' + klein);
+  assert.ok(kurz >= 5, 'genug kurze Tags im Mix: ' + kurz);
+  assert.ok(mitZahl.length >= 1 && mitZahl.length <= 3,
+    'nur einzelne Zahlen-Tags im Mix: ' + mitZahl.join(', '));
+  assert.ok(camelCase <= names.length / 2 && klein <= names.length / 2 && kurz <= names.length / 2,
+    'kein Stil dominiert den Pool (CamelCase ' + camelCase + ', klein ' + klein + ', kurz ' + kurz + ')');
   assert.strictEqual(new Set(residents.map(p => p.id)).size, residents.length, 'keine doppelten Bewohner-IDs');
   for (const id of ['ai-leon-k', 'ai-lukas-m', 'ai-mia-s', 'ai-emma-l', 'ai-finn-b', 'ai-hanna-r', 'ai-jonas-w',
     'ai-lea-h', 'ai-tim-g', 'ai-laura-n', 'ai-max-f', 'ai-sophie-a', 'ai-elias-d', 'ai-marie-p'])
@@ -74,25 +98,26 @@ function mulberry32(seed) {
   const fresh = R.emptyStore();
   R.seedAiResidents(fresh);
   assert.strictEqual(R.aiProfiles(fresh).length, 28, 'nach Reset neu geseedet');
-  console.log('OK KI-Welt: Seeden, kurze Gamer-Tags, ai-Markierung, Reset-Neuanlage');
+  console.log('OK KI-Welt: Seeden, wilder Gamer-Tag-Mix ohne System, ai-Markierung, Reset-Neuanlage');
 }
 
-// --- Umbenennung: Live-Bestand mit den alten Vornamen wird über
-// die stabile KI-ID auf die Gamer-Tags umbenannt, Stats bleiben ---
+// --- Umbenennung: Live-Bestand mit den alten Tags wird über die
+// stabile KI-ID auf den neuen Mix umbenannt, Stats bleiben ---
 {
   const store = R.emptyStore();
   R.seedAiResidents(store);
   // Live-Altbestand simulieren: Namen auf die vorherige Generation
-  // (reine Vornamen) zurücksetzen und Fortschritt anlegen.
-  const altNamen = { 'ai-leon-k': 'Leon', 'ai-lukas-m': 'Lukas', 'ai-mia-s': 'Mia',
-    'ai-emma-l': 'Emma', 'ai-finn-b': 'Finn', 'ai-hanna-r': 'Hanna',
-    'ai-jonas-w': 'Jonas', 'ai-lea-h': 'Lea', 'ai-tim-g': 'Tim',
-    'ai-laura-n': 'Laura', 'ai-max-f': 'Max', 'ai-sophie-a': 'Sophie',
-    'ai-elias-d': 'Elias', 'ai-marie-p': 'Marie', 'ai-lena': 'Lena',
-    'ai-paul': 'Paul', 'ai-felix': 'Felix', 'ai-noah': 'Noah', 'ai-ben': 'Ben',
-    'ai-luis': 'Luis', 'ai-anna': 'Anna', 'ai-clara': 'Clara', 'ai-david': 'David',
-    'ai-simon': 'Simon', 'ai-julia': 'Julia', 'ai-nico': 'Nico', 'ai-lisa': 'Lisa',
-    'ai-lara': 'Lara' };
+  // (einheitliche Initialen+Ziffern-Tags) zurücksetzen und
+  // Fortschritt anlegen.
+  const altNamen = { 'ai-leon-k': 'le04', 'ai-lukas-m': 'lu07', 'ai-mia-s': 'mi.12',
+    'ai-emma-l': 'Emmi', 'ai-finn-b': 'Fynn', 'ai-hanna-r': 'ha03',
+    'ai-jonas-w': 'Jo05', 'ai-lea-h': 'Leax', 'ai-tim-g': 'ti08',
+    'ai-laura-n': 'Milo', 'ai-max-f': 'Maxx', 'ai-sophie-a': 'so09',
+    'ai-elias-d': 'el06', 'ai-marie-p': 'Mika', 'ai-lena': 'Nala',
+    'ai-paul': 'pa08', 'ai-felix': 'fe03', 'ai-noah': 'no04', 'ai-ben': 'be99',
+    'ai-luis': 'Lio', 'ai-anna': 'Nia', 'ai-clara': 'Kira', 'ai-david': 'da.07',
+    'ai-simon': 'si10', 'ai-julia': 'Juna', 'ai-nico': 'ni.06', 'ai-lisa': 'Ivy',
+    'ai-lara': 'Luna' };
   for (const p of R.aiProfiles(store)) if (altNamen[p.id]) p.name = altNamen[p.id];
   const leon = store.players['ai-leon-k'];
   leon.xp = 250;
@@ -103,13 +128,19 @@ function mulberry32(seed) {
   const defById = new Map(R.AI_RESIDENTS.map(d => [d.id, d.name]));
   for (const p of R.aiProfiles(store))
     assert.strictEqual(p.name, defById.get(p.id), 'Name entspricht der Definition: ' + p.id);
-  assert.strictEqual(store.players['ai-leon-k'].name, 'le04', 'Bestand wurde umbenannt');
+  assert.strictEqual(store.players['ai-leon-k'].name, 'Nox', 'Bestand wurde umbenannt');
   assert.strictEqual(store.players['ai-leon-k'].xp, 250, 'EP bleibt bei Umbenennung erhalten');
   assert.strictEqual(store.players['ai-leon-k'].aiStats.games, 7, 'KI-Spiele bleiben erhalten');
   assert.strictEqual(store.players['ai-leon-k'].aiStats.wins, 3, 'KI-Siege bleiben erhalten');
-  assert.strictEqual(store.players['ai-marie-p'].name, 'Mika', 'auch letzter Stamm-Bewohner umbenannt');
-  assert.strictEqual(store.players['ai-lara'].name, 'Luna', 'Pool-Erweiterung wird mit umbenannt');
-  console.log('OK KI-Welt: Umbenennung des Bestands über stabile IDs, Statistiken bleiben');
+  assert.strictEqual(store.players['ai-marie-p'].name, 'Keksdose', 'auch letzter Stamm-Bewohner umbenannt');
+  assert.strictEqual(store.players['ai-lara'].name, 'Luna', '„Luna“ bleibt im Pool (existiert auch bei echtem Spieler)');
+  // Die Umbenennung darf die einmalige Reset-Migration NICHT erneut
+  // auslösen: Flag bleibt gesetzt, Fortschritt bleibt stehen.
+  assert.strictEqual(store.aiProgressResetV1, true, 'Reset-Flag bleibt nach der Umbenennung gesetzt');
+  R.ensureStore(store);
+  assert.strictEqual(store.players['ai-leon-k'].xp, 250, 'kein erneuter Reset durch die Umbenennung');
+  assert.strictEqual(store.players['ai-leon-k'].aiStats.games, 7, 'Statistik auch nach ensureStore intakt');
+  console.log('OK KI-Welt: Umbenennung des Bestands über stabile IDs, Statistiken bleiben, Reset-Flag bleibt');
 }
 
 // --- Einmaliger Level-Reset aller Bewohner (Dennis) ---
@@ -677,16 +708,16 @@ function mulberry32(seed) {
     assert.strictEqual(ogHuman.occupied + ogHuman.freeSeats, ogHuman.playerCount,
       'Menschen-Lobby: besetzt + frei = Plätze gesamt');
     const now2 = Date.now();
-    server._aiSocialStep(zero, now2); // plant den Beitritt (rand 0 → +20 s)
+    server._aiSocialStep(zero, now2); // plant den Beitritt (rand 0 → +30 s)
     assert.strictEqual(humanLobby.players.filter(p => p.aiResident).length, 0, 'kein sofortiger Beitritt');
-    server._aiSocialStep(zero, now2 + 19e3);
+    server._aiSocialStep(zero, now2 + 29e3);
     assert.strictEqual(humanLobby.players.filter(p => p.aiResident).length, 0, 'Beitritt erst nach der Verzögerung');
-    const stepJ = server._aiSocialStep(zero, now2 + 21e3);
+    const stepJ = server._aiSocialStep(zero, now2 + 31e3);
     assert.strictEqual(stepJ.joined.filter(j => j.tableId === humanLobby.id).length, 1, 'Bewohner tritt verzögert bei');
     const joinedSeat = humanLobby.players.find(p => p.aiResident);
     assert.ok(joinedSeat.isBot && joinedSeat.name === ranking.players[joinedSeat.aiResident].name,
       'Bewohner sitzt mit seiner Identität in der echten Lobby');
-    server._aiSocialStep(zero, now2 + 21e3 + 31e3);
+    server._aiSocialStep(zero, now2 + 31e3 + 31e3);
     assert.strictEqual(humanLobby.players.filter(p => p.aiResident).length, 2, 'zweiter Bewohner tritt später bei');
     // Mit zwei Bewohnern in der Menschen-Lobby: 3 besetzt · 2 frei.
     const ogHuman2 = server._openGames().find(g => g.tableId === humanLobby.id);
@@ -695,13 +726,89 @@ function mulberry32(seed) {
     assert.strictEqual(ogHuman2.occupied + ogHuman2.freeSeats, ogHuman2.playerCount,
       'Menschen-Lobby mit Bewohnern: besetzt + frei = Plätze gesamt');
     console.log('OK KI-Welt: Sitz-Zählung der offenen Liste (besetzt inkl. Gastgeber, Summenprobe)');
-    server._aiSocialStep(zero, now2 + 21e3 + 200e3);
+    server._aiSocialStep(zero, now2 + 31e3 + 200e3);
     assert.strictEqual(humanLobby.players.filter(p => p.aiResident).length, 2, 'höchstens 2 Bewohner je Lobby');
     const started = await post(`/api/tables/${humanLobby.id}/action`, { token: created.data.token, type: 'start' });
     assert.strictEqual(started.status, 200, 'Gastgeber startet mit Bewohnern am Tisch');
     assert.notStrictEqual(humanLobby.phase, 'lobby', 'Spiel mit Bewohnern läuft');
     assert.ok(R.categoryOf(humanLobby).startsWith('bots-'), 'auch hier Bot-Partie für den Menschen');
     console.log('OK KI-Welt: Bewohner treten echten Lobbys verzögert bei (max. 2), Spielstart funktioniert');
+
+    // --- Wachhund: Verlorener Beitritts-Plan füllt trotzdem auf ---
+    // Geht der Plan (_aiJoinAt) zwischendurch verloren (Neustart,
+    // State-Wiederherstellung), plant der nächste Takt einfach neu –
+    // die Lobby bleibt nicht leer.
+    allOnline();
+    const hostProf3 = { id: 'ki-gast-8', name: 'WachhundHost', avatar: 'rot-zauberer', title: 'Schattenwanderer', color: '#e6c877', cardBack: 'standard' };
+    await post('/api/profile', { create: true, profile: hostProf3 });
+    const created2 = await post('/api/tables', { name: 'WachhundHost', profile: hostProf3, playerCount: 4, rounds: 5, mode: 'basis' });
+    assert.strictEqual(created2.status, 200, 'zweite echte Lobby erstellt (Wachhund-Test)');
+    const lobby2 = server._tables.get(created2.data.tableId);
+    const nowA = now2 + 60 * 60e3; // sicher nach allen bisherigen Test-Zeiten
+    server._aiSocialStep(zero, nowA); // plant den Beitritt (rand 0 → +30 s)
+    assert.ok(lobby2._aiJoinAt, 'Beitritts-Plan wurde angelegt');
+    delete lobby2._aiJoinAt; // Plan geht verloren
+    server._aiSocialStep(zero, nowA + 5e3); // Wachhund plant neu
+    assert.ok(lobby2._aiJoinAt, 'Wachhund plant nach Plan-Verlust neu');
+    assert.strictEqual(lobby2.players.filter(p => p.aiResident).length, 0,
+      'noch kein Beitritt vor der neuen Frist');
+    const stepA = server._aiSocialStep(zero, nowA + 5e3 + 31e3);
+    assert.strictEqual(stepA.joined.filter(j => j.tableId === lobby2.id).length, 1,
+      'Wachhund füllt die Lobby trotz verlorenem Plan');
+    assert.strictEqual(lobby2.players.filter(p => p.aiResident).length, 1,
+      'Bewohner sitzt nach Wachhund-Beitritt in der Lobby');
+    console.log('OK KI-Welt: Wachhund – verlorener Beitritts-Plan wird neu geplant und füllt auf');
+
+    // --- Wachhund nachts: Niemand online → genau einer wacht auf ---
+    // Band 0 simuliert (kein Bewohner online): Zum Plan-Zeitpunkt
+    // tritt niemand bei; erst nach der Wach-Frist (2–4 Min.) kommt
+    // genau EIN Bewohner extra online und tritt bei.
+    const hostProf4 = { id: 'ki-gast-9', name: 'NachtHost', avatar: 'rot-zauberer', title: 'Schattenwanderer', color: '#e6c877', cardBack: 'standard' };
+    await post('/api/profile', { create: true, profile: hostProf4 });
+    const created3 = await post('/api/tables', { name: 'NachtHost', profile: hostProf4, playerCount: 4, rounds: 5, mode: 'basis' });
+    assert.strictEqual(created3.status, 200, 'dritte echte Lobby erstellt (Nacht-Test)');
+    const lobby3 = server._tables.get(created3.data.tableId);
+    ranking.aiOnline = {}; // Nacht: kein Bewohner online
+    const nowB = nowA + 60 * 60e3;
+    server._aiSocialStep(zero, nowB); // Lobby entdeckt, Beitritt geplant (+30 s)
+    const stepB1 = server._aiSocialStep(zero, nowB + 31e3); // fällig, aber niemand frei online
+    assert.strictEqual(lobby3.players.filter(p => p.aiResident).length, 0,
+      'ohne online Bewohner kein Beitritt zum Plan-Zeitpunkt');
+    assert.strictEqual(stepB1.woke.length, 0, 'kein Aufwecken vor der Wach-Frist');
+    const stepB2 = server._aiSocialStep(zero, nowB + 2 * 60e3 + 1e3); // Wach-Frist (rand 0 → 2 Min.) erreicht
+    assert.strictEqual(stepB2.woke.filter(w => w.tableId === lobby3.id).length, 1,
+      'genau ein Bewohner wird für die wartende Lobby geweckt');
+    assert.strictEqual(lobby3.players.filter(p => p.aiResident).length, 1,
+      'der geweckte Bewohner sitzt in der Lobby');
+    const wokeSeat = lobby3.players.find(p => p.aiResident);
+    assert.strictEqual(stepB2.woke.find(w => w.tableId === lobby3.id).residentId, wokeSeat.aiResident,
+      'geweckter Bewohner ist der beigetretene');
+    assert.ok(R.aiIsOnline(ranking, wokeSeat.aiResident), 'geweckter Bewohner ist online');
+    assert.ok(Number.isFinite(ranking.aiOnlineUntil[wokeSeat.aiResident]),
+      'geweckter Bewohner hat ein normales Sitzungsende');
+    // Für dieselbe Lobby wird kein zweiter Bewohner geweckt, und für
+    // den zweiten Platz kommt auch später keiner extra online.
+    const stepB3 = server._aiSocialStep(zero, nowB + 10 * 60e3);
+    assert.strictEqual(stepB3.woke.length, 0, 'kein zweites Aufwecken für dieselbe Lobby');
+    assert.strictEqual(lobby3.players.filter(p => p.aiResident).length, 1,
+      'für den zweiten Platz wird niemand geweckt (bleibt bei einem)');
+    console.log('OK KI-Welt: Nacht-Wachhund – genau ein Bewohner wacht für die wartende Lobby auf und tritt bei');
+
+    // --- Ohne wartende Lobby bleibt die Nacht leer ---
+    // Die wartenden Lobbys der Wachhund-Tests werden entfernt; danach
+    // darf kein Sozial-Takt jemanden zusätzlich online holen oder
+    // wecken (Uhrzeit-Bänder bleiben außerhalb von Lobbys unangetastet).
+    server._tables.delete(lobby2.id);
+    server._tables.delete(lobby3.id);
+    ranking.aiOnline = {};
+    const nowC = nowB + 60 * 60e3;
+    server._aiSocialStep(zero, nowC); // Settle: Nur an laufenden Tischen Sitzende zählen als online
+    const settledOnline = R.aiOnlineIds(ranking).slice().sort();
+    const stepC = server._aiSocialStep(zero, nowC + 5 * 60e3);
+    assert.deepStrictEqual(R.aiOnlineIds(ranking).slice().sort(), settledOnline,
+      'ohne wartende Lobby kommt niemand zusätzlich online');
+    assert.strictEqual(stepC.woke.length, 0, 'ohne wartende Lobby wird niemand geweckt');
+    console.log('OK KI-Welt: ohne wartende Lobby bleibt die Nacht leer (kein Aufwecken)');
   } finally {
     server.close();
   }

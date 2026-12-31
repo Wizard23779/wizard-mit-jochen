@@ -2140,15 +2140,25 @@ if (require.main === module) {
 // menschlichen Gäste „Bereit“ gedrückt haben (Bereit-System) – nie
 // ungewollt und nie nach bloßer Zeit.
 // Umgekehrt treten Bewohner auch offenen Lobbys echter Spieler bei –
-// verzögert (20–90 s) und höchstens 2 je Lobby, ohne Chat-Texte.
+// verzögert (30–90 s) und höchstens 2 je Lobby, ohne Chat-Texte.
+// Der Beitritt läuft nach dem Wachhund-Prinzip: Der Sozial-Takt
+// stellt bei JEDEM Lauf sicher, dass für jede wartende Menschen-
+// Lobby ein Beitritt unterwegs ist oder sofort geschieht – es gibt
+// keinen Würfel-Pfad mehr, der eine Lobby dauerhaft leer lassen
+// könnte (die alte 85-%-Chance mit Neu-Planung ist ersetzt). Ist
+// niemand frei online (früh morgens/nachts ist das Band 0–2 bzw. 0),
+// kommt nach 2–4 Minuten Wartezeit genau EIN Bewohner extra online
+// und tritt bei – wie ein echter Spieler, der für einen wartenden
+// Freund reinkommt. Ohne wartende Lobby bleiben die Uhrzeit-Bänder
+// unverändert (nachts weiter leer).
 // Am Tisch spielt der Bewohner mit Bot-Logik unter seiner eigenen
 // Identität (Name/Avatar aus seinem Profil). Weil sein Sitz isBot ist,
 // bleibt er von Menschen-Liga und Tages-Rangliste ausgeschlossen und
 // die Partie zählt für den Menschen als normale Bot-Partie.
 const AI_HOST_CHANCE = 0.05;                    // je Sozial-Takt, wenn keine KI-Lobby offen ist
 const AI_HOST_WINDOW_MS = [3 * 60e3, 8 * 60e3]; // Wartefenster einer KI-Lobby
-const AI_JOIN_DELAY_MS = [20e3, 90e3];          // Beitritts-Verzögerung in echte Lobbys
-const AI_JOIN_CHANCE = 0.85;
+const AI_JOIN_DELAY_MS = [30e3, 90e3];          // Beitritts-Verzögerung in echte Lobbys
+const AI_WAKE_DELAY_MS = [2 * 60e3, 4 * 60e3];  // Wartezeit, bis ein Bewohner extra aufwacht
 let aiHostCooldownUntil = 0;
 const aiRandBetween = (rand, [lo, hi]) => lo + rand() * (hi - lo);
 
@@ -2164,6 +2174,36 @@ function aiFreeOnlineResidents() {
   const busy = aiBusyResidentIds();
   return R.aiProfiles(ranking)
     .filter(p => R.aiIsOnline(ranking, p.id) && !busy.has(p.id));
+}
+// Wartende offene Lobby eines echten Spielers: Lobby-Phase, echter
+// Gastgeber am Tisch, kein Dev-/Daily-/Tutorial-/Bewohner-Tisch.
+function isWaitingHumanLobby(t) {
+  if (!t || t.aiHost || t.dev || t.daily || t.tutorial || t.phase !== 'lobby') return false;
+  const host = t.players[t.hostSeat ?? 0];
+  if (!host || !host.claimed || host.isBot) return false; // echter Gastgeber nötig
+  return t.players.some(p => p.claimed && !p.isBot);
+}
+// Weckt genau EINEN offline seienden Bewohner nur für eine wartende
+// Menschen-Lobby (Dennis): Er kommt mit einer normalen Sitzung
+// (30–60 Min., aiOnlineUntil) online – Tages-Schwerpunkte passend
+// zur Uhrzeit zuerst – und wird vom Aufrufer sofort in die Lobby
+// gesetzt (sitzend ist er danach wie gehabt rotationsgeschützt).
+// Außerhalb wartender Lobbys wird nie geweckt: Die Uhrzeit-Bänder
+// der Welt-Rotation bleiben unangetastet.
+function aiWakeResident(now, rand) {
+  const busy = aiBusyResidentIds();
+  const prefs = R.aiPreferredTypes(R.berlinHour(now));
+  const rankOf = p => { const i = prefs.indexOf(R.aiDayType(p.id)); return i === -1 ? prefs.length : i; };
+  const candidates = R.aiProfiles(ranking)
+    .filter(p => !R.aiIsOnline(ranking, p.id) && !busy.has(p.id))
+    .sort((a, b) => (rankOf(a) - rankOf(b)) || (rand() - 0.5));
+  if (!candidates.length) return null;
+  const prof = candidates[0];
+  ranking.aiOnline = ranking.aiOnline || {};
+  ranking.aiOnline[prof.id] = true;
+  ranking.aiOnlineUntil = ranking.aiOnlineUntil || {};
+  ranking.aiOnlineUntil[prof.id] = R.aiSessionEnd(now, rand);
+  return prof;
 }
 function seatAiResident(t, prof) {
   const p = (t.players || []).find(x => !x.claimed);
@@ -2207,7 +2247,7 @@ function dissolveAiLobby(t) {
 // Ein Sozial-Takt: KI-Lobbys verwalten (starten/auflösen), gelegentlich
 // eine neue eröffnen, fällige Beitritte zu echten Lobbys ausführen.
 function aiSocialStep(now = Date.now(), rand = Math.random) {
-  const out = { hosted: null, started: [], dissolved: [], joined: [] };
+  const out = { hosted: null, started: [], dissolved: [], joined: [], woke: [] };
   R.seedAiResidents(ranking);
   // Sitzende Bewohner bleiben „online“ – die Online-Rotation darf sie
   // nicht mitten aus einer Lobby werfen.
@@ -2246,29 +2286,59 @@ function aiSocialStep(now = Date.now(), rand = Math.random) {
       }
     } catch (e) { console.error('KI-Lobby-Verwaltung fehlgeschlagen:', e.message); }
   }
-  // 2) Gelegentlich eine neue KI-Lobby eröffnen (immer nur eine).
-  const anyAiLobby = [...tables.values()].some(t => t.aiHost && t.phase === 'lobby');
-  if (!anyAiLobby && now >= aiHostCooldownUntil && rand() < AI_HOST_CHANCE) {
-    const t = createAiLobby(now, rand);
-    if (t) out.hosted = t.id;
-  }
-  // 3) Beitritte zu offenen Lobbys echter Spieler (max. 2 Bewohner).
+  // 2) Beitritte zu offenen Lobbys echter Spieler (Wachhund, max. 2
+  //    Bewohner je Lobby). Läuft VOR dem Eröffnen eigener KI-Lobbys:
+  //    Ein wartender Mensch hat Vorrang, damit der einzige freie
+  //    Bewohner nicht als Gastgeber einer leeren KI-Lobby „busy“
+  //    wird, während ein echter Spieler wartet.
   for (const t of tables.values()) {
-    if (t.aiHost || t.dev || t.daily || t.tutorial || t.phase !== 'lobby') continue;
-    const host = t.players[t.hostSeat ?? 0];
-    if (!host || !host.claimed || host.isBot) continue; // echter Gastgeber nötig
-    if (!t.players.some(p => p.claimed && !p.isBot)) continue;
-    if (t.players.filter(p => p.aiResident).length >= 2) continue;
-    if (!t.players.some(p => !p.claimed)) continue;
+    if (!isWaitingHumanLobby(t)) continue;
+    const seated = t.players.filter(p => p.aiResident).length;
+    if (seated >= 2 || !t.players.some(p => !p.claimed)) { delete t._aiJoinAt; continue; }
+    if (!t._aiJoinSeenAt) t._aiJoinSeenAt = now; // Beginn der Wartezeit (Wach-Frist)
     if (!t._aiJoinAt) { t._aiJoinAt = now + aiRandBetween(rand, AI_JOIN_DELAY_MS); continue; }
     if (now < t._aiJoinAt) continue;
-    if (rand() > AI_JOIN_CHANCE) { t._aiJoinAt = now + aiRandBetween(rand, [20e3, 40e3]); continue; }
     const free = aiFreeOnlineResidents();
-    if (!free.length) { t._aiJoinAt = now + 30e3; continue; }
-    const prof = free[Math.floor(rand() * free.length)];
-    const seat = seatAiResident(t, prof);
-    if (seat) { out.joined.push({ tableId: t.id, residentId: prof.id, seat: seat.seat }); touch(t); }
-    t._aiJoinAt = now + aiRandBetween(rand, [30e3, 90e3]); // ggf. zweiter Bewohner später
+    if (free.length) {
+      // Fälliger Beitritt geschieht sofort – kein Würfel mehr, der
+      // ihn immer wieder neu planen und die Lobby leer lassen könnte.
+      const prof = free[Math.floor(rand() * free.length)];
+      const seat = seatAiResident(t, prof);
+      if (seat) { out.joined.push({ tableId: t.id, residentId: prof.id, seat: seat.seat }); touch(t); }
+      t._aiJoinAt = now + aiRandBetween(rand, AI_JOIN_DELAY_MS); // ggf. zweiter Bewohner später
+      continue;
+    }
+    // Niemand frei online: Nach der Wach-Frist (2–4 Min. ab dem
+    // Entdecken der Lobby) genau EINEN Bewohner extra wecken und
+    // beitreten lassen – aber nur, wenn noch keiner in dieser Lobby
+    // sitzt (für einen zweiten wird niemand geweckt). Geht der Plan
+    // zwischendurch verloren (_aiJoinAt gelöscht), plant der Takt
+    // oben einfach neu – die Wach-Frist ab _aiJoinSeenAt bleibt.
+    if (seated === 0 && !t._aiWoke) {
+      if (!t._aiWakeAt) t._aiWakeAt = t._aiJoinSeenAt + aiRandBetween(rand, AI_WAKE_DELAY_MS);
+      if (now >= t._aiWakeAt) {
+        const prof = aiWakeResident(now, rand);
+        if (prof) {
+          t._aiWoke = prof.id; onlineChanged = true;
+          out.woke.push({ tableId: t.id, residentId: prof.id });
+          const seat = seatAiResident(t, prof);
+          if (seat) { out.joined.push({ tableId: t.id, residentId: prof.id, seat: seat.seat }); touch(t); }
+          t._aiJoinAt = now + aiRandBetween(rand, AI_JOIN_DELAY_MS);
+          continue;
+        }
+      }
+    }
+    t._aiJoinAt = now + 30e3; // wachsam bleiben, bis jemand frei ist / die Wach-Frist reift
+  }
+  // 3) Gelegentlich eine neue KI-Lobby eröffnen (immer nur eine) –
+  //    aber nicht, solange eine Menschen-Lobby noch auf ihren ersten
+  //    Bewohner wartet: Der freie Bewohner gehört dem Menschen.
+  const anyAiLobby = [...tables.values()].some(t => t.aiHost && t.phase === 'lobby');
+  const humanWaitsForResident = [...tables.values()].some(t =>
+    isWaitingHumanLobby(t) && !t.players.some(p => p.aiResident));
+  if (!anyAiLobby && !humanWaitsForResident && now >= aiHostCooldownUntil && rand() < AI_HOST_CHANCE) {
+    const t = createAiLobby(now, rand);
+    if (t) out.hosted = t.id;
   }
   if (onlineChanged) saveRanking();
   return out;
