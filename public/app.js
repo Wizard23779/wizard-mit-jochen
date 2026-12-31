@@ -3689,6 +3689,94 @@ async function checkUnlockNews() {
     presentUnlockItems(items, '🏆 Neue Erfolge freigeschaltet!');
   } catch { unlockNewsChecked = false; }
 }
+// ---------- „Was ist neu“-Overlay (Dennis) ----------
+// Nach jedem Update zeigt das Hauptmenü beim ersten Start einmalig,
+// was sich geändert hat – kurz und knackig in Spielersprache, ohne
+// Technik-Jargon. Die Stichpunkte stehen in UPDATE_NOTES; künftige
+// Builds tragen ihre Punkte NUR dort ein (eine Stelle, pro Version
+// ein Eintrag). Gezeigt wird alles, was neuer ist als der zuletzt
+// gesehene Stand (localStorage „wiz-news-seen“) – wer Versionen
+// überspringt, bekommt die fehlenden Punkte nachgereicht. Der
+// Gesehen-Stand wird erst beim Wegklicken gespeichert. Die eigene
+// Version kommt aus der Asset-Version der Seite (app.js?v=…) –
+// dieselbe Versionsführung wie SW-Cache und Cache-Busting, keine
+// zweite Versions-Wahrheit.
+const UPDATE_NOTES = {
+  121: [
+    'Tisch bei 6 Spielern komplett neu angeordnet: alle Namen gut lesbar, jede Karte klar an ihrem Platz',
+    'Keine schwarze Leerfläche mehr unter dem Tisch',
+  ],
+  122: [
+    'Neu: Nach jedem Update zeigen wir dir hier kurz, was sich geändert hat',
+  ],
+};
+// Reine Logik (testbar): alle Einträge neuer als der gesehene Stand
+// und nicht neuer als die eigene Version, neueste Version zuerst.
+function unseenUpdateNotes(seenVersion, currentVersion) {
+  return Object.keys(UPDATE_NOTES)
+    .map(Number)
+    .filter(v => v > (seenVersion || 0) && v <= currentVersion)
+    .sort((a, b) => b - a)
+    .map(v => ({ version: v, items: UPDATE_NOTES[v] }));
+}
+function updateNewsSeenVersion() {
+  try { return parseInt(localStorage.getItem('wiz-news-seen'), 10) || 0; } catch { return 0; }
+}
+function markUpdateNewsSeen(version) {
+  try { localStorage.setItem('wiz-news-seen', String(version)); } catch { /* nur lokal */ }
+}
+// Ende der reinen Update-News-Logik (darüber keine DOM-Zugriffe).
+function detectAppBuild() {
+  try {
+    const src = (document.currentScript && document.currentScript.src)
+      || (document.querySelector('script[src*="app.js?v="]') || {}).src || '';
+    const m = /[?&]v=(\d+)/.exec(src);
+    if (m) return parseInt(m[1], 10);
+  } catch { /* ohne erkennbare Asset-Version kein Overlay */ }
+  return 0;
+}
+const APP_BUILD = detectAppBuild();
+let updateNewsState = 'idle'; // idle | waiting | shown
+function maybeShowUpdateNews() {
+  if (updateNewsState !== 'idle') return;
+  const entries = unseenUpdateNotes(updateNewsSeenVersion(), APP_BUILD);
+  if (!entries.length) return;
+  if (currentScreen !== 'main') return; // nur im Hauptmenü, nie im Spiel
+  updateNewsState = 'waiting';
+  let tries = 0;
+  const attempt = () => {
+    if (currentScreen !== 'main') { updateNewsState = 'idle'; return; } // später im Hauptmenü zeigen
+    // Nicht über ein offenes Freischalt-Overlay legen: erst anzeigen,
+    // wenn es weg ist – beide kommen nacheinander, nie übereinander.
+    const u = $('#unlock-overlay');
+    if (u && !u.classList.contains('hidden')) {
+      if (++tries > 40) { updateNewsState = 'idle'; return; } // nicht ewig warten, nächster Menü-Besuch versucht es erneut
+      setTimeout(attempt, 750);
+      return;
+    }
+    updateNewsState = 'shown';
+    showUpdateNewsOverlay(entries);
+  };
+  setTimeout(attempt, 400); // dem Freischalt-Check einen Moment Vorsprung geben
+}
+function showUpdateNewsOverlay(entries) {
+  if (!entries || !entries.length) return;
+  let el = $('#news-overlay');
+  if (!el) { el = document.createElement('div'); el.id = 'news-overlay'; document.body.appendChild(el); }
+  el.innerHTML = `<div class="news-card"><div class="news-title">SHADOWTRICK Alpha</div>`
+    + `<div class="news-sub">Neues Update – das hat sich geändert:</div>`
+    + entries.map(g => `<div class="news-ver">Update ${g.version}</div><ul class="news-list">`
+      + g.items.map(t => `<li>${esc(t)}</li>`).join('') + `</ul>`).join('')
+    + `<button type="button" class="btn news-close">Alles klar</button></div>`;
+  el.classList.remove('hidden');
+  el.querySelector('.news-close').onclick = hideUpdateNewsOverlay;
+  el.onclick = e => { if (e.target === el) hideUpdateNewsOverlay(); };
+}
+function hideUpdateNewsOverlay() {
+  const el = $('#news-overlay');
+  if (el) el.classList.add('hidden');
+  markUpdateNewsSeen(APP_BUILD); // Gesehen-Stand erst beim Wegklicken speichern
+}
 function refreshDailyBadge() {
   const t = berlinToday();
   const dayEl = $('#cal-day'), dowEl = $('#cal-dow');
@@ -3789,6 +3877,7 @@ function mainMenu() {
   markDailySeen();
   refreshDailyBadge();
   checkUnlockNews();
+  maybeShowUpdateNews();
   startPresence();
   startLobbyPolling();
   savedTableHook = null; // Setup-Hook gilt nur in der Setup-Ansicht
