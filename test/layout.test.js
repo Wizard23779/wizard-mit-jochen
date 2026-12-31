@@ -59,11 +59,16 @@ assert.deepStrictEqual(TIERS[1].badge, { 3: 66, 4: 66, 5: 62, 6: 62 }, 'Kurz-Box
 console.log('OK Layout: feste Box-Höhen je Spielerzahl (Standard 68/68/62/64, Kurz 66/66/62/62)');
 
 const CARD_RATIO = 1424 / 1024; // Kartenbild H/B
-const SEAT_W = { 3: 148, 4: 148, 5: 140, 6: 140 };   // .seat-Breiten je Spielerzahl – für ALLE Sitze gleich
+// .seat-Breiten je Spielerzahl – für ALLE Sitze eines Tisches gleich.
+// 6 Spieler: min(120px, 32,8 % der Tischbreite) aus dem CSS – drei
+// Boxen pro Reihe (Mockup-Anordnung), breitenabhängig wie gebaut.
+function seatW(n, W) {
+  return n === 6 ? Math.min(120, 0.328 * W) : { 3: 148, 4: 148, 5: 140 }[n];
+}
 
 function badgeRect(n, seatDef, W, H, tier) {
   const [xp, yp, side] = seatDef;
-  const sw = SEAT_W[n];
+  const sw = seatW(n, W);
   const bw = sw; // einheitliche Boxgröße: kein Sitz bekommt eine andere Box
   const cx = xp / 100 * W, cy = yp / 100 * H;
   let x;
@@ -97,7 +102,7 @@ for (const tier of TIERS) for (const { W, H } of TABLES) for (let n = 3; n <= 6;
   }
   // Alle Boxen exakt gleich groß (Breite UND Höhe)
   for (const b of badges) {
-    assert.strictEqual(b.w, SEAT_W[n], `${tier.name} ${W}×${H} ${n} Spieler: ${b.label} hat andere Breite`);
+    assert.strictEqual(b.w, seatW(n, W), `${tier.name} ${W}×${H} ${n} Spieler: ${b.label} hat andere Breite`);
     assert.strictEqual(b.h, tier.badge[n], `${tier.name} ${W}×${H} ${n} Spieler: ${b.label} hat andere Höhe`);
     checks++;
   }
@@ -138,10 +143,16 @@ for (let n = 3; n <= 6; n++) {
   const ys = [...new Set(Object.values(RING[n]).map(p => p[1]))].sort((a, b) => a - b);
   assert.strictEqual(ys.length, 2, `${n} Spieler: Karten nicht in genau zwei Reihen: ${ys}`);
   assert.ok(ys[0] < 40 && ys[1] > 60, `${n} Spieler: Karten-Reihen nicht oben/unten getrennt: ${ys}`);
-  const pairs = { 3: [[0, 2]], 4: [[0, 3], [1, 2]], 5: [[1, 4], [2, 3]], 6: [[0, 5], [1, 4], [2, 3]] }[n];
+  const pairs = { 3: [[0, 2]], 4: [[0, 3], [1, 2]], 5: [[1, 4], [2, 3]], 6: [[1, 5], [2, 4]] }[n];
   for (const [a, b] of pairs) {
     assert.strictEqual(RING[n][a][0] + RING[n][b][0], 100, `${n} Spieler: Karten rel${a}/rel${b} nicht gespiegelt`);
     assert.strictEqual(RING[n][a][1], RING[n][b][1], `${n} Spieler: Karten rel${a}/rel${b} nicht auf einer Reihe`);
+  }
+  // 6 Spieler: Die Mittelsitze (ich unten, rel0; gegenüber oben,
+  // rel3) liegen auf der Spiegelachse selbst (x=50).
+  if (n === 6) for (const rel of [0, 3]) {
+    assert.strictEqual(RING[6][rel][0], 50, `6 Spieler: Karte rel${rel} nicht auf der Mittelachse`);
+    assert.strictEqual(SEATS[6][rel][0], 50, `6 Spieler: Box rel${rel} nicht auf der Mittelachse`);
   }
 }
 console.log('OK Layout: Karten in genau zwei geraden Reihen, links/rechts gespiegelt (3–6 Spieler)');
@@ -202,11 +213,15 @@ console.log('OK Layout: Karten stehen in der Spalte ihrer Box (5/6 Spieler) – 
   // 5 Spieler: Spieler 3 (rechts, rel4) und Spieler 5 (links, rel1)
   // liegen auf derselben horizontalen Ebene.
   assert.strictEqual(SEATS[5][1][1], SEATS[5][4][1], '5 Spieler: Spieler 3 und 5 nicht auf einer Ebene (Anker-y)');
-  // 6 Spieler: eigene Box (rel0) in derselben Spalte wie Spieler 1
-  // (oben links, rel2) und in derselben Reihe wie Spieler 4
-  // (unten rechts, rel5).
-  assert.strictEqual(SEATS[6][0][0], SEATS[6][2][0], '6 Spieler: eigene Box nicht in der Spalte von Spieler 1 (Anker-x)');
-  assert.strictEqual(SEATS[6][0][1], SEATS[6][5][1], '6 Spieler: eigene Box nicht in der Reihe von Spieler 4 (Anker-y)');
+  // 6 Spieler (Mockup-Anordnung): obere Reihe rel2/3/4 am oberen
+  // Rand (Anker-y 0), untere Reihe rel0/1/5 am unteren Rand
+  // (Anker-y 100); je eine Spalte teilen sich ein oberer und ein
+  // unterer Sitz (17: rel1/rel2, 50: rel0/rel3, 83: rel4/rel5).
+  for (const rel of [2, 3, 4]) assert.strictEqual(SEATS[6][rel][1], 0, `6 Spieler: Box rel${rel} nicht in der oberen Reihe`);
+  for (const rel of [0, 1, 5]) assert.strictEqual(SEATS[6][rel][1], 100, `6 Spieler: Box rel${rel} nicht in der unteren Reihe`);
+  assert.strictEqual(SEATS[6][1][0], SEATS[6][2][0], '6 Spieler: linke Spalte (rel1/rel2) nicht bündig');
+  assert.strictEqual(SEATS[6][0][0], SEATS[6][3][0], '6 Spieler: Mittel-Spalte (rel0/rel3) nicht bündig');
+  assert.strictEqual(SEATS[6][4][0], SEATS[6][5][0], '6 Spieler: rechte Spalte (rel4/rel5) nicht bündig');
   // Reihen-Anker: obere Reihe y=0, untere Reihe y=100, Mittelreihe
   // (5/6 Spieler) y=50 – für alle Sitze einer Reihe identisch.
   for (let n = 3; n <= 6; n++)
@@ -229,12 +244,36 @@ console.log('OK Layout: Karten stehen in der Spalte ihrer Box (5/6 Spieler) – 
     }
   }
 }
-console.log('OK Layout: gerades Raster – Spalten bündig, Reihen auf einer Ebene (5er: Spieler 3 = Spieler 5; 6er: eigene Box unter Spieler 1, neben Spieler 4)');
+console.log('OK Layout: gerades Raster – Spalten bündig, Reihen auf einer Ebene (5er: Spieler 3 = Spieler 5; 6er: zwei Reihen à drei Boxen, Spalten oben/unten geteilt)');
+
+// 6-Spieler-Anordnung nach Dennis' freigegebenem Mockup: Karten
+// exakt in der Spalte ihrer Box (gleicher x-Anker), obere Reihe
+// spielt ihre Karten UNTER die Boxen, untere Reihe ÜBER die Boxen;
+// das Sonderkarten-Label der unteren Reihe steht über der Karte
+// (Klasse lower-card), damit es in der eigenen Spalte bleibt und
+// nie mit der Box darunter kollidiert.
+{
+  for (let rel = 0; rel < 6; rel++) {
+    assert.strictEqual(RING[6][rel][0], SEATS[6][rel][0], `6 Spieler rel${rel}: Karte nicht exakt in der Box-Spalte`);
+    if (SEATS[6][rel][2] === 'top') assert.ok(RING[6][rel][1] < 50, `6 Spieler rel${rel}: Karte der oberen Reihe nicht unter der Box`);
+    if (SEATS[6][rel][2] === 'bottom') assert.ok(RING[6][rel][1] > 50, `6 Spieler rel${rel}: Karte der unteren Reihe nicht über der Box`);
+  }
+  assert.ok(appJs.includes("const lowerCls = n===6 && side==='bottom' && rel!==0 ? ' lower-card' : '';"),
+    '6 Spieler: lower-card-Klasse für die untere Reihe fehlt in renderGame');
+  assert.ok(appJs.includes("${rel===0?'own-card':''}${lowerCls}"), '6 Spieler: lower-card wird an den Karten nicht gesetzt');
+  assert.ok(css.includes('.table-card.lower-card .choice-tag{top:auto;bottom:100%'),
+    '6 Spieler: Label-Spiegelung für die untere Reihe fehlt im CSS');
+  // Keine Mittel-Sitze mehr bei 6 Spielern – nur noch oben/unten.
+  for (let rel = 0; rel < 6; rel++)
+    assert.ok(['top', 'bottom'].includes(SEATS[6][rel][2]), `6 Spieler rel${rel}: noch ein Mittel-Sitz (${SEATS[6][rel][2]})`);
+}
+console.log('OK Layout: 6 Spieler Mockup-Anordnung – Karten exakt in der Box-Spalte, oben→darunter, unten→darüber, Label in eigener Spalte');
 
 // Alle Spielerboxen gleich groß (Dennis): Das CSS kennt pro
 // Spielerzahl nur EINE Box-Breite – keine schmaleren Einzel-Boxen.
 assert.ok(css.includes('.table.players-5 .seat{width:140px}'), '5er-Boxbreite fehlt im CSS');
-assert.ok(css.includes('.table.players-6 .seat{width:140px}'), '6er-Boxbreite fehlt im CSS');
+assert.ok(css.includes('.table.players-6 .seat{width:min(120px,32.8%)}'), '6er-Boxbreite (drei pro Reihe) fehlt im CSS');
+assert.ok(css.includes('.table.players-6 .badge{grid-template-columns:18px minmax(0,1fr)}'), '6er-Avatar-Spalte (schmaler) fehlt im CSS');
 assert.ok(css.includes('width:min(148px,44vw)'), 'Basis-Boxbreite fehlt im CSS');
 for (const banned of ['.seat.side-bottom{width', '.seat.side-top{width', '.seat.side-left{width', '.seat.side-right{width',
   'players-4 .seat.side-left .badge{width', 'players-4 .seat.side-right .badge{width',
@@ -248,8 +287,8 @@ assert.ok(!css.includes('.table.players-5 .bname,.table.players-6 .bname{font-si
 for (const marker of ['.table.players-6 .bname.name-short{font-size:13px}',
   '.table.players-6 .bname.name-medium{font-size:12px}',
   '.table.players-6 .bname.name-long{font-size:11px}',
-  '.table.players-6 .bname.name-xlong{font-size:10px}',
-  '.table.players-6 .bname.name-xxlong{font-size:9px}',
+  '.table.players-6 .bname.name-xlong{font-size:9.5px}',
+  '.table.players-6 .bname.name-xxlong{font-size:8.5px}',
   '.table.players-5 .bname.name-short{font-size:13.5px}',
   '.table.players-5 .bname.name-long{font-size:11px}',
   '.table.players-5 .bname.name-xxlong{font-size:9px}',

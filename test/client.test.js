@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v122'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=122') && swJs.includes('/style.css?v=122'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v124'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=124') && swJs.includes('/style.css?v=124'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -2626,3 +2626,39 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
     console.log('OK Client: Wiedereinstieg – per Polling bestätigter Tisch ohne neue Suche');
   }
 })();
+
+// Sonderkarten-Tutorial (v124, Dennis): zweiter Tutorial-Eintrag im
+// Setup, Erklär-Overlay mit allen 12 Texten, eigene Trichter-Arten.
+{
+  assert.ok(appJs.includes('id="setup-tutorial-special"'), 'Setup: Sonderkarten-Tutorial-Button fehlt');
+  assert.ok(appJs.includes('Sonderkarten-Tutorial'), 'Setup: Beschriftung „Sonderkarten-Tutorial“ fehlt');
+  assert.ok(appJs.includes("$('#setup-tutorial-special').onclick = startSpecialTutorial"),
+    'Setup: Klickbindung für das Sonderkarten-Tutorial fehlt');
+  assert.ok(appJs.includes('async function startSpecialTutorial'), 'startSpecialTutorial fehlt');
+  assert.ok(appJs.includes('tutorialSpecial: true'), 'Client sendet tutorialSpecial nicht an den Server');
+  assert.ok(appJs.includes("reportFunnel('tutorial-special-started')"), 'Trichter: tutorial-special-started fehlt');
+  assert.ok(appJs.includes("'tutorial-special-finished'"), 'Trichter: tutorial-special-finished fehlt');
+  assert.ok(appJs.includes('function showSpecialInfoOverlay'), 'Erklär-Overlay fehlt');
+  assert.ok(appJs.includes("act({ type:'tutAck' })"), 'Overlay bestätigt nicht per tutAck-Aktion');
+  assert.ok(appJs.includes("case 'tutInfo':"), 'Statuszeile kennt die Erklär-Pause nicht');
+  // Alle 12 Erklärungstexte vorhanden und den Sonderkarten zugeordnet:
+  const mInfo = appJs.match(/const SPECIAL_TUT_INFO = \{([\s\S]*?)\n\};/);
+  assert.ok(mInfo, 'SPECIAL_TUT_INFO in app.js gefunden');
+  for (const sp of ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler',
+    'bannkreis','umkehr','farbwechsel','nebel','dieb'])
+    assert.ok(new RegExp('(^|\\n)  ' + sp + ':').test(mInfo[1]), `Erklärungstext fehlt: ${sp}`);
+  // Stichworte je Karte (an der Anleitung orientiert):
+  for (const kw of ['Irrlicht', 'Gaukler', 'Nichts', 'Trumpffarbe', '7½', '9½', 'Magier oder als Gaukler',
+    'löscht', 'erste Gaukler', 'neue Trumpffarbe', 'Nebel liegen', 'verdeckt'])
+    assert.ok(mInfo[1].includes(kw), `Erklärungstext-Stichwort fehlt: ${kw}`);
+  // UPDATE_NOTES-Eintrag für diese Version:
+  assert.ok(appJs.includes('  124: ['), 'UPDATE_NOTES: Eintrag 124 fehlt');
+  assert.ok(appJs.includes('Neues Sonderkarten-Tutorial'), 'UPDATE_NOTES: Text zu 124 fehlt');
+  // Server + Ranking reichen das Feature durch:
+  assert.ok(serverJs.includes("case 'tutAck': E.tutAck(t, seat);"), 'Server: tutAck-Aktion fehlt');
+  assert.ok(serverJs.includes('tutorialSpecial: b.tutorialSpecial === true'), 'Server reicht tutorialSpecial nicht durch');
+  const rankingJs = fs.readFileSync(path.join(__dirname, '..', 'ranking.js'), 'utf8');
+  assert.ok(rankingJs.includes("'tutorial-special-started'"), 'Ranking: Trichter-Art tutorial-special-started fehlt');
+  assert.ok(rankingJs.includes("'tutorial-special-finished'"), 'Ranking: Trichter-Art tutorial-special-finished fehlt');
+  console.log('OK Client: Sonderkarten-Tutorial (Eintrag, Overlay, 12 Texte, Trichter)');
+}

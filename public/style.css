@@ -119,15 +119,23 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 /* Einheitliche Box-Größe je Spielerzahl (Dennis): ALLE Boxen eines
    Tisches sind exakt gleich groß – Breite UND Höhe sind fest, der
    Inhalt (langer Name, SPIELT AUS/GEBER-Zeile) darf die Box nie
-   vergrößern. Die alte 108-px-Box bei 6 Spielern war zu schmal:
-   Lange Namen brachen in drei Zeilen um und sprengten die eigene
-   Box aus dem Raster – jetzt 140 px wie bei 5 Spielern, dazu eine
-   feste Box-Höhe (siehe .badge) und eine feste Zwei-Zeilen-Fläche
-   für den Namen. */
+   vergrößern. 5 Spieler: 140 px. 6 Spieler: drei Boxen pro Reihe
+   (Mockup-Anordnung) – dafür kleiner: min(120px, 32,8 % der
+   Tischbreite), damit auf schmalen Tischen alle drei nebeneinander
+   passen, ohne sich zu berühren. Dazu eine feste Box-Höhe (siehe
+   .badge) und eine feste Zwei-Zeilen-Fläche für den Namen. Bei 6
+   Spielern ist die Avatar-Spalte schmaler (18 statt 22 px) und die
+   Ansage-Zeile einen Tick kleiner, damit langer Name („Schatten-
+   wanderer Dennis · Lv. 1“) und „Ansage + Chip + Punkte“ trotz der
+   schmaleren Box vollständig hineinpassen. */
 .table.players-5 .seat{width:140px}
-.table.players-6 .seat{width:140px}
+.table.players-6 .seat{width:min(120px,32.8%)}
 .table.players-5 .badge,.table.players-6 .badge{padding:3px 5px}
-.table.players-5 .bbid,.table.players-6 .bbid{font-size:11px;height:13px}
+.table.players-6 .badge{grid-template-columns:18px minmax(0,1fr)}
+.table.players-6 .badge>.avatar.small{width:18px;height:18px}
+.table.players-5 .bbid{font-size:11px;height:13px}
+.table.players-6 .bbid{font-size:10px;height:13px}
+.table.players-6 .bbid .chip{padding:0 4px}
 /* Namens-Schrift stufig auf die Box abgestimmt (badgeNameClass:
    kurz/mittel/lang/extra-lang/extra-extra-lang). Bei 5 und 6
    Spielern je eine Nummer kleiner als die Basis-Stufen, damit
@@ -141,8 +149,8 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 .table.players-6 .bname.name-short{font-size:13px}
 .table.players-6 .bname.name-medium{font-size:12px}
 .table.players-6 .bname.name-long{font-size:11px}
-.table.players-6 .bname.name-xlong{font-size:10px}
-.table.players-6 .bname.name-xxlong{font-size:9px}
+.table.players-6 .bname.name-xlong{font-size:9.5px}
+.table.players-6 .bname.name-xxlong{font-size:8.5px}
 .seat.side-left{transform:translate(-36%,-50%)}
 .seat.side-right{transform:translate(-64%,-50%)}
 /* Oben/unten an der Tischkante verankern: Badge + Karte bleiben immer im Tisch */
@@ -197,6 +205,11 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 .table.players-6 .table-card img{width:70px}
 .table-card .choice-tag{position:absolute;top:100%;left:50%;transform:translateX(-50%);white-space:nowrap;margin-top:2px}
 .table-card.own-card .choice-tag{top:auto;bottom:100%;margin-top:0;margin-bottom:2px}
+/* 6 Spieler, untere Reihe (Klasse aus renderGame): Label ÜBER der
+   Karte zur Tischmitte hin – wie bei der eigenen Karte –, damit es
+   in der eigenen Spalte bleibt und nie mit der Box darunter
+   kollidiert. */
+.table-card.lower-card .choice-tag{top:auto;bottom:100%;margin-top:0;margin-bottom:2px}
 .seat-card.winner img{border-color:#f2c531;box-shadow:0 0 14px #c9a44e}
 .choice-tag{font-size:11px;color:#e6c877;margin-top:1px;max-width:110px}
 .crown{position:absolute;top:-13px;right:-9px;font-size:16px}
@@ -536,6 +549,15 @@ button.zoomable:focus-visible{outline:2px solid #f2c531;outline-offset:2px;borde
 #tutorial-tip{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 10px);z-index:60;width:min(94vw,520px);background:rgba(24,17,8,.96);border:1.5px solid #d8b96a;border-radius:14px;padding:12px 14px;box-shadow:0 8px 30px rgba(0,0,0,.6);color:#f5eeda}
 #tutorial-tip .tutorial-text{font-size:15px;line-height:1.45;margin-bottom:10px}
 #tutorial-tip .btn{width:100%}
+/* Sonderkarten-Tutorial: Erklär-Overlay – hält das Spiel an, bis der
+   Spieler auf „Verstanden“ tippt (serverseitige Phase „tutInfo“). */
+#special-info{position:fixed;inset:0;z-index:65;background:rgba(5,3,1,.62);display:flex;align-items:center;justify-content:center;padding:14px}
+#special-info .special-info-card{width:min(94vw,430px);background:rgba(24,17,8,.97);border:1.5px solid #d8b96a;border-radius:14px;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,.65);color:#f5eeda;text-align:center}
+#special-info img{height:190px;border-radius:8px}
+#special-info .special-info-title{font-size:19px;font-weight:700;margin:10px 0 2px}
+#special-info .special-info-who{font-size:13px;color:#cbbd93;margin-bottom:8px}
+#special-info .tutorial-text{font-size:15px;line-height:1.45;margin-bottom:12px;text-align:left}
+#special-info .btn{width:100%}
 
 /* --- Hauptmenü mit Banner + Untermenüs --- */
 .menu-banner{display:flex;align-items:center;gap:14px;margin:auto 0 14px;padding:16px 14px;
@@ -599,13 +621,16 @@ body.reduce-motion .intro-skip{opacity:1}
 @keyframes tutorialIn{from{opacity:0;transform:translateX(-50%) translateY(14px)}
   to{opacity:1;transform:translateX(-50%) translateY(0)}}
 #tutorial-tip{animation:tutorialIn .3s cubic-bezier(.22,.8,.3,1) both}
+@keyframes specialInfoIn{from{opacity:0;transform:translateY(14px) scale(.97)}
+  to{opacity:1;transform:translateY(0) scale(1)}}
+#special-info .special-info-card{animation:specialInfoIn .3s cubic-bezier(.22,.8,.3,1) both}
 /* „Animationen reduzieren“ + System-Einstellung: keine Übergänge */
 body.reduce-motion .screen-enter-forward,body.reduce-motion .screen-enter-back,
 body.reduce-motion .screen-enter-fade,body.reduce-motion .modal-box,
-body.reduce-motion #tutorial-tip{animation:none!important}
+body.reduce-motion #tutorial-tip,body.reduce-motion #special-info .special-info-card{animation:none!important}
 @media (prefers-reduced-motion:reduce){
   .screen-enter-forward,.screen-enter-back,.screen-enter-fade,
-  .modal-box,#tutorial-tip{animation:none!important}
+  .modal-box,#tutorial-tip,#special-info .special-info-card{animation:none!important}
 }
 
 /* QR-Scanner */

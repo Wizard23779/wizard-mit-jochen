@@ -152,7 +152,8 @@ const STATS_EVENTS_MAX = 40; // Trichter-Ereignisse je Sitzung (Deckel)
 // der Server an (POST /api/event); alles andere wird verworfen.
 const FUNNEL_KINDS = ['app-opened', 'profile-created', 'lobby-created',
   'lobby-joined', 'game-started', 'game-finished', 'daily-started',
-  'tutorial-started', 'tutorial-finished', 'rules-opened', 'ranking-viewed'];
+  'tutorial-started', 'tutorial-finished', 'tutorial-special-started',
+  'tutorial-special-finished', 'rules-opened', 'ranking-viewed'];
 function emptyStore() {
   return { players: {}, countedGames: {}, daily: {}, friends: {}, friendRequests: [], invites: [], presence: {}, chat: [], chatSeq: 0, dms: {}, dmRead: {}, visits: [], statsSessions: [], statsGames: [], statsDays: {}, ladderVersion: LADDER_VERSION, storeEpoch: STORE_EPOCH };
 }

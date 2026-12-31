@@ -10,6 +10,12 @@ const NAMES = {
 };
 const SPECIALS = ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler','bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'];
 const GROSSES_DECK = SPECIALS.slice(0, 12);
+// Sonderkarten-Tutorial (Dennis): Lehrplan über 5 Runden ab Runde 10 –
+// alle 12 Sonderkarten des Großen Rituals kommen dran, aber VERTEILT:
+// pro Runde nur ein paar neue (3/3/2/2/2), in dieser Reihenfolge.
+const TUT_SPECIAL_PLAN = ['nebel','dieb','jongleur','wolke','farbwechsel','umkehr',
+  'bannkreis','gestaltenwandler','werwolf','bombe','drache','fee'];
+const TUT_SPECIAL_CHUNKS = [3, 3, 2, 2, 2];
 const SPECIAL_LABEL = { drache:'Weltenfresser', fee:'Irrlicht', bombe:'Riss', werwolf:'Mondbestie', jongleur:'Klingentänzer', wolke:'Sturmwirbel', gestaltenwandler:'Doppelgänger', bannkreis:'Bannkreis', umkehr:'Umkehr', farbwechsel:'Farbwechsel', nebel:'Nebel', dieb:'Dieb', fluchweberin:'Fluchweberin', bluttrinker:'Bluttrinker' };
 // Bots mit Fantasy-Namen und eigenen Avataren (Kartenmotive).
 // Großer Pool im Dark-Fantasy-Stil (Dennis): Bei jedem Spiel werden
@@ -235,7 +241,8 @@ function dailyVariant(dateKey) {
     description: parts.join(' · ') };
 }
 function createTable(opts = {}) {
-  const tutorial = opts.tutorial === true;
+  const tutorialSpecial = opts.tutorialSpecial === true;
+  const tutorial = opts.tutorial === true || tutorialSpecial;
   const daily = opts.daily === true;
   // Tages-Challenge: Die Tages-Variante (dailySpec vom Server, siehe
   // dailyVariant) bestimmt Spielerzahl, Stärke, Runden und Twists.
@@ -244,7 +251,7 @@ function createTable(opts = {}) {
   const playerCount = tutorial ? 4
     : daily ? Math.min(6, Math.max(3, (ds && ds.playerCount) || 4))
     : Math.min(6, Math.max(3, opts.playerCount || 4));
-  const { mode, modeLabel, specials, deckSize } = normalizeMode(opts);
+  const { mode, modeLabel, specials, deckSize } = normalizeMode(tutorialSpecial ? { ...opts, mode: 'dennis' } : opts);
   const { bidMode, bidModeLabel, plusMinus } = normalizeBidMode(opts);
   const { difficulty, difficultyLabel } = normalizeDifficulty(tutorial ? { difficulty:'lehrling' } : daily ? { difficulty: ds && DIFFICULTIES[ds.difficulty] ? ds.difficulty : 'schatten' } : opts);
   const { tempo, tempoFactor, announce, announceFactor } = normalizePaceOptions(opts);
@@ -254,7 +261,7 @@ function createTable(opts = {}) {
   const fullRounds = Math.floor(deckSize / playerCount);
   const standardRounds = Math.min({3:20,4:15,5:12,6:10}[playerCount] || fullRounds, fullRounds);
   const tournament = opts.rounds === 'turnier' || opts.tournament === true || !!(ds && ds.rounds === 'turnier');
-  const wanted = tutorial ? 3 : daily ? (tournament ? 10 : (ds && Number.isInteger(ds.totalRounds) ? ds.totalRounds : 8)) : tournament ? 10 : (Number.isInteger(opts.totalRounds) ? opts.totalRounds : [5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
+  const wanted = tutorialSpecial ? 5 : tutorial ? 3 : daily ? (tournament ? 10 : (ds && Number.isInteger(ds.totalRounds) ? ds.totalRounds : 8)) : tournament ? 10 : (Number.isInteger(opts.totalRounds) ? opts.totalRounds : [5, 8].includes(opts.rounds) ? opts.rounds : standardRounds);
   const totalRounds = Math.min(wanted, fullRounds);
   // Schatten-Turnier: 2,3,…,11 Karten; wenn das Deck zu sechst nicht reicht
   // (Basis 60), Staffel 1,…,10.
@@ -272,7 +279,11 @@ function createTable(opts = {}) {
     : opts.trumpFirstRound === true;
   const t = {
     id: opts.id || ('t' + (++tableSeq) + Math.random().toString(36).slice(2,8)),
-    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, trumpFirstRound, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, dev: opts.dev === true, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
+    playerCount, totalRounds, mode, modeLabel, specials, deckSize, bidMode, bidModeLabel, plusMinus, tournament, tournamentStart, einfarbig, grossmagier, trumpFirstRound, difficulty, difficultyLabel, tempo, tempoFactor, announce, announceFactor, tutorial, tutorialSpecial,
+    // Sonderkarten-Tutorial: startet bei Runde 10 (10 Karten, dann 11–14);
+    // Lehrplan-Fortschritt als Arrays (JSON-sicher für den Tisch-Speicher).
+    startRound: tutorialSpecial ? 10 : 1, tutSpecPlayed: [], tutSpecDealt: [], tutInfoSeq: 0,
+    dev: opts.dev === true, phase:'lobby', round:0, dealer:-1, leader:0, current:0,
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], trickHistory:[], emotes:[], emoteSeq:0,
     daily, dailyDate: daily ? String(opts.dailyDate || '') : null, seed: opts.seed ? String(opts.seed) : null, rngState: opts.seed ? seedFromString(opts.seed) : null,
@@ -437,7 +448,86 @@ function startGame(t, rng) { rng = resolveRng(t, rng);
   nextRound(t, rng);
 }
 function cardsThisRound(t) {
-  return t.tournament ? (t.tournamentStart || 1) + t.round - 1 : t.round;
+  return t.tournament ? (t.tournamentStart || 1) + t.round - 1 : (t.startRound || 1) + t.round - 1;
+}
+// Sonderkarten-Tutorial: vermerkte Präsentation einer Sonderkarte
+// (ausgespielt oder – Mondbestie – beim Tausch vor der Ansage gezeigt).
+function tutSpecMarkPlayed(t, special) {
+  t.tutSpecPlayed = t.tutSpecPlayed || [];
+  if (!t.tutSpecPlayed.includes(special)) t.tutSpecPlayed.push(special);
+}
+// Erklär-Pause des Sonderkarten-Tutorials: Das Spiel bleibt in der
+// Phase „tutInfo“ stehen, bis der (menschliche) Spieler per tutAck
+// bestätigt. `next` sagt, wie es danach weitergeht ('advance' = normal
+// weiter im Stich, 'dieb' = Dieb-Tausch steht noch aus,
+// 'trumpChoice' = Mondbestie-Tausch geschehen, Trumpfwahl folgt).
+function tutInfoPause(t, special, cardId, seat, next) {
+  t.tutInfoSeq = (t.tutInfoSeq || 0) + 1;
+  t.phase = 'tutInfo';
+  t.pending = { type:'tutInfo', special, cardId, seat, next, seq: t.tutInfoSeq };
+  t.version++;
+}
+// Gesteuerte Austeilung im Sonderkarten-Tutorial: Die nächsten
+// Lehrplan-Karten (höchstens das Runden-Kontingent, in der letzten
+// Runde der ganze Rest) werden gezielt in die Hände getauscht –
+// frische Karten rotieren über alle Spieler (Mensch inkl.), schon
+// einmal ausgeteilte, aber nicht gespielte Karten gehen an Bots,
+// damit sie garantiert noch drankommen. Damit die Verteilung nicht
+// vom Zufall gesprengt wird, werden alle anderen (noch nicht
+// präsentierten) Sonderkarten vorher aus den Händen in den
+// Reststapel verbannt – in den Händen landen nur Lehrplan-Karten
+// dieser Runde und schon bekannte Sonderkarten.
+function applyTutSpecialDeal(t) {
+  const played = new Set(t.tutSpecPlayed || []);
+  const queue = TUT_SPECIAL_PLAN.filter(s => !played.has(s));
+  const size = t.round >= t.totalRounds ? queue.length
+    : Math.min(TUT_SPECIAL_CHUNKS[t.round - 1] || 3, queue.length);
+  const chunk = queue.slice(0, size);
+  const allowed = new Set([...chunk, ...played]);
+  for (const p of t.players) {
+    for (let i = 0; i < p.hand.length; i++) {
+      const c = CARDS[p.hand[i]];
+      if (c.kind === 'special' && !allowed.has(c.special)) {
+        const di = t.deck.findIndex(id => CARDS[id].kind !== 'special');
+        if (di < 0) break;
+        const swapCard = t.deck[di];
+        t.deck[di] = p.hand[i];
+        p.hand[i] = swapCard;
+      }
+    }
+  }
+  if (!chunk.length) return;
+  const dealtBefore = new Set(t.tutSpecDealt || []);
+  const botSeats = t.players.filter(p => p.isBot).map(p => p.seat);
+  const allSeats = t.players.map(p => p.seat);
+  let rot = (t.round - 1) % allSeats.length, bi = 0;
+  const plainOf = p => p.hand.find(id => CARDS[id].kind === 'suit');
+  for (const sp of chunk) {
+    const cardId = 'sonder-' + sp;
+    const targetSeat = (dealtBefore.has(sp) && botSeats.length)
+      ? botSeats[bi++ % botSeats.length]
+      : allSeats[rot++ % allSeats.length];
+    const target = t.players[targetSeat];
+    if (!target.hand.includes(cardId)) {
+      const plain = plainOf(target);
+      const holder = t.players.find(p => p.seat !== targetSeat && p.hand.includes(cardId));
+      if (holder && plain) {
+        holder.hand = holder.hand.filter(id => id !== cardId);
+        holder.hand.push(plain);
+        target.hand = target.hand.filter(id => id !== plain);
+        target.hand.push(cardId);
+      } else {
+        const di = t.deck.indexOf(cardId);
+        if (di >= 0 && plain) {
+          t.deck[di] = plain;
+          target.hand = target.hand.filter(id => id !== plain);
+          target.hand.push(cardId);
+        }
+      }
+    }
+    dealtBefore.add(sp);
+  }
+  t.tutSpecDealt = [...dealtBefore];
 }
 function nextRound(t, rng) { rng = resolveRng(t, rng);
   t.round++; t.dealer = (t.dealer + 1) % t.playerCount;
@@ -450,6 +540,10 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
   for (const p of t.players) { p.hand = []; p.bid = null; p.tricks = 0; p.newCardId = null; }
   for (let i=0;i<cardsThisRound(t);i++) for (const p of t.players) p.hand.push(deck.pop());
   t.deck = deck;
+  // Sonderkarten-Tutorial: Lehrplan-Karten dieser Runde gezielt in die
+  // Hände steuern (vor der Trumpfkarte, damit keine Lehrplan-Karte als
+  // Trumpfkarte endet, statt gespielt zu werden).
+  if (t.tutorialSpecial) applyTutSpecialDeal(t);
   // Runde 1 (1 Karte): Standard = keine Trumpfkarte, eigene Karte verdeckt.
   // Mit der Option „Runde 1 mit Trumpf“ wird wie sonst eine Karte aufgedeckt.
   t.trumpCard = (cardsThisRound(t) === 1 && !t.trumpFirstRound) ? null : (deck.pop() || null);
@@ -463,6 +557,11 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
     const taken = t.trumpCard || t.deck.pop();
     if (!taken) { // letztes Blatt komplett verteilt: Werwolf bleibt, Besitzer wählt Trumpf
       emit(t, `Mondbestie! ${holder.name} bestimmt den Trumpf.`, 'sonder-werwolf', true, 6000, 0, true);
+      if (t.tutorialSpecial) { // Erklär-Pause beim Tausch, Trumpfwahl erst nach „Verstanden“
+        tutSpecMarkPlayed(t, 'werwolf');
+        tutInfoPause(t, 'werwolf', 'sonder-werwolf', holder.seat, 'trumpChoice');
+        t.current = holder.seat; return;
+      }
       t.phase='trumpChoice'; t.pending={type:'trumpChoice', seat:holder.seat, reason:'werwolf'}; t.current=holder.seat; t.version++; return;
     }
     holder.hand = holder.hand.filter(id => id !== 'sonder-werwolf');
@@ -479,6 +578,11 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
       emit(t, `Mondbestie! ${holder.name} nimmt ${cardLabel(CARDS[taken])} und bestimmt den Trumpf.`, taken, true, 6000, 0, true);
       // Private Info nur für den Besitzer, welche Karte neu auf seiner Hand ist.
       emit(t, `Mondbestie! Du nimmst ${cardLabel(CARDS[taken])} – sie ist auf deiner Hand als NEU markiert.`, taken, false, 5400, 0, false, holder.seat);
+    }
+    if (t.tutorialSpecial) { // Erklär-Pause beim Tausch, Trumpfwahl erst nach „Verstanden“
+      tutSpecMarkPlayed(t, 'werwolf');
+      tutInfoPause(t, 'werwolf', 'sonder-werwolf', holder.seat, 'trumpChoice');
+      t.current = holder.seat; return;
     }
     t.phase='trumpChoice'; t.pending={type:'trumpChoice', seat:holder.seat, reason:'werwolf'}; t.current=holder.seat; t.version++; return;
   }
@@ -738,6 +842,10 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
   p.newCardId = null;
   (t.playedCards || (t.playedCards = [])).push(cardId);
   t.trick.push({ seat, cardId, choice: choice || null });
+  // Sonderkarten-Tutorial: Jede gespielte Sonderkarte löst danach die
+  // Erklär-Pause aus (siehe tutInfoPause) – vermerkt wird sie sofort.
+  const tutPause = !!(t.tutorialSpecial && c.kind === 'special');
+  if (tutPause) tutSpecMarkPlayed(t, c.special);
   // Sofort-Effekte / Ansagen
   if (c.special === 'farbwechsel') {
     t.trump = choice; t.trumpViaFarbwechsel = true;
@@ -763,9 +871,13 @@ function playCard(t, seat, cardId, choice, rng) { rng = resolveRng(t, rng);
     if (!canSwap) emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} – niemand zum Tauschen da.`, cardId, false, 5400, ACTION_DELAY);
     else {
       emit(t, `Dieb! ${p.name} spielt die ${trumpValueText(t, 7)} und tauscht.`, cardId, false, 5400, ACTION_DELAY);
+      // Erst erklären, dann tauschen: Die Erklär-Pause kommt VOR der
+      // Tausch-Auswahl, der Tausch bleibt dabei verdeckt wie immer.
+      if (tutPause) { tutInfoPause(t, 'dieb', cardId, seat, 'dieb'); return; }
       t.phase = 'diebChoice'; t.pending = { type:'dieb', seat }; t.version++; return;
     }
   }
+  if (tutPause) { tutInfoPause(t, c.special, cardId, seat, 'advance'); return; }
   advanceAfterPlay(t, rng);
 }
 function advanceAfterPlay(t, rng) {
@@ -800,6 +912,22 @@ function diebSwap(t, seat, targetSeat, giveCardId, rng) { rng = resolveRng(t, rn
   emit(t, `Dieb! ${p.name} gibt dir ${cardLabel(CARDS[giveCardId])}.`, giveCardId, false, 5400, 0, false, targetSeat, group);
   t.phase = 'playing'; t.pending = null;
   advanceAfterPlay(t, rng);
+}
+// Sonderkarten-Tutorial: Der (menschliche) Spieler bestätigt die
+// Erklärung zur gerade gespielten Sonderkarte – erst dann läuft das
+// Spiel weiter (Stich, Dieb-Tausch oder Mondbestie-Trumpfwahl).
+function tutAck(t, seat) {
+  if (!t.tutorialSpecial || t.phase !== 'tutInfo' || !t.pending || t.pending.type !== 'tutInfo')
+    throw new Error('Keine Erklärung offen.');
+  const actor = t.players[seat];
+  if (!actor || actor.isBot) throw new Error('Nur der Spieler bestätigt die Erklärung.');
+  const { next, seat: actorSeat } = t.pending;
+  t.pending = null;
+  if (next === 'dieb') { t.phase = 'diebChoice'; t.pending = { type:'dieb', seat: actorSeat }; }
+  else if (next === 'trumpChoice') { t.phase = 'trumpChoice'; t.pending = { type:'trumpChoice', seat: actorSeat, reason:'werwolf' }; t.current = actorSeat; }
+  else { t.phase = 'playing'; advanceAfterPlay(t); }
+  t.version++;
+  return true;
 }
 function finishTrick(t) {
   if (t.phase !== 'trickPause') throw new Error('Stich ist noch nicht fertig gespielt.');
@@ -2015,6 +2143,24 @@ function botPlay(t, seat, rng, level) {
     else if (c.special==='gestaltenwandler') { moves.push({cardId:id,choice:'zauberer'}); moves.push({cardId:id,choice:'narr'}); }
     else moves.push({ cardId:id, choice:null });
   }
+  // Sonderkarten-Tutorial: Bots spielen ihre Sonderkarten auch wirklich
+  // aus (bei legaler Möglichkeit bevorzugt), damit der Spieler jede zu
+  // sehen bekommt – mit sinnvoller Farb-/Gestaltwahl.
+  if (t.tutorialSpecial) {
+    const specIds = legal.filter(id => CARDS[id].kind === 'special');
+    if (specIds.length) {
+      const counts = {};
+      for (const id of p.hand) { const cc = CARDS[id]; if (cc.kind === 'suit') counts[cc.suit] = (counts[cc.suit] || 0) + 1; }
+      const strongSuit = SUITS.reduce((b, s) => (counts[s] || 0) > (counts[b] || 0) ? s : b, SUITS[0]);
+      const id = specIds[0], sp = CARDS[id].special;
+      let choice = null;
+      if (sp === 'jongleur' || sp === 'wolke') choice = strongSuit;
+      else if (sp === 'farbwechsel') choice = strongSuit !== t.trump ? strongSuit : SUITS.find(s => s !== t.trump);
+      else if (sp === 'bannkreis' && !t.trump && !t.einfarbig && !ledSuit(t)) choice = strongSuit;
+      else if (sp === 'gestaltenwandler') choice = need > 0 ? 'zauberer' : 'narr';
+      return { cardId: id, choice };
+    }
+  }
   if (level === 'lehrling' && rng() < 0.35) return moves[Math.floor(rng()*moves.length)];
   // Aufsteiger bewusst SEHR leicht (Dennis): komplette Anfänger sollen
   // gegen ihn regelmäßig gewinnen und nicht frustriert werden. Er
@@ -2476,11 +2622,14 @@ function viewFor(t, seat) {
     id:t.id, phase:t.phase, round:t.round, totalRounds:t.totalRounds, playerCount:t.playerCount,
     mode:t.mode, modeLabel:t.modeLabel, specials:t.specials, deckSize:t.deckSize,
     bidMode:bidModeOf(t), bidModeLabel:BID_MODES[bidModeOf(t)].label, plusMinus:plusMinusOf(t),
-    tournament:!!t.tournament, einfarbig:!!t.einfarbig, grossmagier:!!t.grossmagier, trumpFirstRound:!!t.trumpFirstRound, difficulty:t.difficulty||'schatten', difficultyLabel:t.difficultyLabel||DIFFICULTIES[t.difficulty||'schatten'].label, tempo:t.tempo||'normal', tempoFactor:t.tempoFactor||1, announce:t.announce||'normal', announceFactor:t.announceFactor||1, tutorial:!!t.tutorial, cardsThisRound:cardsThisRound(t),
+    tournament:!!t.tournament, einfarbig:!!t.einfarbig, grossmagier:!!t.grossmagier, trumpFirstRound:!!t.trumpFirstRound, difficulty:t.difficulty||'schatten', difficultyLabel:t.difficultyLabel||DIFFICULTIES[t.difficulty||'schatten'].label, tempo:t.tempo||'normal', tempoFactor:t.tempoFactor||1, announce:t.announce||'normal', announceFactor:t.announceFactor||1, tutorial:!!t.tutorial, tutorialSpecial:!!t.tutorialSpecial, cardsThisRound:cardsThisRound(t),
     dealer:t.dealer, leader:t.leader, current:t.current, trump:t.trump, trumpCard:t.trumpCard,
     pot:t.pot, version:t.version, mySeat:seat, hostSeat: t.hostSeat ?? 0, paused:!!t.paused, pausedBy:t.pausedBy ?? null, forbiddenBid: seat===t.current?forbiddenBid(t):null,
     pending: t.pending ? { type:t.pending.type, seat:t.pending.seat ?? null, reason:t.pending.reason || null,
-      choices: t.pending.choices ? Object.keys(t.pending.choices).map(Number) : undefined } : null,
+      choices: t.pending.choices ? Object.keys(t.pending.choices).map(Number) : undefined,
+      special: t.pending.type === 'tutInfo' ? t.pending.special : undefined,
+      infoCard: t.pending.type === 'tutInfo' ? t.pending.cardId : undefined,
+      infoSeq: t.pending.type === 'tutInfo' ? t.pending.seq : undefined } : null,
     trick: t.trick, lastTrick:t.lastTrick, emotes:t.emotes || [],
     daily:!!t.daily, dailyDate:t.dailyDate || null, dev:!!t.dev, rematchId:t.rematchId || null, series:t.series || null,
     rankingAward: t.rankingAward || null, achievementAward:t.achievementAward || null, dailyAward:t.dailyAward || null, events:t.events.filter(ev=>ev.seat===null||ev.seat===seat), history:t.history,
@@ -2503,5 +2652,5 @@ function viewFor(t, seat) {
 }
 module.exports = { BOT_PROFILES, BOT_NAMES, pickBotProfiles, AVATARS, PROFILE_TITLES, PROFILE_COLORS, CARD_BACKS, EMOTES, sendEmote, seedFromString, tableRng, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, knownTricks, buildDeck, normalizeMode, CARDS, cardLabel, createTable, updateLobbySettings, joinTable, startGame, nextRound,
   DAILY_VARIANTS, dailyVariant,
-  chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, finishTrick, collectTrick, wolkeAdjust,
+  chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, tutAck, TUT_SPECIAL_PLAN, TUT_SPECIAL_CHUNKS, finishTrick, collectTrick, wolkeAdjust,
   jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY, leaveTable };

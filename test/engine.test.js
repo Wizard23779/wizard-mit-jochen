@@ -1185,6 +1185,118 @@ function scenario(hands, plays, trump='rot') {
   assert.strictEqual(tut.phase, 'gameEnd');
   assert.strictEqual(tut.history.length, 3, 'Tutorial hat 3 Runden');
   assert.strictEqual(E.viewFor(tut, 0).tutorial, true);
+  console.log('OK Basis-Tutorial (4 Spieler, 3 Runden, Lehrling)');
+  // Sonderkarten-Tutorial (Dennis): 4 Spieler, 5 Runden ab Runde 10
+  // (10–14 Karten), Großes Ritual, alle 12 Sonderkarten über die
+  // Runden verteilt (max. 3 neue je Runde), Erklär-Pause (tutInfo) bei
+  // jeder gespielten Sonderkarte + beim Mondbestie-Tausch.
+  {
+    const cfg = E.createTable({ tutorialSpecial:true, hostToken:'h' });
+    assert.strictEqual(cfg.playerCount, 4, 'Sonderkarten-Tutorial: 4 Spieler');
+    assert.strictEqual(cfg.totalRounds, 5, 'Sonderkarten-Tutorial: 5 Runden');
+    assert.strictEqual(cfg.difficulty, 'lehrling', 'Sonderkarten-Tutorial: Lehrling-Bots');
+    assert.strictEqual(cfg.tutorial, true, 'Sonderkarten-Tutorial zählt als Tutorial (keine Wertung)');
+    assert.strictEqual(cfg.tutorialSpecial, true);
+    assert.strictEqual(cfg.mode, 'dennis', 'Sonderkarten-Tutorial: Großes Ritual');
+    assert.deepStrictEqual(cfg.specials, E.SPECIALS.slice(0, 12), 'Sonderkarten-Tutorial: alle 12 Sonderkarten');
+    assert.strictEqual(cfg.startRound, 10, 'Sonderkarten-Tutorial startet bei Runde 10');
+    assert.strictEqual(E.viewFor(cfg, 0).tutorialSpecial, true, 'Ansicht meldet tutorialSpecial');
+
+    const playthrough = (seed) => {
+      const r = rng(seed);
+      const t = E.createTable({ tutorialSpecial:true, profile:{ id:'p-mensch', name:'Mensch' } });
+      E.startGame(t, r);
+      assert.strictEqual(t.players[0].hand.length, 10, 'Erste Runde: 10 Karten (Runde 10)');
+      const presented = new Map(); // Sonderkarte -> Runde ihrer ersten Präsentation
+      let pauses = 0, werwolfMoments = 0;
+      const strongSuitOf = (p) => {
+        const counts = {};
+        for (const id of p.hand) { const cc = E.CARDS[id]; if (cc.kind === 'suit') counts[cc.suit] = (counts[cc.suit] || 0) + 1; }
+        return E.SUITS.reduce((b, s) => (counts[s] || 0) > (counts[b] || 0) ? s : b, E.SUITS[0]);
+      };
+      const humanPlay = () => {
+        const legal = E.legalCards(t, 0);
+        const spec = legal.find(id => E.CARDS[id].kind === 'special');
+        if (spec) { // Mensch spielt seine Sonderkarten wie die Bots bevorzugt aus
+          const sp = E.CARDS[spec].special, strong = strongSuitOf(t.players[0]);
+          let choice = null;
+          if (sp === 'jongleur' || sp === 'wolke' || sp === 'bannkreis') choice = strong;
+          else if (sp === 'farbwechsel') choice = strong !== t.trump ? strong : E.SUITS.find(s => s !== t.trump);
+          else if (sp === 'gestaltenwandler') choice = 'zauberer';
+          E.playCard(t, 0, spec, choice, r);
+          return;
+        }
+        const m = E.botPlay(t, 0, r, 'lehrling');
+        E.playCard(t, 0, m.cardId, m.choice, r);
+      };
+      let guard = 0;
+      while (t.phase !== 'gameEnd' && guard++ < 30000) {
+        if (t.phase === 'tutInfo') {
+          pauses++;
+          const sp = t.pending.special;
+          assert.ok(E.TUT_SPECIAL_PLAN.includes(sp), 'Pause zeigt eine Lehrplan-Karte: ' + sp);
+          if (!presented.has(sp)) presented.set(sp, t.round);
+          if (sp === 'werwolf') werwolfMoments++;
+          // Das Spiel steht wirklich still, bis der Mensch bestätigt:
+          assert.strictEqual(E.botStep(t, r), false, 'Bot läuft während der Erklär-Pause weiter');
+          assert.throws(() => E.tutAck(t, 1), /Nur der Spieler/, 'Bot darf die Erklärung nicht bestätigen');
+          assert.throws(() => E.playCard(t, 0, t.players[0].hand[0]), /Du bist nicht dran|Keine Erklärung/, 'Spielen während der Pause unmöglich');
+          const v = E.viewFor(t, 0);
+          assert.strictEqual(v.pending.type, 'tutInfo', 'Ansicht zeigt die Erklär-Pause');
+          assert.strictEqual(v.pending.special, sp, 'Ansicht nennt die Sonderkarte');
+          assert.strictEqual(v.pending.infoCard, 'sonder-' + sp, 'Ansicht nennt die Karten-ID');
+          E.tutAck(t, 0);
+          continue;
+        }
+        if (t.phase === 'trickPause') { E.finishTrick(t); continue; }
+        if (t.phase === 'trickEnd') { E.collectTrick(t, r); continue; }
+        if (t.phase === 'roundEnd') {
+          E.nextRound(t, r);
+          assert.strictEqual(t.players[0].hand.length, 9 + t.round, 'Runde ' + t.round + ': ' + (9 + t.round) + ' Karten');
+          continue;
+        }
+        if (t.phase === 'trumpChoice' && t.pending.seat === 0) {
+          E.chooseTrump(t, 0, t.pending.reason === 'werwolf' && r() < 0.3 ? 'none' : strongSuitOf(t.players[0]), r); continue;
+        }
+        if (t.phase === 'bidding' && t.current === 0) { E.bid(t, 0, E.botBid(t, 0, r, 'lehrling')); continue; }
+        if (t.phase === 'playing' && t.current === 0) { humanPlay(); continue; }
+        if (t.phase === 'diebChoice' && t.pending.seat === 0) {
+          const target = t.players.find(p => p.seat !== 0 && p.hand.length);
+          E.diebSwap(t, 0, target.seat, t.players[0].hand[0], r); continue;
+        }
+        if (t.phase === 'wolkeChoice' && t.pending.seat === 0) {
+          const me = t.players[0];
+          E.wolkeAdjust(t, 0, me.bid < E.cardsThisRound(t) ? 1 : -1, r); continue;
+        }
+        if (t.phase === 'jongleurPass' && !(0 in t.pending.choices)) { E.jongleurPass(t, 0, t.players[0].hand[0]); continue; }
+        assert.ok(E.botStep(t, r), 'Sonderkarten-Tutorial hängt in Phase ' + t.phase);
+      }
+      assert.strictEqual(t.phase, 'gameEnd', 'Sonderkarten-Tutorial endet (Seed ' + seed + ')');
+      assert.strictEqual(t.history.length, 5, 'Sonderkarten-Tutorial hat 5 Runden');
+      // Alle 12 Sonderkarten wurden präsentiert (Overlay gesehen):
+      assert.strictEqual(presented.size, 12, 'Alle 12 Sonderkarten kamen dran, gesehen: ' + [...presented.keys()].join(','));
+      for (const sp of E.TUT_SPECIAL_PLAN) assert.ok(presented.has(sp), 'Sonderkarte fehlt: ' + sp);
+      // Verteilung: pro Runde höchstens 3 NEUE Sonderkarten:
+      const perRound = {};
+      for (const round of presented.values()) perRound[round] = (perRound[round] || 0) + 1;
+      for (const [round, n] of Object.entries(perRound))
+        assert.ok(n <= 3, 'Runde ' + round + ' bringt ' + n + ' neue Sonderkarten (max. 3 erlaubt)');
+      // Genau eine Pause je Präsentation: gespielte Sonderkarten (aus
+      // der Stich-Historie) + Mondbestie-Momente (sie wird nie gelegt):
+      let specialPlays = 0;
+      for (const h of t.trickHistory) for (const play of h.plays)
+        if (E.CARDS[play.cardId].kind === 'special') specialPlays++;
+      assert.strictEqual(pauses, specialPlays + werwolfMoments,
+        'Pausen (' + pauses + ') = gespielte Sonderkarten (' + specialPlays + ') + Mondbestie-Momente (' + werwolfMoments + ')');
+      assert.ok(werwolfMoments >= 1, 'Mondbestie-Tausch kam mindestens einmal vor');
+      assert.deepStrictEqual([...t.tutSpecPlayed].sort(), [...E.TUT_SPECIAL_PLAN].sort(),
+        'Lehrplan am Ende vollständig vermerkt');
+    };
+    playthrough(42);
+    playthrough(7);
+    playthrough(2026);
+    console.log('OK Sonderkarten-Tutorial (5 Runden ab 10 Karten, 12 Sonderkarten verteilt, Erklär-Pausen)');
+  }
   // Simulation: Bannkreis-Meister > Aufsteiger > Lehrling (gemischt, Sitzrotation)
   const mulberry = seed => () => { seed|=0; seed=seed+0x6D2B79F5|0; let x=Math.imul(seed^seed>>>15,1|seed); x=x+Math.imul(x^x>>>7,61|x)^x; return ((x^x>>>14)>>>0)/4294967296; };
   const playSim = (levels, seed) => {

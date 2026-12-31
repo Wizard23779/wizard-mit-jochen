@@ -2659,6 +2659,23 @@ async function startTutorial() {
     startPolling();
   } catch (e) { showErr(e); }
 }
+// Zweites Tutorial (Dennis): alle 12 Sonderkarten über 5 Runden ab
+// Runde 10 – der Server steuert die Austeilung und hält bei jeder
+// gespielten Sonderkarte für die Erklärung an (Phase „tutInfo“).
+async function startSpecialTutorial() {
+  try {
+    const opts = getOptions();
+    const ident = gameIdentity();
+    const d = await post('/api/tables', { name: ident.name, profile: ident.profile, tutorialSpecial: true, tempo: opts.tempo, announce: opts.announce });
+    tableId = d.tableId; token = d.token;
+    saveSeat(tableId, token);
+    tutorialSeen.clear(); tutorialTableId = tableId;
+    pushBackGuard('/?t=' + tableId);
+    await post(`/api/tables/${tableId}/action`, { token, type:'start' });
+    reportFunnel('tutorial-special-started'); // Statistik-Trichter: Sonderkarten-Tutorial gestartet
+    startPolling();
+  } catch (e) { showErr(e); }
+}
 function closeGameFromMenu() {
   modal(`<h3>Spiel schließen?</h3>
     <p>Shadowtrick wird geschlossen.</p>
@@ -3709,6 +3726,12 @@ const UPDATE_NOTES = {
   122: [
     'Neu: Nach jedem Update zeigen wir dir hier kurz, was sich geändert hat',
   ],
+  123: [
+    'Tisch bei 6 Spielern neu angeordnet: oben und unten je drei Spieler, die Karten liegen direkt an den Kästen – sofort klar, wer was gespielt hat',
+  ],
+  124: [
+    'Neues Sonderkarten-Tutorial: Alle Sonderkarten über 5 Runden kennenlernen – mit Erklärung, sobald eine gespielt wird',
+  ],
 };
 // Reine Logik (testbar): alle Einträge neuer als der gesehene Stand
 // und nicht neuer als die eigene Version, neueste Version zuerst.
@@ -4511,6 +4534,8 @@ function setupMenu() {
       <h2 class="menu-heading">Spiel einrichten</h2>
       <button class="btn secondary" id="setup-tutorial">🎓 Tutorial spielen</button>
       <div class="hint">Neu hier? Das Tutorial erklärt das Spiel in 3 kurzen Runden mit Einblendungen.</div>
+      <button class="btn secondary" id="setup-tutorial-special">✨ Sonderkarten-Tutorial</button>
+      <div class="hint">Alle 12 Sonderkarten in 5 Runden kennenlernen – es geht gleich mit 10 Karten los, und bei jeder Sonderkarte erklärt eine Einblendung, was sie tut.</div>
       ${identityFieldHtml()}
       <div class="row2">
         <div><label>Spielerzahl</label>
@@ -4698,6 +4723,7 @@ function setupMenu() {
   };
   bindIdentityField();
   $('#setup-tutorial').onclick = startTutorial;
+  $('#setup-tutorial-special').onclick = startSpecialTutorial;
   $('#back-main').onclick = mainMenu;
   enterScreen('setup');
   // Eigenes Spiel/Lobby auch hier anbieten: Wer aus der Lobby per
@@ -5197,7 +5223,7 @@ function observeFunnelState(s) {
     }
     if (s.phase === 'gameEnd' && !funnelEndedTables.has(s.id)) {
       funnelEndedTables.add(s.id);
-      reportFunnel(s.tutorial ? 'tutorial-finished' : 'game-finished');
+      reportFunnel(s.tutorialSpecial ? 'tutorial-special-finished' : s.tutorial ? 'tutorial-finished' : 'game-finished');
     }
   } catch {}
 }
@@ -5580,6 +5606,18 @@ let tutorialTableId = null;
 function tutorialTip() {
   if (!state || !state.tutorial) return null;
   if (tutorialTableId !== state.id) { tutorialSeen.clear(); tutorialTableId = state.id; }
+  if (state.tutorialSpecial) {
+    // Im Sonderkarten-Tutorial erklären die Erklär-Pausen (tutInfo) die
+    // Karten – hier nur Willkommen und Abschluss als kleine Einblendung.
+    const specTips = [
+      ['spec-welcome', state.round === 1 && state.phase === 'bidding',
+        '🎓 Willkommen im Sonderkarten-Tutorial! 5 Runden, es geht gleich mit 10 Karten los – wie in Runde 10 eines normalen Spiels. Über die Runden kommen alle 12 Sonderkarten dran, und immer wenn eine gespielt wird, stoppt das Spiel kurz und erklärt sie dir.'],
+      ['spec-done', state.phase === 'gameEnd',
+        '🎓 Sonderkarten-Tutorial geschafft! Du hast alle 12 Sonderkarten in Aktion gesehen. Im Großen Ritual kommen sie alle vor – viel Spaß im echten Spiel!'],
+    ];
+    for (const [key, cond, text] of specTips) if (cond && !tutorialSeen.has(key)) return { key, text };
+    return null;
+  }
   const me = state.players[state.mySeat];
   const trickCards = (state.trick || []).map(x => CARDS[x.cardId]);
   const tips = [
@@ -5619,6 +5657,65 @@ function showTutorialTip() {
     <button type="button" class="btn slim" id="tutorial-ok">Verstanden</button>`;
   document.body.appendChild(el);
   $('#tutorial-ok').onclick = () => { tutorialSeen.add(tip.key); el.remove(); showTutorialTip(); };
+}
+// ---------- Sonderkarten-Tutorial: Erklär-Overlay ----------
+// Der Server hält das Spiel in der Phase „tutInfo“ an, sobald irgendwer
+// eine Sonderkarte spielt (Mondbestie: beim Tausch vor der Ansage).
+// Dieses Overlay erklärt die Karte kurz in Spielersprache; erst der
+// „Verstanden“-Knopf (Aktion tutAck) lässt das Spiel weiterlaufen.
+// Ein Text je Sonderkarte, an den Formulierungen der Anleitung
+// orientiert; dynamische Zusätze (ausgerufene Farbe, gewählte Gestalt,
+// ausgelöschte Karten) kommen aus dem aktuellen Stich dazu.
+const SPECIAL_TUT_INFO = {
+  drache: 'Die stärkste Karte im Spiel: Der Weltenfresser schlägt Magier und alles andere. Seine einzige Schwachstelle ist das Irrlicht – liegt es im selben Stich, gewinnt ausgerechnet das Irrlicht.',
+  fee: 'Die schwächste Karte im Spiel, noch unter dem Gaukler: Das Irrlicht verliert gegen alles – außer gegen den Weltenfresser. Treffen beide aufeinander, gewinnt das Irrlicht den Stich.',
+  bombe: 'Der Riss reißt den Stich ins Nichts: Niemand bekommt ihn gutgeschrieben. Ausspielen darf danach der Spieler, der den Stich ohne den Riss gewonnen hätte.',
+  werwolf: 'Die Mondbestie wirkt, bevor angesagt wird: Ihr Besitzer tauscht sie gegen die aufgedeckte Trumpfkarte ein und nimmt sie auf die Hand. Dafür bestimmt er die Trumpffarbe dieser Runde – „kein Trumpf“ geht auch.',
+  jongleur: 'Der Klingentänzer ist eine Zahlenkarte mit gebrochenem Wert: 7½ schlägt die 7 und verliert gegen die 8. Beim Ausspielen wird seine Farbe ausgerufen. Nach diesem Stich gibt jeder Spieler eine Karte verdeckt an den linken Nachbarn weiter.',
+  wolke: 'Der Sturmwirbel ist eine gebrochene Zahlenkarte: 9½ in der Farbe, die beim Ausspielen ausgerufen wird. Wer diesen Stich gewinnt, muss danach seine Ansage um 1 verschieben – rauf oder runter entscheidet der Gewinner selbst.',
+  gestaltenwandler: 'Zwei Gestalten, eine Karte: Beim Ausspielen wird entschieden, ob der Doppelgänger als Magier oder als Gaukler zählt – und genau so spielt er dann auch.',
+  bannkreis: 'Der Bannkreis zählt als 3 in Trumpf – und löscht alle anderen Sonderkarten und alle Magier im Stich aus: Sie verlieren Wirkung und Wert. Nur der Farbwechsel übersteht ihn.',
+  umkehr: 'Die Umkehr stellt die Rangfolge auf den Kopf: Der erste Gaukler im Stich gewinnt alles – Weltenfresser, Magier, einfach alles. Liegt gar kein Gaukler im Stich, verliert die Umkehr gegen alles.',
+  farbwechsel: 'Der Farbwechsel ernennt eine neue Trumpffarbe – nur die gerade gültige ist gesperrt. Der Wechsel gilt sofort, auch für Karten, die schon im Stich liegen, und bleibt für den Rest der Runde. Der Farbwechsel selbst kämpft wie ein Gaukler.',
+  nebel: 'Der Stich bleibt im Nebel liegen – vorerst bekommt ihn niemand. Wer den nächsten Stich gewinnt, nimmt den Nebel-Stich gleich mit. Endet die Runde vorher, verfällt er.',
+  dieb: 'Der Dieb zählt als 7 in Trumpf. Jetzt tauscht sein Spieler verdeckt eine eigene Karte gegen eine Karte eines Mitspielers: Er wählt, wen er bestiehlt und was er abgibt – was er bekommt, bleibt Zufall. Die anderen sehen nur, dass getauscht wird.',
+};
+function specialInfoText(p) {
+  let text = SPECIAL_TUT_INFO[p.special] || '';
+  const play = (state.trick || []).find(x => x.seat === p.seat && CARDS[x.cardId] && CARDS[x.cardId].special === p.special);
+  if (play && (p.special === 'jongleur' || p.special === 'wolke') && play.choice)
+    text += ` Ausgerufen wurde ${SUIT_LABEL[play.choice]}.`;
+  if (play && p.special === 'gestaltenwandler')
+    text += play.choice === 'zauberer' ? ' Er wurde als Magier gespielt.' : ' Er wurde als Gaukler gespielt.';
+  if (p.special === 'farbwechsel' && state.trump)
+    text += ` Neue Trumpffarbe ist jetzt ${SUIT_LABEL[state.trump]}.`;
+  if (play && p.special === 'bannkreis') {
+    const dead = (state.trick || []).filter(x => x !== play
+      && (CARDS[x.cardId].kind === 'special' || CARDS[x.cardId].kind === 'zauberer')
+      && CARDS[x.cardId].special !== 'farbwechsel').map(x => CARDS[x.cardId].name);
+    if (dead.length) text += ` In diesem Stich löscht er aus: ${dead.join(', ')}.`;
+  }
+  return text;
+}
+let specialInfoSeq = null;
+function showSpecialInfoOverlay() {
+  const p = state && state.tutorialSpecial && state.phase === 'tutInfo' ? state.pending : null;
+  const old = $('#special-info');
+  if (!p || !p.special) { if (old) old.remove(); specialInfoSeq = null; return; }
+  if (old && specialInfoSeq === p.infoSeq) return; // schon offen – nicht bei jedem Poll neu aufbauen
+  if (old) old.remove();
+  specialInfoSeq = p.infoSeq;
+  const el = document.createElement('div');
+  el.id = 'special-info';
+  const who = p.seat === state.mySeat ? 'Du spielst diese Karte:' : `${displayName(state.players[p.seat])} spielt diese Karte:`;
+  el.innerHTML = `<div class="special-info-card">
+    <img src="${cardImg(p.infoCard)}" alt="">
+    <div class="special-info-title">${esc(SPECIAL_LABEL[p.special] || 'Sonderkarte')}</div>
+    <div class="special-info-who">${esc(who)}</div>
+    <div class="tutorial-text">${esc(specialInfoText(p))}</div>
+    <button type="button" class="btn slim" id="special-info-ok">Verstanden</button></div>`;
+  document.body.appendChild(el);
+  $('#special-info-ok').onclick = () => { specialInfoSeq = null; el.remove(); act({ type:'tutAck' }); };
 }
 function render() {
   if (!state) return;
@@ -5764,6 +5861,7 @@ function statusText() {
         return state.leader===me ? 'Du spielst aus.' : 'Du bist dran.';
       return state.current===state.leader ? `${displayName(cur)} spielt aus.` : `${displayName(cur)} legt.`;
     }
+    case 'tutInfo': return 'Sonderkarte! Kurze Erklärung – mit „Verstanden“ geht es weiter.';
     case 'diebChoice': return state.pending.seat===me ? 'Dieb! Mit wem tauschst du?' : `${displayName(state.players[state.pending.seat])} tauscht eine Karte.`;
     case 'wolkeChoice': return state.pending.seat===me ? 'Sturmwirbel! Du musst deine Ansage um 1 ändern.' : `${displayName(state.players[state.pending.seat])} ändert die Ansage um 1.`;
     case 'jongleurPass': return 'Klingentänzer! Alle geben eine Karte nach links.';
@@ -5790,25 +5888,28 @@ const SEATS = {
   // Ebene, kein Versatz: 3 Spieler: oben Mitte + unten zwei Ecken;
   // 4 Spieler: 2×2 (oben zwei, unten zwei); 5 Spieler: oben zwei,
   // Mitte zwei (links/rechts exakt gleich hoch), unten eigene Box
-  // in der Mitte; 6 Spieler: gerades 2-Spalten-Raster mit 3 Reihen
-  // (oben/Mitte/unten je zwei) – die eigene Box steht in der linken
-  // Spalte unter dem Spieler oben links und in der unteren Reihe
-  // neben der Box unten rechts. Alle Boxen einer Spielerzahl sind
-  // gleich groß (CSS). Die Seiten-Sitze der Mittelreihe sind im
-  // Anker so versetzt, dass ihre Box-Kanten trotz der seitlichen
-  // Verankerung (translate) exakt in der Spalte der Eck-Boxen
-  // liegen. Geometrie per Layout-Test geprüft (test/layout.test.js).
+  // in der Mitte; 6 Spieler: zwei Reihen à drei Boxen (oben drei am
+  // Rand, unten drei, eigene Box unten Mitte – nach Dennis'
+  // freigegebenem Mockup). Alle Boxen einer Spielerzahl sind
+  // gleich groß (CSS). Die Seiten-Sitze der Mittelreihe (5 Spieler)
+  // sind im Anker so versetzt, dass ihre Box-Kanten trotz der
+  // seitlichen Verankerung (translate) exakt in der Spalte der
+  // Eck-Boxen liegen. Geometrie per Layout-Test geprüft
+  // (test/layout.test.js).
   3: { 0:[22,100,'bottom'], 1:[50,0,'top'], 2:[78,100,'bottom'] },
   4: { 0:[20,100,'bottom'], 1:[20,0,'top'], 2:[80,0,'top'], 3:[80,100,'bottom'] },
   5: { 0:[50,100,'bottom'], 1:[16.6,50,'left'], 2:[22,0,'top'], 3:[78,0,'top'], 4:[83.4,50,'right'] },
-  // 6 Spieler: Boxen jetzt 140 px breit (wie 5 Spieler) – die alte
-  // 108-px-Box war so schmal, dass lange Namen („Schattenwanderer
-  // Dennis · Lv. 1“) in drei Zeilen zerrissen und die eigene Box
-  // höher wurde als alle anderen (Dennis: „richtig schlimm“). Die
-  // Spalten-Anker (20/80) und die Mittel-Sitze (14.6/85.4) sind auf
-  // die 140-px-Box abgestimmt, damit alle Box-Kanten im Raster
-  // bündig bleiben (Geometrie per Layout-Test geprüft).
-  6: { 0:[20,100,'bottom'], 1:[14.6,50,'left'], 2:[20,0,'top'], 3:[80,0,'top'], 4:[85.4,50,'right'], 5:[80,100,'bottom'] },
+  // 6 Spieler: NEUE Anordnung nach Dennis' freigegebenem Mockup
+  // (31.12.): oben am Rand EINE Reihe mit drei Boxen nebeneinander,
+  // unten eine Reihe mit drei Boxen (die eigene Box unten in der
+  // Mitte) – keine Mittel-Sitze mehr. Die Boxen sind kleiner als
+  // die alten 140-px-Boxen (min(120px,32.8%), siehe CSS), alle exakt
+  // gleich groß, die Spalten-Anker (17/50/83) teilen den Tisch in
+  // drei gleich breite Spalten. Sitzfolge wie bisher im Uhrzeigersinn
+  // um den Tisch: ich (unten Mitte) → unten links → oben links →
+  // oben Mitte → oben rechts → unten rechts. Geometrie per
+  // Layout-Test geprüft (test/layout.test.js).
+  6: { 0:[50,100,'bottom'], 1:[17,100,'bottom'], 2:[17,0,'top'], 3:[50,0,'top'], 4:[83,0,'top'], 5:[83,100,'bottom'] },
 };
 // Ring-Positionen der Karten auf dem Tisch (Mittelpunkte, % der
 // Tischfläche) – gespielte Karten und in Runde 1 die verdeckten
@@ -5832,15 +5933,13 @@ const RING = {
   // (71), damit die Mittel-Boxen trotz fester Boxhöhe (62 px) frei
   // bleiben – Zuordnung Box ↔ Karte ist damit eindeutig.
   5: { 0:[50,71], 1:[16,71], 2:[29,29], 3:[71,29], 4:[84,71] },
-  // 6 Spieler: Jede Karte steht in der Spalte ihrer Box – die eigene
-  // Karte (rel0, x=19) direkt über der eigenen Box, die Karte des
-  // rechten unteren Sitzes (rel5, x=81) direkt über seiner Box; die
-  // Mittel-Sitze spielen ihre Karte unter ihrer Box zur Tischmitte
-  // hin (rel1 x=39, rel4 x=61). Vorher lag die Karte des linken
-  // Mittel-Sitzes (x=18) genau über der eigenen Box und die eigene
-  // Karte (x=38) daneben im Niemandsland – nicht zuzuordnen, welche
-  // Karte zu wem gehört (Dennis-Befund).
-  6: { 0:[19,70], 1:[39,70], 2:[28,30], 3:[72,30], 4:[61,70], 5:[81,70] },
+  // 6 Spieler (Mockup-Anordnung): Jede Karte steht exakt in der
+  // Spalte ihrer Box (x = Box-Anker 17/50/83) – die Karten der
+  // oberen Reihe (rel2/3/4) direkt UNTER ihren Boxen (obere
+  // Karten-Reihe, y=29), die Karten der unteren Reihe (rel0/1/5)
+  // direkt ÜBER ihren Boxen (untere Karten-Reihe, y=71). Zwei
+  // saubere Reihen in der Tischmitte, Zuordnung auf einen Blick.
+  6: { 0:[50,71], 1:[17,71], 2:[17,29], 3:[50,29], 4:[83,29], 5:[83,71] },
 };
 function renderGame() {
   app.className = 'game'; document.body.className = '';
@@ -5948,13 +6047,19 @@ function renderGame() {
     const rel = (p.seat - state.mySeat + n) % n;
     const [x, y, side] = SEATS[n][rel];
     const play = trickSucked ? null : playOf(p.seat); // abgeräumter Stich bleibt vom Tisch
+    // 6 Spieler, untere Reihe: Das Karten-Label steht ÜBER der Karte
+    // (zur Tischmitte hin, wie bei der eigenen Karte) – unter der
+    // Karte würde es auf kurzen Tischen mit der Box darunter
+    // kollidieren. So sitzt jedes Label in der eigenen Spalte
+    // mittig bei seiner Karte (Mockup-Anordnung).
+    const lowerCls = n===6 && side==='bottom' && rel!==0 ? ' lower-card' : '';
     html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}</div>`;
     if (!play && forehead && p.seat !== state.mySeat && p.hand.length) {
       // Verdeckte Karte (Runde 1) liegt wie eine gespielte Karte auf
       // dem Ring-Platz des Spielers – nicht mehr in der Box-Spalte.
       const tag = tableLabel(p.hand[0]);
       const [rx, ry] = RING[n][rel];
-      ringHtml += `<button type="button" class="seat-card table-card zoomable ${rel===0?'own-card':''}" style="left:${rx}%;top:${ry}%" data-zoom-card="${p.hand[0]}" data-zoom-owner="Verdeckte Karte von ${esc(displayName(p))}" aria-label="Verdeckte Karte von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(p.hand[0])}" src="${cardImg(p.hand[0])}" alt="">
+      ringHtml += `<button type="button" class="seat-card table-card zoomable ${rel===0?'own-card':''}${lowerCls}" style="left:${rx}%;top:${ry}%" data-zoom-card="${p.hand[0]}" data-zoom-owner="Verdeckte Karte von ${esc(displayName(p))}" aria-label="Verdeckte Karte von ${esc(displayName(p))} groß ansehen"><img class="${grayCardCls(p.hand[0])}" src="${cardImg(p.hand[0])}" alt="">
         ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}</button>`;
     }
     if (play) {
@@ -5962,7 +6067,7 @@ function renderGame() {
       const justPlayed = state.trick.length && state.trick[state.trick.length-1].seat===p.seat && ['playing','trickPause'].includes(state.phase);
       const tag = tableLabel(play.cardId, play);
       const [rx, ry] = RING[n][rel];
-      ringHtml += `<button type="button" class="seat-card table-card zoomable ${rel===0?'own-card':''} ${winner?'winner':''} ${justPlayed?'just-played':''}" style="left:${rx}%;top:${ry}%" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, state.trick, state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><span class="card-wrap"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">${suitChoiceBadge(play)}${derivedSuitBadge(play, state.trick, state.trump, state.einfarbig)}</span>
+      ringHtml += `<button type="button" class="seat-card table-card zoomable ${rel===0?'own-card':''}${lowerCls} ${winner?'winner':''} ${justPlayed?'just-played':''}" style="left:${rx}%;top:${ry}%" data-zoom-card="${play.cardId}" data-zoom-owner="${esc(displayName(p))} hat gespielt" data-zoom-choice="${play.choice && SUIT_LABEL[play.choice] ? play.choice : ''}" data-zoom-dsuit="${derivedZoomSuit(play, state.trick, state.trump, state.einfarbig)}" aria-label="${esc(cardLabel(play.cardId))} von ${esc(displayName(p))} groß ansehen"><span class="card-wrap"><img class="${grayCardCls(play.cardId)}" src="${cardImg(play.cardId)}" alt="">${suitChoiceBadge(play)}${derivedSuitBadge(play, state.trick, state.trump, state.einfarbig)}</span>
         ${tag?`<span class="choice-tag">${esc(tag)}</span>`:''}${winner?'<span class="crown">👑</span>':''}</button>`;
     }
   }
@@ -6053,6 +6158,7 @@ function renderGame() {
   app.innerHTML = html;
   bindGame();
   showTutorialTip();
+  showSpecialInfoOverlay();
   enterScreen('game'); // nur beim Wechsel Lobby/Setup -> Spiel, nicht bei jedem Polling-Render
 }
 function scoreTable() {
