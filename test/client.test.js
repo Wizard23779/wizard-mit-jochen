@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v126'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=126') && swJs.includes('/style.css?v=126'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v127'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=127') && swJs.includes('/style.css?v=127'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -2305,6 +2305,19 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.strictEqual(days[0].items.length, 6, 'v126 ohne Eintrag: Stichpunkte unverändert');
   assert.strictEqual(nctx.unseenFlag(125, 126), false, 'v126 allein: KEIN roter Punkt');
   assert.strictEqual(nctx.auto(125, 126, '2026-12-31'), false, 'v126 allein: KEIN Aufpoppen');
+  // v127 (Dennis): GENAU EIN neuer Stichpunkt mit seinem Wortlaut zur
+  // Bannkreis-Korrektur. Die Riss-Regeländerung derselben Version
+  // wird in den Update-Infos ausdrücklich NICHT erwähnt.
+  assert.ok(appJs.includes("  127: { date: '2026-12-31'"), 'UPDATE_NOTES: Eintrag 127 fehlt');
+  assert.ok(!notesBlock[1].includes('Riss'), 'Update-Infos dürfen die Riss-Änderung nicht erwähnen');
+  days = nctx.groups(127);
+  assert.strictEqual(JSON.stringify(days[0].versions), '[127,125,124,123,122,121]',
+    'v127-Client: Tages-Versionen inkl. 127 (126 weiter ohne Eintrag)');
+  assert.strictEqual(days[0].items.length, 7, 'v127 bringt genau einen neuen Stichpunkt');
+  assert.strictEqual(days[0].items[0], 'Fehler bei Sonderkarte Bannkreis wurde behoben',
+    'v127-Stichpunkt ist exakt Dennis\' Bannkreis-Satz');
+  assert.strictEqual(nctx.unseenFlag(125, 127), true, 'v127 ungesehen: roter Punkt an');
+  assert.strictEqual(nctx.auto(125, 127, '2026-12-31'), true, 'v127 von heute: Overlay poppt auf');
   console.log('OK Client: Update-Infos – Tages-Zusammenfassung (nur jüngster Tag), Overlay nur bei Updates von heute, roter Punkt bis zum Öffnen, Gesehen erst beim Wegklicken');
 }
 {
@@ -2706,7 +2719,8 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
 })();
 
 // Sonderkarten-Tutorial (v124, Dennis): zweiter Tutorial-Eintrag im
-// Setup, Erklär-Overlay mit allen 12 Texten, eigene Trichter-Arten.
+// Setup, Erklär-Overlay mit allen 14 Texten (seit v127 auch
+// Fluchweberin + Bluttrinker), eigene Trichter-Arten.
 {
   assert.ok(appJs.includes('id="setup-tutorial-special"'), 'Setup: Sonderkarten-Tutorial-Button fehlt');
   assert.ok(appJs.includes('Sonderkarten-Tutorial'), 'Setup: Beschriftung „Sonderkarten-Tutorial“ fehlt');
@@ -2719,16 +2733,30 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.ok(appJs.includes('function showSpecialInfoOverlay'), 'Erklär-Overlay fehlt');
   assert.ok(appJs.includes("act({ type:'tutAck' })"), 'Overlay bestätigt nicht per tutAck-Aktion');
   assert.ok(appJs.includes("case 'tutInfo':"), 'Statuszeile kennt die Erklär-Pause nicht');
-  // Alle 12 Erklärungstexte vorhanden und den Sonderkarten zugeordnet:
+  // Alle 14 Erklärungstexte vorhanden und den Sonderkarten zugeordnet:
   const mInfo = appJs.match(/const SPECIAL_TUT_INFO = \{([\s\S]*?)\n\};/);
   assert.ok(mInfo, 'SPECIAL_TUT_INFO in app.js gefunden');
   for (const sp of ['drache','fee','bombe','werwolf','jongleur','wolke','gestaltenwandler',
-    'bannkreis','umkehr','farbwechsel','nebel','dieb'])
+    'bannkreis','umkehr','farbwechsel','nebel','dieb','fluchweberin','bluttrinker'])
     assert.ok(new RegExp('(^|\\n)  ' + sp + ':').test(mInfo[1]), `Erklärungstext fehlt: ${sp}`);
   // Stichworte je Karte (an der Anleitung orientiert):
   for (const kw of ['Irrlicht', 'Gaukler', 'Nichts', 'Trumpffarbe', '7½', '9½', 'Magier oder als Gaukler',
-    'löscht', 'erste Gaukler', 'neue Trumpffarbe', 'Nebel liegen', 'verdeckt'])
+    'löscht', 'erste Gaukler', 'neue Trumpffarbe', 'Nebel liegen', 'verdeckt',
+    'niedrigste Zahlenkarte', 'einen Stich ab'])
     assert.ok(mInfo[1].includes(kw), `Erklärungstext-Stichwort fehlt: ${kw}`);
+  // v127 (Dennis): Bannkreis löscht auch den Farbwechsel aus – die
+  // alte Ausnahme darf in keinem Text mehr stehen; der Riss-Text
+  // nennt die neue Riss-Regel (keine Sonderkarten-Effekte).
+  assert.ok(mInfo[1].includes('auch Magier, Umkehr und Farbwechsel'), 'Tutorial: Bannkreis-Text ohne Farbwechsel-Auslöschung');
+  assert.ok(!appJs.includes('übersteht'), 'App-Text behauptet noch ein Überstehen des Bannkreises');
+  assert.ok(!appJs.includes('außer Farbwechsel'), 'App-Text nennt noch die Farbwechsel-Ausnahme');
+  assert.ok(mInfo[1].includes('Im Stich mit dem Riss gelten keine Sonderkarten-Effekte'),
+    'Tutorial: Riss-Text ohne Effekte-Regel');
+  assert.ok(!anleitungHtml.includes('übersteht den Bannkreis'), 'Anleitung: Farbwechsel übersteht noch den Bannkreis');
+  assert.ok(!anleitungHtml.includes('außer Farbwechsel'), 'Anleitung: Farbwechsel-Ausnahme noch vorhanden');
+  assert.ok(!anleitungHtml.includes('die der Bannkreis nicht auslöschen kann'), 'Anleitung: Farbwechsel noch Bannkreis-sicher');
+  assert.ok(anleitungHtml.includes('Im Stich mit dem Riss gelten keine Sonderkarten-Effekte'),
+    'Anleitung: Riss-Regel (keine Sonderkarten-Effekte) fehlt');
   // UPDATE_NOTES-Eintrag für diese Version (mit Datumsfeld):
   assert.ok(appJs.includes("  124: { date: '2026-12-31'"), 'UPDATE_NOTES: Eintrag 124 fehlt');
   assert.ok(appJs.includes('Neues Sonderkarten-Tutorial'), 'UPDATE_NOTES: Text zu 124 fehlt');

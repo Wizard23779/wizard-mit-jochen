@@ -114,7 +114,7 @@ const CARD_INFO = {
   jongleur:'Klingentänzer: Wert 7½, Farbe beim Spielen wählen. Danach gibt jeder eine Karte nach links.',
   wolke:'Sturmwirbel: Wert 9½, Farbe beim Spielen wählen. Wer den Stich mit dem Sturmwirbel gewinnt, muss seine Ansage um 1 ändern.',
   gestaltenwandler:'Doppelgänger: beim Spielen als Magier oder Gaukler ansagen.',
-  bannkreis:'Bannkreis: zählt als 3 in Trumpf, ohne Trumpf als 3 in der aufgespielten Farbe; spielst du ihn ohne Trumpf als erste Karte, wählst du selbst die Farbe, in der er als 3 zählt. Zerstört Magier und Sonderkarten im Stich (außer Farbwechsel).',
+  bannkreis:'Bannkreis: zählt als 3 in Trumpf, ohne Trumpf als 3 in der aufgespielten Farbe; spielst du ihn ohne Trumpf als erste Karte, wählst du selbst die Farbe, in der er als 3 zählt. Zerstört alle Magier und alle anderen Sonderkarten im Stich – auch den Farbwechsel.',
   umkehr:'Umkehr: der erste Gaukler im Stich gewinnt alles.',
   farbwechsel:'Farbwechsel: neue Trumpffarbe bestimmen (nicht die aktuelle Trumpffarbe), gilt sofort und rückwirkend.',
   nebel:'Nebel: der Stich bleibt liegen, wer den nächsten gewinnt, bekommt beide.',
@@ -3743,6 +3743,9 @@ const UPDATE_NOTES = {
   125: { date: '2026-12-31', items: [
     'Update-Infos jetzt oben in der Leiste: Tages-Zusammenfassung jederzeit nachlesen, roter Punkt bei Neuigkeiten',
   ] },
+  127: { date: '2026-12-31', items: [
+    'Fehler bei Sonderkarte Bannkreis wurde behoben',
+  ] },
 };
 // Reine Logik (testbar): Versionen nach Kalendertag gruppieren –
 // neuester Tag zuerst, innerhalb des Tages neueste Version zuerst,
@@ -5738,16 +5741,18 @@ function showTutorialTip() {
 const SPECIAL_TUT_INFO = {
   drache: 'Die stärkste Karte im Spiel: Der Weltenfresser schlägt Magier und alles andere. Seine einzige Schwachstelle ist das Irrlicht – liegt es im selben Stich, gewinnt ausgerechnet das Irrlicht.',
   fee: 'Die schwächste Karte im Spiel, noch unter dem Gaukler: Das Irrlicht verliert gegen alles – außer gegen den Weltenfresser. Treffen beide aufeinander, gewinnt das Irrlicht den Stich.',
-  bombe: 'Der Riss reißt den Stich ins Nichts: Niemand bekommt ihn gutgeschrieben. Ausspielen darf danach der Spieler, der den Stich ohne den Riss gewonnen hätte.',
+  bombe: 'Der Riss reißt den Stich ins Nichts: Niemand bekommt ihn gutgeschrieben. Ausspielen darf danach der Spieler, der den Stich ohne den Riss gewonnen hätte. Im Stich mit dem Riss gelten keine Sonderkarten-Effekte – auch kein Weitergeben durch den Klingentänzer.',
   werwolf: 'Die Mondbestie wirkt, bevor angesagt wird: Ihr Besitzer tauscht sie gegen die aufgedeckte Trumpfkarte ein und nimmt sie auf die Hand. Dafür bestimmt er die Trumpffarbe dieser Runde – „kein Trumpf“ geht auch.',
   jongleur: 'Der Klingentänzer ist eine Zahlenkarte mit gebrochenem Wert: 7½ schlägt die 7 und verliert gegen die 8. Beim Ausspielen wird seine Farbe ausgerufen. Nach diesem Stich gibt jeder Spieler eine Karte verdeckt an den linken Nachbarn weiter.',
   wolke: 'Der Sturmwirbel ist eine gebrochene Zahlenkarte: 9½ in der Farbe, die beim Ausspielen ausgerufen wird. Wer diesen Stich gewinnt, muss danach seine Ansage um 1 verschieben – rauf oder runter entscheidet der Gewinner selbst.',
   gestaltenwandler: 'Zwei Gestalten, eine Karte: Beim Ausspielen wird entschieden, ob der Doppelgänger als Magier oder als Gaukler zählt – und genau so spielt er dann auch.',
-  bannkreis: 'Der Bannkreis zählt als 3 in Trumpf – und löscht alle anderen Sonderkarten und alle Magier im Stich aus: Sie verlieren Wirkung und Wert. Nur der Farbwechsel übersteht ihn.',
+  bannkreis: 'Der Bannkreis zählt als 3 in Trumpf – und löscht alle anderen Sonderkarten in diesem Stich aus – auch Magier, Umkehr und Farbwechsel. Deren Wirkungen entfallen.',
   umkehr: 'Die Umkehr stellt die Rangfolge auf den Kopf: Der erste Gaukler im Stich gewinnt alles – Weltenfresser, Magier, einfach alles. Liegt gar kein Gaukler im Stich, verliert die Umkehr gegen alles.',
   farbwechsel: 'Der Farbwechsel ernennt eine neue Trumpffarbe – nur die gerade gültige ist gesperrt. Der Wechsel gilt sofort, auch für Karten, die schon im Stich liegen, und bleibt für den Rest der Runde. Der Farbwechsel selbst kämpft wie ein Gaukler.',
   nebel: 'Der Stich bleibt im Nebel liegen – vorerst bekommt ihn niemand. Wer den nächsten Stich gewinnt, nimmt den Nebel-Stich gleich mit. Endet die Runde vorher, verfällt er.',
   dieb: 'Der Dieb zählt als 7 in Trumpf. Jetzt tauscht sein Spieler verdeckt eine eigene Karte gegen eine Karte eines Mitspielers: Er wählt, wen er bestiehlt und was er abgibt – was er bekommt, bleibt Zufall. Die anderen sehen nur, dass getauscht wird.',
+  fluchweberin: 'Die Fluchweberin verflucht ihren Stich: Die niedrigste Zahlenkarte gewinnt ihn. Klingentänzer, Sturmwirbel, Bannkreis, Dieb und Bluttrinker zählen dabei mit ihrem Wert als Zahlenkarten. Magier und Weltenfresser lässt der Fluch kalt – sie gewinnen wie immer. Liegt gar keine Zahlenkarte im Stich, kassiert die Fluchweberin selbst.',
+  bluttrinker: 'Der Bluttrinker zählt als 8 in Trumpf – ohne Trumpf als 8 in der aufgespielten Farbe. Gewinnt jemand anderes den Stich, saugt er ihm einen Stich ab und bekommt ihn selbst gutgeschrieben.',
 };
 function specialInfoText(p) {
   let text = SPECIAL_TUT_INFO[p.special] || '';
@@ -5760,8 +5765,7 @@ function specialInfoText(p) {
     text += ` Neue Trumpffarbe ist jetzt ${SUIT_LABEL[state.trump]}.`;
   if (play && p.special === 'bannkreis') {
     const dead = (state.trick || []).filter(x => x !== play
-      && (CARDS[x.cardId].kind === 'special' || CARDS[x.cardId].kind === 'zauberer')
-      && CARDS[x.cardId].special !== 'farbwechsel').map(x => CARDS[x.cardId].name);
+      && (CARDS[x.cardId].kind === 'special' || CARDS[x.cardId].kind === 'zauberer')).map(x => CARDS[x.cardId].name);
     if (dead.length) text += ` In diesem Stich löscht er aus: ${dead.join(', ')}.`;
   }
   return text;
