@@ -1,8 +1,9 @@
 'use strict';
-// Lebendige Welt: Stamm-KI-Spieler mit normalen, jungen Namen haben
-// persistente Profile (ai: true), sind zeitweise online und spielen
-// untereinander – aber nie in der Menschen-Liga/Tages-Rangliste,
-// keine Freundschaftsanfragen und keine DMs mit ihnen.
+// Lebendige Welt: Stamm-KI-Spieler mit kurzen Gamer-Tags (wie echte
+// Spieler, z. B. „ka06“/„Luna“) haben persistente Profile (ai: true),
+// sind zeitweise online und spielen untereinander – aber nie in der
+// Menschen-Liga/Tages-Rangliste, keine Freundschaftsanfragen und
+// keine DMs mit ihnen.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -27,7 +28,7 @@ function mulberry32(seed) {
   };
 }
 
-// --- Seeden: 28 Bewohner, normale junge Namen, ai-Markierung ---
+// --- Seeden: 28 Bewohner, kurze Gamer-Tags, ai-Markierung ---
 {
   const store = R.emptyStore();
   assert.strictEqual(R.aiProfiles(store).length, 0, 'frischer Store ohne KI');
@@ -37,23 +38,33 @@ function mulberry32(seed) {
   const residents = R.aiProfiles(store);
   assert.strictEqual(residents.length, 28, '28 KI-Profile im Store');
   const fantasyNames = new Set(E.BOT_PROFILES.map(b => b.name));
+  // Stil-Regel (Dennis): NUR kurze Tags – entweder Buchstaben+Zahlen-
+  // Code („ka06“-Art, gern mit Punkt/Unterstrich oder Großbuchstabe)
+  // oder knappes Ein-Wort-Tag (3–5 Buchstaben, „Luna“-Art). Volle,
+  // brav klingende Vornamen sind verboten (Dennis: „Sophia klingt
+  // kacke“) – die komplette alte Vornamens-Generation ist tabu.
+  const tagCode = /^[A-Za-z]{2}[._]?\d{2}$/;
+  const tagWord = /^[A-Za-zÄÖÜäöü]{3,5}$/;
+  const verboteneNamen = ['Leon', 'Lukas', 'Mia', 'Emma', 'Finn', 'Hanna', 'Jonas', 'Lea',
+    'Tim', 'Laura', 'Max', 'Sophie', 'Sophia', 'Elias', 'Marie', 'Lena', 'Paul', 'Felix',
+    'Noah', 'Ben', 'Luis', 'Anna', 'Clara', 'David', 'Simon', 'Julia', 'Nico', 'Lisa', 'Lara'];
   for (const p of residents) {
     assert.strictEqual(p.ai, true, 'KI-Profil ist als ai markiert: ' + p.id);
     assert.ok(!fantasyNames.has(p.name), 'kein Fantasy-Name aus dem Bot-Pool: ' + p.name);
-    assert.ok(/^[A-ZÄÖÜ][a-zäöü]+$/.test(p.name),
-      'reiner Vorname ohne Nachnamen-Anfangsbuchstabe: ' + p.name);
+    assert.ok(p.name.length <= 5, 'Tag ist kurz (max. 5 Zeichen): ' + p.name);
+    assert.ok(tagCode.test(p.name) || tagWord.test(p.name),
+      'Tag folgt der Stil-Regel (Code oder Kurz-Tag): ' + p.name);
+    assert.ok(!verboteneNamen.includes(p.name), 'kein voller/braver Vorname mehr: ' + p.name);
     assert.ok(E.AVATARS.includes(p.avatar), 'normales Profil-Avatar: ' + p.avatar);
     assert.ok(p.id.startsWith('ai-'), 'stabile KI-ID: ' + p.id);
     assert.deepStrictEqual(p.categories, {}, 'KI startet ohne Menschen-Kategorien');
     assert.strictEqual(p.ladder.games, 0, 'KI startet ohne Liga-Spiele');
   }
   const names = residents.map(p => p.name);
-  for (const n of ['Leon', 'Lukas', 'Mia', 'Emma', 'Finn', 'Hanna', 'Jonas', 'Lea', 'Tim', 'Laura', 'Max', 'Sophie', 'Elias', 'Marie'])
-    assert.ok(names.includes(n), 'junger Normalname vorhanden: ' + n);
-  // Pool-Erweiterung (Dennis): weitere normale junge Vornamen, die
-  // ursprünglichen 14 bleiben unverändert (IDs + Namen) bestehen.
-  for (const n of ['Lena', 'Paul', 'Felix', 'Noah', 'Ben', 'Luis', 'Anna', 'Clara', 'David', 'Simon', 'Julia', 'Nico', 'Lisa', 'Lara'])
-    assert.ok(names.includes(n), 'neuer Pool-Name vorhanden: ' + n);
+  for (const n of ['le04', 'lu07', 'mi.12', 'Emmi', 'Fynn', 'ha03', 'Jo05', 'Leax', 'ti08',
+    'Milo', 'Maxx', 'so09', 'el06', 'Mika', 'Nala', 'pa08', 'fe03', 'no04', 'be99', 'Lio',
+    'Nia', 'Kira', 'da.07', 'si10', 'Juna', 'ni.06', 'Ivy', 'Luna'])
+    assert.ok(names.includes(n), 'Gamer-Tag vorhanden: ' + n);
   assert.strictEqual(new Set(names).size, names.length, 'keine doppelten Bewohner-Namen');
   assert.strictEqual(new Set(residents.map(p => p.id)).size, residents.length, 'keine doppelten Bewohner-IDs');
   for (const id of ['ai-leon-k', 'ai-lukas-m', 'ai-mia-s', 'ai-emma-l', 'ai-finn-b', 'ai-hanna-r', 'ai-jonas-w',
@@ -63,21 +74,25 @@ function mulberry32(seed) {
   const fresh = R.emptyStore();
   R.seedAiResidents(fresh);
   assert.strictEqual(R.aiProfiles(fresh).length, 28, 'nach Reset neu geseedet');
-  console.log('OK KI-Welt: Seeden, normale junge Namen, ai-Markierung, Reset-Neuanlage');
+  console.log('OK KI-Welt: Seeden, kurze Gamer-Tags, ai-Markierung, Reset-Neuanlage');
 }
 
-// --- Umbenennung: Live-Bestand mit alten Namen („Leon K.“) wird über
-// die stabile KI-ID auf reine Vornamen umbenannt, Stats bleiben ---
+// --- Umbenennung: Live-Bestand mit den alten Vornamen wird über
+// die stabile KI-ID auf die Gamer-Tags umbenannt, Stats bleiben ---
 {
   const store = R.emptyStore();
   R.seedAiResidents(store);
-  // Live-Altbestand simulieren: Namen auf die alte Form mit
-  // Nachnamen-Anfangsbuchstabe zurücksetzen und Fortschritt anlegen.
-  const altNamen = { 'ai-leon-k': 'Leon K.', 'ai-lukas-m': 'Lukas M.', 'ai-mia-s': 'Mia S.',
-    'ai-emma-l': 'Emma L.', 'ai-finn-b': 'Finn B.', 'ai-hanna-r': 'Hanna R.',
-    'ai-jonas-w': 'Jonas W.', 'ai-lea-h': 'Lea H.', 'ai-tim-g': 'Tim G.',
-    'ai-laura-n': 'Laura N.', 'ai-max-f': 'Max F.', 'ai-sophie-a': 'Sophie A.',
-    'ai-elias-d': 'Elias D.', 'ai-marie-p': 'Marie P.' };
+  // Live-Altbestand simulieren: Namen auf die vorherige Generation
+  // (reine Vornamen) zurücksetzen und Fortschritt anlegen.
+  const altNamen = { 'ai-leon-k': 'Leon', 'ai-lukas-m': 'Lukas', 'ai-mia-s': 'Mia',
+    'ai-emma-l': 'Emma', 'ai-finn-b': 'Finn', 'ai-hanna-r': 'Hanna',
+    'ai-jonas-w': 'Jonas', 'ai-lea-h': 'Lea', 'ai-tim-g': 'Tim',
+    'ai-laura-n': 'Laura', 'ai-max-f': 'Max', 'ai-sophie-a': 'Sophie',
+    'ai-elias-d': 'Elias', 'ai-marie-p': 'Marie', 'ai-lena': 'Lena',
+    'ai-paul': 'Paul', 'ai-felix': 'Felix', 'ai-noah': 'Noah', 'ai-ben': 'Ben',
+    'ai-luis': 'Luis', 'ai-anna': 'Anna', 'ai-clara': 'Clara', 'ai-david': 'David',
+    'ai-simon': 'Simon', 'ai-julia': 'Julia', 'ai-nico': 'Nico', 'ai-lisa': 'Lisa',
+    'ai-lara': 'Lara' };
   for (const p of R.aiProfiles(store)) if (altNamen[p.id]) p.name = altNamen[p.id];
   const leon = store.players['ai-leon-k'];
   leon.xp = 250;
@@ -85,14 +100,130 @@ function mulberry32(seed) {
   const created = R.seedAiResidents(store);
   assert.strictEqual(created, 0, 'Umbenennung legt keine neuen Profile an');
   assert.strictEqual(R.aiProfiles(store).length, 28, 'weiterhin genau 28 KI-Profile (keine Duplikate)');
+  const defById = new Map(R.AI_RESIDENTS.map(d => [d.id, d.name]));
   for (const p of R.aiProfiles(store))
-    assert.ok(/^[A-ZÄÖÜ][a-zäöü]+$/.test(p.name), 'nach Seed reiner Vorname: ' + p.name);
-  assert.strictEqual(store.players['ai-leon-k'].name, 'Leon', 'Bestand wurde umbenannt');
+    assert.strictEqual(p.name, defById.get(p.id), 'Name entspricht der Definition: ' + p.id);
+  assert.strictEqual(store.players['ai-leon-k'].name, 'le04', 'Bestand wurde umbenannt');
   assert.strictEqual(store.players['ai-leon-k'].xp, 250, 'EP bleibt bei Umbenennung erhalten');
   assert.strictEqual(store.players['ai-leon-k'].aiStats.games, 7, 'KI-Spiele bleiben erhalten');
   assert.strictEqual(store.players['ai-leon-k'].aiStats.wins, 3, 'KI-Siege bleiben erhalten');
-  assert.strictEqual(store.players['ai-marie-p'].name, 'Marie', 'auch letzter Bestand umbenannt');
+  assert.strictEqual(store.players['ai-marie-p'].name, 'Mika', 'auch letzter Stamm-Bewohner umbenannt');
+  assert.strictEqual(store.players['ai-lara'].name, 'Luna', 'Pool-Erweiterung wird mit umbenannt');
   console.log('OK KI-Welt: Umbenennung des Bestands über stabile IDs, Statistiken bleiben');
+}
+
+// --- Einmaliger Level-Reset aller Bewohner (Dennis) ---
+{
+  const store = R.emptyStore();
+  R.seedAiResidents(store);
+  const human = R.upsertProfile(store, { id: 'mensch-reset', name: 'Ka05', avatar: 'rot-zauberer' });
+  R.ensureStore(store); // normalisieren, bevor Fortschritt gesetzt wird
+  // Fortschritt aufbauen, wie er vor dem Update live stand.
+  const leon = store.players['ai-leon-k'];
+  leon.xp = 2600; leon.ladder.points = 87; leon.ladder.games = 40; leon.ladder.wins = 18;
+  leon.aiStats = { games: 55, wins: 20, points: 900, streak: 2, bestStreak: 6, lossStreak: 0, bestLossStreak: 3 };
+  leon.achievements = { 'first-win': 111, 'wins-10': 222 };
+  leon.categories = { 'bots-leicht': { points: 10, games: 1, wins: 1, bestStreak: 1, streak: 1 } };
+  const luna = store.players['ai-lara'];
+  luna.xp = 800; luna.aiStats.games = 12; luna.achievements = { 'first-win': 333 };
+  human.xp = 1234; human.ladder.points = 64; human.ladder.games = 9; human.ladder.wins = 4;
+  human.achievements = { 'first-win': 999 };
+  human.categories = { online: { points: 300, games: 9, wins: 4, bestStreak: 2, streak: 1 } };
+  // Altes Store-Dokument simulieren: Es kennt das Migrations-Flag
+  // nicht (wurde von der alten Version geschrieben).
+  delete store.aiProgressResetV1;
+  const humanBefore = JSON.stringify(human);
+  const identitaet = { name: leon.name, avatar: leon.avatar, color: leon.color };
+  R.ensureStore(store); // ← die einmalige Migration läuft
+  assert.strictEqual(store.aiProgressResetV1, true, 'Migrations-Flag ist gesetzt');
+  for (const p of R.aiProfiles(store)) {
+    assert.strictEqual(p.xp, 0, 'Bewohner startet bei 0 EP: ' + p.id);
+    assert.strictEqual(R.progressForXp(p.xp).level, 1, 'Bewohner ist Level 1: ' + p.id);
+    assert.strictEqual(p.ladder.points, R.LADDER_START, 'Liga-Startwert wie neues Profil: ' + p.id);
+    assert.strictEqual(p.ladder.games, 0, 'keine Liga-Spiele nach Reset: ' + p.id);
+    assert.strictEqual(p.ladder.wins, 0, 'keine Liga-Siege nach Reset: ' + p.id);
+    assert.deepStrictEqual(p.aiStats, R.emptyAiStats(), 'Simulations-Statistik genullt: ' + p.id);
+    assert.deepStrictEqual(p.achievements, {}, 'Erfolge genullt: ' + p.id);
+    assert.deepStrictEqual(p.categories, {}, 'Kategorien genullt: ' + p.id);
+  }
+  // Identität der Bewohner bleibt (Name/Avatar/Farbe an der ID).
+  assert.strictEqual(leon.name, identitaet.name, 'Name bleibt an der ID');
+  assert.strictEqual(leon.avatar, identitaet.avatar, 'Avatar bleibt');
+  assert.strictEqual(leon.color, identitaet.color, 'Farbe bleibt');
+  // Menschliches Profil ist nachweislich zu 100 % unberührt.
+  assert.strictEqual(JSON.stringify(human), humanBefore, 'Menschen-Profil vom Reset unberührt');
+  assert.strictEqual(human.xp, 1234, 'Menschen-EP unverändert');
+  // Zweiter Start (nächster Deploy) darf NICHT erneut zurücksetzen.
+  leon.xp = 300; luna.aiStats.games = 5;
+  R.ensureStore(store);
+  assert.strictEqual(leon.xp, 300, 'kein zweiter Reset bei späteren Starts');
+  assert.strictEqual(luna.aiStats.games, 5, 'neuer Bewohner-Fortschritt bleibt erhalten');
+  console.log('OK KI-Welt: einmaliger Level-Reset (nur Bewohner), Menschen unberührt, kein Doppel-Reset');
+}
+
+// --- Bewohner-Tempo: halbe EP-Rate + eigene, stabile Faktoren ---
+{
+  assert.strictEqual(R.AI_XP_RATE, 0.5, 'EP-Rate ist die halbe');
+  const factors = R.AI_RESIDENTS.map(d => R.aiTempoFactor(d.id));
+  for (const f of factors)
+    assert.ok(f >= 0.4 && f <= 1.4, 'Tempo-Faktor im Band 0,4–1,4: ' + f);
+  assert.ok(Math.max(...factors) - Math.min(...factors) >= 0.5,
+    'Tempo-Faktoren streuen sichtbar: ' + Math.min(...factors) + ' bis ' + Math.max(...factors));
+  assert.ok(new Set(factors).size >= 10, 'viele unterschiedliche Faktoren: ' + new Set(factors).size);
+  for (const d of R.AI_RESIDENTS)
+    assert.strictEqual(R.aiTempoFactor(d.id), R.aiTempoFactor(d.id),
+      'Faktor ist über Aufrufe/Neustarts stabil: ' + d.id);
+  console.log('OK KI-Welt: Tempo-Faktoren 0,4–1,4, pro Bewohner verschieden und stabil');
+  // Exakter Alt/Neu-Vergleich der EP-Vergabe: Alle Erfolge vorab
+  // freischalten, damit nur die Spiel-EP zählt. Alt gab es pro Partie
+  // 20 + 2·Runden + Platz-Bonus; neu muss exakt
+  // round(alt · 0,5 · Tempo-Faktor) herauskommen – und weniger sein.
+  const store = R.emptyStore();
+  R.seedAiResidents(store);
+  const unlockIds = ['first-win', 'wins-10', 'wins-25', 'wins-50', 'games-25', 'games-100',
+    'streak-3', 'streak-5', 'streak-10', 'loss-3', 'loss-5', 'loss-10'];
+  for (const p of R.aiProfiles(store)) {
+    p.achievements = {};
+    for (const id of unlockIds) p.achievements[id] = 1;
+    p.aiStats = { games: 200, wins: 80, points: 5000, streak: 0, bestStreak: 12, lossStreak: 0, bestLossStreak: 12 };
+    p.xp = 0;
+  }
+  const rand = mulberry32(1234);
+  for (let m = 0; m < 8; m++) {
+    const before = new Map(R.aiProfiles(store).map(p => [p.id, p.xp]));
+    const match = R.aiSimulateMatch(store, rand);
+    assert.ok(match, 'Partie simuliert');
+    for (const r of match.players) {
+      const alt = 20 + match.rounds * 2
+        + (r.place === 1 ? 50 : r.place === 2 ? 30 : r.place >= match.players.length ? 5 : 15);
+      const expected = Math.round(alt * R.AI_XP_RATE * R.aiTempoFactor(r.id));
+      const gained = store.players[r.id].xp - before.get(r.id);
+      assert.strictEqual(gained, expected,
+        `EP halbiert × Faktor (${r.id}): ${gained} = ${expected} (alt: ${alt})`);
+      assert.ok(gained < alt, 'neu gibt weniger EP als alt: ' + r.id);
+    }
+  }
+  console.log('OK KI-Welt: EP-Vergabe exakt halbiert × eigenem Tempo-Faktor (Alt/Neu-Vergleich)');
+  // Langstrecke: Die Level streuen sichtbar auseinander, und die EP
+  // pro Teilnahme liegt im Mittel klar unter der alten Vergabe
+  // (alt im Schnitt ~67 EP/Teilnahme inkl. Platz-Bonus).
+  const langStore = R.emptyStore();
+  R.seedAiResidents(langStore);
+  const randL = mulberry32(2024);
+  let teilnahmen = 0;
+  for (let i = 0; i < 400; i++) {
+    const m = R.aiSimulateMatch(langStore, randL);
+    if (m) teilnahmen += m.players.length;
+  }
+  const langRes = R.aiProfiles(langStore);
+  const avgXp = langRes.reduce((s, p) => s + p.xp, 0) / teilnahmen;
+  assert.ok(avgXp < 50, 'EP/Teilnahme im Mittel deutlich unter alt (~67): ' + avgXp.toFixed(1));
+  assert.ok(avgXp > 10, 'EP/Teilnahme bleibt klar positiv: ' + avgXp.toFixed(1));
+  const levels = langRes.map(p => R.progressForXp(p.xp).level);
+  assert.ok(Math.max(...levels) - Math.min(...levels) >= 2,
+    'Level streuen sichtbar auseinander: ' + Math.min(...levels) + ' bis ' + Math.max(...levels));
+  console.log('OK KI-Welt: Langstrecke – halbes Tempo, Level streuen ('
+    + Math.min(...levels) + '–' + Math.max(...levels) + ', Ø ' + avgXp.toFixed(1) + ' EP/Spiel)');
 }
 
 // --- Online-Simulation: Uhrzeit-Bänder (Berlin) + Sitzungen ---

@@ -180,6 +180,19 @@ function ensureStore(store) {
     }
     store.ladderVersion = LADDER_VERSION;
   }
+  if (!store.aiProgressResetV1) {
+    // Einmaliger Level-Reset ALLER KI-Bewohner (Dennis): Sämtliche
+    // Bewohner starten wieder bei Level 1 / 0 EP mit Liga-Startwert,
+    // genullten Simulations-Statistiken und ohne Erfolge – wie neue
+    // Profile. Identität (ID, Name, Avatar, Farbe) bleibt. Das Flag
+    // im Store-Dokument sorgt dafür, dass der Reset genau EINMAL
+    // läuft und bei späteren Starts/Deploys nie wieder. Es werden
+    // ausschließlich Bewohner-Profile (ai: true) angefasst –
+    // menschliche Profile/Fortschritte bleiben zu 100 % unberührt.
+    for (const prof of Object.values(store.players))
+      if (prof && prof.ai) resetAiResidentProgress(prof);
+    store.aiProgressResetV1 = true;
+  }
   store.daily = store.daily || {}; store.friends = store.friends || {};
   store.friendRequests = Array.isArray(store.friendRequests) ? store.friendRequests : [];
   store.dmRead = store.dmRead || {};
@@ -1538,54 +1551,57 @@ function leaderboard(store, profileId = '') {
   return result;
 }
 // --- Lebendige Welt: Stamm-KI-Spieler (Dennis) ---
-// Feste KI-Bewohner mit ganz normalen Namen jüngerer Leute (bewusst
-// KEINE Fantasy-Namen wie die Tisch-Bots – eigene Namensliste) und
-// normalen Profil-Avataren. Sie haben echte, persistente Profile,
-// sind zeitweise „online“ und spielen untereinander Partien, damit
-// die Welt bewohnt wirkt. Harte Grenzen: Sie nehmen NIE an der
-// Menschen-Liga („Online gegen Spieler“) oder der Tages-Rangliste
-// teil (ihre Spiele laufen nur über aiStats + EP, nie über
-// recordGame/recordDaily/Ladder), Freundschaftsanfragen und private
-// Nachrichten mit ihnen sind nicht möglich, und am Tisch bleiben sie
-// wie bisher als BOT erkennbar (der Tisch-Bot-Pool bleibt unverändert).
-// Dennis will nur reine Vornamen (keine Nachnamen-Anfangsbuchstaben).
-// Die `id` ist deshalb FIX in der Liste verankert (nicht aus dem Namen
-// abgeleitet): Die Bewohner liefen live zunächst als „Leon K.“ usw. –
-// über die unveränderte ID erkennt der Seed den Bestand und benennt
-// ihn um, statt ein zweites Profil anzulegen.
+// Feste KI-Bewohner mit kurzen GAMER-TAGS, so wie sich echte Spieler
+// nennen (Dennis: Vorbild sind echte Spieler-Tags wie „ka06“ oder
+// „Luna“) – entweder Buchstaben+Zahlen-Codes („le04“, „mi.12“) oder
+// knappe Ein-Wort-Tags („Luna“, „Fynn“). Bewusst KEINE vollen, brav
+// klingenden Vornamen mehr (die frühere Regel „nur Vornamen“ ist
+// ausdrücklich überholt) und KEINE Fantasy-Namen wie die Tisch-Bots.
+// Sie haben echte, persistente Profile, sind zeitweise „online“ und
+// spielen untereinander Partien, damit die Welt bewohnt wirkt. Harte
+// Grenzen: Sie nehmen NIE an der Menschen-Liga („Online gegen
+// Spieler“) oder der Tages-Rangliste teil (ihre Spiele laufen nur
+// über aiStats + EP, nie über recordGame/recordDaily/Ladder),
+// Freundschaftsanfragen und private Nachrichten mit ihnen sind
+// nicht möglich.
+// Die `id` ist FIX in der Liste verankert (nicht aus dem Namen
+// abgeleitet): Die Bewohner liefen live schon unter mehreren
+// Namensgenerationen („Leon K.“, dann „Leon“) – über die unveränderte
+// ID erkennt der Seed den Bestand und benennt ihn um, statt ein
+// zweites Profil anzulegen. Auch die Pool-Erweiterung trägt ihre
+// IDs deshalb ausdrücklich mit (sie entstanden ursprünglich aus
+// aiResidentId der alten Vornamen, z. B. ai-lena).
 const AI_RESIDENTS = [
-  { id:'ai-leon-k', name:'Leon', avatar:'rot-zauberer', color:'#e6c877' },
-  { id:'ai-lukas-m', name:'Lukas', avatar:'blau-zauberer', color:'#7a9cc6' },
-  { id:'ai-mia-s', name:'Mia', avatar:'gruen-zauberer', color:'#8fd0a8' },
-  { id:'ai-emma-l', name:'Emma', avatar:'gelb-zauberer', color:'#e0664f' },
-  { id:'ai-finn-b', name:'Finn', avatar:'rot-narr', color:'#7a9cc6' },
-  { id:'ai-hanna-r', name:'Hanna', avatar:'blau-narr', color:'#b48ce0' },
-  { id:'ai-jonas-w', name:'Jonas', avatar:'gruen-narr', color:'#e6c877' },
-  { id:'ai-lea-h', name:'Lea', avatar:'gelb-narr', color:'#8fd0a8' },
-  { id:'ai-tim-g', name:'Tim', avatar:'rot-13', color:'#e0664f' },
-  { id:'ai-laura-n', name:'Laura', avatar:'blau-13', color:'#b48ce0' },
-  { id:'ai-max-f', name:'Max', avatar:'gruen-13', color:'#e6c877' },
-  { id:'ai-sophie-a', name:'Sophie', avatar:'gelb-13', color:'#7a9cc6' },
-  { id:'ai-elias-d', name:'Elias', avatar:'sonder-drache', color:'#e0664f' },
-  { id:'ai-marie-p', name:'Marie', avatar:'sonder-fee', color:'#b48ce0' },
-  // Erweiterung des Pools (Dennis): mehr normale junge Vornamen, damit
-  // über den Tag verteilt unterschiedliche Gesichter auftauchen. Die
-  // neuen Bewohner hatten nie Nachnamen – ihre IDs kommen aus
-  // aiResidentId (ai-<vorname>), der Seed legt sie idempotent an.
-  { name:'Lena', avatar:'sonder-werwolf', color:'#8fd0a8' },
-  { name:'Paul', avatar:'sonder-dieb', color:'#e6c877' },
-  { name:'Felix', avatar:'sonder-jongleur', color:'#7a9cc6' },
-  { name:'Noah', avatar:'sonder-gestaltenwandler', color:'#e0664f' },
-  { name:'Ben', avatar:'sonder-bannkreis', color:'#b48ce0' },
-  { name:'Luis', avatar:'sonder-umkehr', color:'#8fd0a8' },
-  { name:'Anna', avatar:'sonder-fluchweberin', color:'#e6c877' },
-  { name:'Clara', avatar:'sonder-bluttrinker', color:'#7a9cc6' },
-  { name:'David', avatar:'blau-zauberer', color:'#e0664f' },
-  { name:'Simon', avatar:'gruen-narr', color:'#b48ce0' },
-  { name:'Julia', avatar:'gelb-zauberer', color:'#8fd0a8' },
-  { name:'Nico', avatar:'rot-narr', color:'#e6c877' },
-  { name:'Lisa', avatar:'blau-13', color:'#e0664f' },
-  { name:'Lara', avatar:'gruen-13', color:'#7a9cc6' },
+  { id:'ai-leon-k', name:'le04', avatar:'rot-zauberer', color:'#e6c877' },
+  { id:'ai-lukas-m', name:'lu07', avatar:'blau-zauberer', color:'#7a9cc6' },
+  { id:'ai-mia-s', name:'mi.12', avatar:'gruen-zauberer', color:'#8fd0a8' },
+  { id:'ai-emma-l', name:'Emmi', avatar:'gelb-zauberer', color:'#e0664f' },
+  { id:'ai-finn-b', name:'Fynn', avatar:'rot-narr', color:'#7a9cc6' },
+  { id:'ai-hanna-r', name:'ha03', avatar:'blau-narr', color:'#b48ce0' },
+  { id:'ai-jonas-w', name:'Jo05', avatar:'gruen-narr', color:'#e6c877' },
+  { id:'ai-lea-h', name:'Leax', avatar:'gelb-narr', color:'#8fd0a8' },
+  { id:'ai-tim-g', name:'ti08', avatar:'rot-13', color:'#e0664f' },
+  { id:'ai-laura-n', name:'Milo', avatar:'blau-13', color:'#b48ce0' },
+  { id:'ai-max-f', name:'Maxx', avatar:'gruen-13', color:'#e6c877' },
+  { id:'ai-sophie-a', name:'so09', avatar:'gelb-13', color:'#7a9cc6' },
+  { id:'ai-elias-d', name:'el06', avatar:'sonder-drache', color:'#e0664f' },
+  { id:'ai-marie-p', name:'Mika', avatar:'sonder-fee', color:'#b48ce0' },
+  // Erweiterung des Pools (Dennis): mehr Tags, damit über den Tag
+  // verteilt unterschiedliche Gesichter auftauchen. IDs fix wie oben.
+  { id:'ai-lena', name:'Nala', avatar:'sonder-werwolf', color:'#8fd0a8' },
+  { id:'ai-paul', name:'pa08', avatar:'sonder-dieb', color:'#e6c877' },
+  { id:'ai-felix', name:'fe03', avatar:'sonder-jongleur', color:'#7a9cc6' },
+  { id:'ai-noah', name:'no04', avatar:'sonder-gestaltenwandler', color:'#e0664f' },
+  { id:'ai-ben', name:'be99', avatar:'sonder-bannkreis', color:'#b48ce0' },
+  { id:'ai-luis', name:'Lio', avatar:'sonder-umkehr', color:'#8fd0a8' },
+  { id:'ai-anna', name:'Nia', avatar:'sonder-fluchweberin', color:'#e6c877' },
+  { id:'ai-clara', name:'Kira', avatar:'sonder-bluttrinker', color:'#7a9cc6' },
+  { id:'ai-david', name:'da.07', avatar:'blau-zauberer', color:'#e0664f' },
+  { id:'ai-simon', name:'si10', avatar:'gruen-narr', color:'#b48ce0' },
+  { id:'ai-julia', name:'Juna', avatar:'gelb-zauberer', color:'#8fd0a8' },
+  { id:'ai-nico', name:'ni.06', avatar:'rot-narr', color:'#e6c877' },
+  { id:'ai-lisa', name:'Ivy', avatar:'blau-13', color:'#e0664f' },
+  { id:'ai-lara', name:'Luna', avatar:'gruen-13', color:'#7a9cc6' },
 ];
 function aiResidentId(name) {
   return 'ai-' + String(name || '').toLowerCase()
@@ -1599,6 +1615,38 @@ function ensureAiStats(prof) {
   for (const f of Object.keys(emptyAiStats()))
     if (!Number.isFinite(prof.aiStats[f])) prof.aiStats[f] = 0;
   return prof.aiStats;
+}
+// Setzt den kompletten Fortschritt EINES Bewohners auf den Stand
+// eines neuen Profils zurück (Level 1 / 0 EP, Liga-Startwert,
+// keine Kategorien/Erfolge/Zähler, genullte Simulations-Statistik).
+// Identität (ID, Name, Avatar, Farbe, ai-Markierung) bleibt
+// unberührt. Läuft nur über die einmalige Migration in ensureStore
+// (Flag aiProgressResetV1) – nie für menschliche Profile.
+function resetAiResidentProgress(prof) {
+  if (!prof || !prof.ai) return prof;
+  prof.xp = 0;
+  prof.ladder = emptyLadder();
+  prof.categories = {};
+  prof.achievements = {};
+  prof.unlockSeen = [];
+  prof.counters = {};
+  prof.title = '';
+  prof.aiStats = emptyAiStats();
+  return prof;
+}
+// --- Bewohner-Tempo (Dennis) ---
+// Bewohner leveln nur etwa HALB so schnell wie früher: Jede EP, die
+// eine simulierte Partie vergibt (Spiel-EP + Erfolgs-EP), wird mit
+// AI_XP_RATE gekürzt. Dazu hat jeder Bewohner einen eigenen, festen
+// Tempo-Faktor (deterministisch aus seiner ID abgeleitet, 0,4×–1,4×)
+// – so streuen die Level mit der Zeit sichtbar, statt dass alle
+// gleichauf liegen. Der Faktor wird nirgends gespeichert oder neu
+// gewürfelt; er ergibt sich bei jedem Aufruf stabil aus der ID.
+const AI_XP_RATE = 0.5;
+function aiTempoFactor(id) {
+  let h = 0; const s = String(id || '');
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return Math.round((0.4 + (h % 1000) / 1000) * 100) / 100;
 }
 // Legt fehlende KI-Bewohner an (idempotent). Läuft beim Serverstart
 // und bei jedem Simulations-Takt – so entstehen die Profile nach
@@ -1617,8 +1665,10 @@ function seedAiResidents(store) {
     const p = store.players[id];
     p.ai = true;
     // Name wird über die stabile ID mit der Liste abgeglichen und bei
-    // Abweichung umbenannt (Bestand „Leon K.“ → „Leon“); Statistiken,
-    // EP und Level des Profils bleiben dabei vollständig erhalten.
+    // Abweichung umbenannt (Bestand „Leon“ → Gamer-Tag „le04“);
+    // Statistiken, EP und Level des Profils bleiben dabei vollständig
+    // erhalten – der einmalige Level-Reset läuft getrennt davon über
+    // die Migration in ensureStore (Flag aiProgressResetV1).
     p.name = def.name;
     if (!p.avatar) p.avatar = def.avatar;
     if (!p.color) p.color = def.color;
@@ -1786,6 +1836,7 @@ function aiSimulateMatch(store, rand = Math.random) {
   for (const r of results) {
     const prof = store.players[r.id];
     ensureProfileProgress(prof);
+    const xpBefore = prof.xp;
     const st = ensureAiStats(prof);
     const place = 1 + results.filter(x => x.score > r.score).length;
     const won = r.score === top;
@@ -1810,6 +1861,13 @@ function aiSimulateMatch(store, rand = Math.random) {
     if (st.bestLossStreak >= 3) unlock(prof, 'loss-3', fresh);
     if (st.bestLossStreak >= 5) unlock(prof, 'loss-5', fresh);
     if (st.bestLossStreak >= 10) unlock(prof, 'loss-10', fresh);
+    // Bewohner-Tempo (Dennis): Die gesamte EP dieser Partie (Spiel-
+    // EP + ggf. Erfolgs-EP aus den Freischaltungen oben) wird auf
+    // die halbe Rate × eigenem Tempo-Faktor des Bewohners gekürzt –
+    // Bewohner leveln dadurch langsamer und ungleichmäßig.
+    const xpGained = prof.xp - xpBefore;
+    if (xpGained > 0)
+      prof.xp = xpBefore + Math.round(xpGained * AI_XP_RATE * aiTempoFactor(prof.id));
     r.place = place; r.won = won;
   }
   return { players: results, rounds };
@@ -1824,4 +1882,4 @@ function aiWorldTick(store, rand = Math.random, opts = {}) {
   const match = rand() < 0.65 ? aiSimulateMatch(store, rand) : null;
   return { changed: created > 0 || rotated || !!match, created, match };
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, STATS_SESSIONS_MAX, STATS_GAMES_MAX, STATS_SESSION_GAP_MS, STATS_EVENTS_MAX, FUNNEL_KINDS, statsTouchSession, statsPatchSession, statsOpenSession, statsNoteConnEvent, statsNoteEvent, statsRecordGameEntry, statsMarkRematch, statsAggregates, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, emptyAiStats, ensureAiStats, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick, berlinHour, aiTargetBand, aiTargetCount, aiDayType, aiPreferredTypes, AI_SESSION_MS, aiSessionEnd };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, STATS_SESSIONS_MAX, STATS_GAMES_MAX, STATS_SESSION_GAP_MS, STATS_EVENTS_MAX, FUNNEL_KINDS, statsTouchSession, statsPatchSession, statsOpenSession, statsNoteConnEvent, statsNoteEvent, statsRecordGameEntry, statsMarkRematch, statsAggregates, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, emptyAiStats, ensureAiStats, resetAiResidentProgress, AI_XP_RATE, aiTempoFactor, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick, berlinHour, aiTargetBand, aiTargetCount, aiDayType, aiPreferredTypes, AI_SESSION_MS, aiSessionEnd };
