@@ -53,6 +53,68 @@ function seatInOtherGame(prof, excludeId) {
   }
   return null;
 }
+// --- Geister-Tische (Dennis-Befund 31.12.): „Zurück ins Spiel“ zeigte
+// ein Spiel, das es gar nicht mehr geben dürfte – beitreten ging
+// nicht, verlassen ging nicht, nach dem lokalen Löschen tauchte es
+// wieder auf. Ursachen: (1) Aufgeräumt wurde nur nach 24 h ohne
+// JEGLICHE Aktivität, aber schon die Wiedereinstiegs-Suche des Clients
+// (GET-Poll) frischte lastSeen auf – der Zombie fütterte sich selbst
+// und wurde per tables-state.json bei jedem Boot restauriert.
+// (2) Ein beendeter Tisch (gameEnd) galt clientseitig als gültiger
+// Wiedereinstieg. (3) Leave scheiterte am Token, wenn der gespeicherte
+// Zugang nicht mehr zum Platz passte (403) – der Platz blieb besetzt
+// und blockierte per Ein-Spiel-Regel jedes neue Spiel.
+// Gegenmittel hier: Menschen-Kontakt getrennt von bloßer Aktivität
+// zählen (Sondieren per probe=1 zählt NICHT als Anwesenheit), ein
+// Aufräumer für verwaiste Tische (Boot + laufend) und ein Leave, das
+// den Platz auch per Profil-ID freigibt und idempotent ist.
+// Fristen: Lobby ohne Menschen-Kontakt 45 Min., laufende Partie ohne
+// Menschen-Kontakt 60 Min., beendete Tische 15 Min. Nachfrist.
+const ZOMBIE_LOBBY_MS = 45 * 60e3;
+const ZOMBIE_PLAYING_MS = 60 * 60e3;
+const GAMEEND_KEEP_MS = 15 * 60e3;
+function isHumanSeat(t, seat) {
+  const p = seat === null || seat === undefined ? null : (t.players || [])[seat];
+  return !!p && !!p.claimed && !p.isBot;
+}
+function noteHumanContact(t) { t.lastHumanSeen = Date.now(); }
+// Letzter echter Menschen-Kontakt eines Tischs: ausdrücklicher
+// Kontakt-Zeitstempel (Erstellen/Beitreten/Handeln/Pollen aus der
+// Spielansicht), sonst die Sitz-Anwesenheit menschlicher Plätze,
+// sonst (Altstand ohne beides) lastSeen.
+function humanContactAt(t) {
+  let latest = t.lastHumanSeen || 0;
+  const seen = t._seatSeen || {};
+  for (const p of t.players || [])
+    if (p.claimed && !p.isBot && seen[p.seat]) latest = Math.max(latest, seen[p.seat]);
+  return latest || t.lastSeen || 0;
+}
+// Verwaiste Tische endgültig auflösen. Laufende Spiele/Lobbys mit
+// anwesenden Menschen bleiben unangetastet (ihr Kontakt ist frisch).
+// Bewohner-Lobbys (aiHost, Phase Lobby) besitzt der Sozial-Takt-Wach-
+// hund bereits – hier nicht doppelt anfassen.
+function sweepZombieTables(now = Date.now()) {
+  let changed = false;
+  for (const [id, t] of [...tables]) {
+    if (!t || t.dev) continue;
+    let drop = false;
+    if (t.phase === 'gameEnd') {
+      drop = now - (t.endedAt || t.lastSeen || 0) > GAMEEND_KEEP_MS;
+    } else if (t.phase === 'lobby') {
+      drop = !t.aiHost && now - humanContactAt(t) > ZOMBIE_LOBBY_MS;
+    } else {
+      drop = now - humanContactAt(t) > ZOMBIE_PLAYING_MS;
+      if (drop) finalizeStatsGame(t, 'aborted', 'verwaist');
+    }
+    if (drop) {
+      clearTimeout(t._timer); t._timer = null; t._timerKind = null;
+      tables.delete(id); changed = true;
+      console.log(`Shadowtrick: Geister-Tisch ${id} (Phase ${t.phase}) aufgelöst`);
+    }
+  }
+  if (changed) saveSoon();
+  return changed;
+}
 // --- Sicherung gegen Server-Neustarts ---
 // Render Free: Prozess schläft ein / startet neu / Deploy = Spiele im RAM
 // wären weg („mein Tisch verschwindet einfach“). Darum Zustand in eine
@@ -789,6 +851,10 @@ function maybeRecordRanking(t) {
   // rausgekickt, Bots haben zu Ende gespielt), zählt die Partie als
   // abgebrochen statt als beendet.
   if (t && t.phase === 'gameEnd') {
+    // Ende-Zeitpunkt merken: Der Geister-Aufräumer löscht beendete
+    // Tische nach kurzer Nachfrist (Ergebnis/Revanche kurz ansehen
+    // geht weiter, aber kein ewiges Wiederherstellen als Zombie).
+    if (!t.endedAt) { t.endedAt = Date.now(); saveSoon(); }
     const humansStill = (t.players || []).some(p => p.claimed && !p.isBot);
     finalizeStatsGame(t, humansStill ? 'finished' : 'aborted', humansStill ? null : 'alle-weg');
   }
@@ -1518,7 +1584,20 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && parts[1] === 'tables' && parts.length === 2) {
         const b = await readBody(req);
         const creatorProf = E.normalizeProfile(b.profile, (b.name || 'Spieler 1'));
-        const existingGame = seatInOtherGame(creatorProf, null);
+        let existingGame = seatInOtherGame(creatorProf, null);
+        if (existingGame && existingGame.phase !== 'lobby'
+            && Date.now() - humanContactAt(existingGame) > ZOMBIE_PLAYING_MS) {
+          // Geister-Tisch (Dennis-Befund): Das alte „Spiel“ hat seit
+          // über einer Stunde keinen Menschen mehr gesehen – es wird
+          // verworfen (Platz frei, Tisch gelöscht) und stattdessen
+          // frisch erstellt, statt den Spieler für immer auf einen
+          // Wiedereinstieg in ein totes Spiel zu verweisen.
+          finalizeStatsGame(existingGame, 'aborted', 'verwaist');
+          clearTimeout(existingGame._timer); existingGame._timer = null; existingGame._timerKind = null;
+          tables.delete(existingGame.id); saveSoon();
+          console.log(`Shadowtrick: Geister-Tisch ${existingGame.id} beim Erstellen verworfen`);
+          existingGame = null;
+        }
         if (existingGame) {
           // Wartet die eigene Lobby noch, ist das kein Fehler, sondern
           // ein Wiedereinstieg: Die Setup-Ansicht fragt mit rejoinLobby
@@ -1547,7 +1626,7 @@ const server = http.createServer(async (req, res) => {
           difficulty: b.daily ? dv.difficulty : b.difficulty, tempo: b.tempo, announce: b.announce, tutorial: b.tutorial === true,
           daily: b.daily === true, dailyDate, dailySpec: dv, seed: b.daily ? 'shadowtrick-daily-' + dailyDate : null,
           seriesGames: b.seriesGames });
-        tables.set(t.id, t); touch(t);
+        tables.set(t.id, t); noteHumanContact(t); touch(t);
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
       }
       // Entwickler-Testspiele (nur Dev-Seite /dev-test.html, kein Einstieg
@@ -1891,20 +1970,39 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, data);
       }
       const t = tables.get(parts[2]);
-      if (parts[1] === 'tables' && !t) return json(res, 404, { error: 'Spiel nicht gefunden. Link prüfen oder neues Spiel starten.' });
+      if (parts[1] === 'tables' && !t) {
+        // Leave ist idempotent: Wer einen längst weggeräumten Tisch
+        // verlässt, ist schon draußen – harmloses OK statt 404, damit
+        // der Client seinen Platz-Eintrag endgültig löschen kann.
+        if (req.method === 'POST' && parts[3] === 'action') {
+          const lb = await readBody(req);
+          if (lb.type === 'leave') return json(res, 200, { left: true, alreadyGone: true });
+        }
+        return json(res, 404, { error: 'Spiel nicht gefunden. Link prüfen oder neues Spiel starten.' });
+      }
       if (req.method === 'GET' && parts.length === 3) {
         const tok = url.searchParams.get('token');
         const seat = seatOf(t, tok);
-        t.lastSeen = Date.now(); schedule(t); // Polling belebt den Bot-Takt wieder
+        // Sondieren (probe=1, Wiedereinstiegs-Suche im Menü) ist KEINE
+        // Anwesenheit: Es frischt weder lastSeen noch die Sitz-
+        // Anwesenheit auf und startet keinen Bot-Takt – sonst hält
+        // jede Menü-Prüfung einen Geister-Tisch ewig am Leben.
+        const probe = url.searchParams.get('probe') === '1';
+        if (!probe) {
+          t.lastSeen = Date.now(); schedule(t); // Polling belebt den Bot-Takt wieder
+          // Anwesenheit je Platz: Die Zug-Uhr friert ein, solange der
+          // Spieler am Zug nicht pollt (Verbindung weg) – Punkt 4.
+          if (seat !== null) {
+            (t._seatSeen ||= {})[seat] = Date.now();
+            if (isHumanSeat(t, seat)) noteHumanContact(t);
+          }
+        }
         // Per Kick-Abstimmung rausgeflogen: Der alte Zugang ist tot,
         // der Client bekommt ein klares „du wurdest rausgekickt“
         // statt eines 403, an dem das Polling hängen bliebe.
         if (seat === null && tok && t.kickedTokens && t.kickedTokens[tok] !== undefined)
           return json(res, 200, { kicked: true, mySeat: t.kickedTokens[tok], version: t.version,
             phase: t.phase, players: [], events: [], lastTrick: null });
-        // Anwesenheit je Platz: Die Zug-Uhr friert ein, solange der
-        // Spieler am Zug nicht pollt (Verbindung weg) – Punkt 4.
-        if (seat !== null) { (t._seatSeen ||= {})[seat] = Date.now(); }
         return json(res, 200, view(t, seat));
       }
       if (req.method === 'POST' && parts[3] === 'join') {
@@ -1915,6 +2013,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 400, { error: 'Du bist schon in einem anderen Spiel. Verlasse es zuerst (im Hauptmenü über das rote ✕ daneben), dann kannst du hier beitreten.' });
         const tok = token();
         const p = E.joinTable(t, b.name, tok, b.profile);
+        noteHumanContact(t); // Beitritt = echter Menschen-Kontakt (Geister-Frist)
         restartStartCountdown(t); // Beitritt bricht einen laufenden Countdown ab und bewertet neu
         touch(t);
         return json(res, 200, { token: tok, seat: p.seat });
@@ -1946,9 +2045,23 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'POST' && parts[3] === 'action') {
         const b = await readBody(req);
-        const seat = seatOf(t, b.token);
+        let seat = seatOf(t, b.token);
+        if (seat === null && b.type === 'leave') {
+          // Leave hart machen (Geister-Befund): Passt der gespeicherte
+          // Token nicht mehr zum Platz (alter/wiederhergestellter
+          // Stand), gibt die Profil-ID den Platz trotzdem frei. Und
+          // wer gar keinen Platz (mehr) hat, ist schon draußen –
+          // idempotentes OK statt 403, damit kein Zombie-Platz die
+          // Ein-Spiel-Regel für immer blockiert.
+          const p = b.profileId
+            ? t.players.find(x => x.claimed && !x.isBot && x.profileId && x.profileId === String(b.profileId))
+            : null;
+          if (p) seat = p.seat;
+          else return json(res, 200, { left: true, noSeat: true });
+        }
         if (seat === null) return json(res, 403, { error: 'Kein Platz in diesem Spiel.' });
         (t._seatSeen ||= {})[seat] = Date.now(); // Anwesenheit für die Zug-Uhr
+        if (isHumanSeat(t, seat)) noteHumanContact(t);
         const beforeSeq = t.eventSeq;
         if (b.type === 'kickVote') {
           // Kick-Abstimmung (Zug-Uhr): nur die ÜBRIGEN menschlichen
@@ -2128,6 +2241,12 @@ const server = http.createServer(async (req, res) => {
     json(res, 400, { error: e.message || 'Fehler' });
   }
 });
+// Geister-Aufräumer: Jede Minute verwaiste Tische endgültig löschen
+// (Lobby 45 Min. ohne Menschen-Kontakt, laufende Partie 60 Min.,
+// beendete Tische nach 15 Min. Nachfrist) – siehe sweepZombieTables.
+setInterval(() => {
+  try { sweepZombieTables(Date.now()); } catch (e) { console.error('zombie', e.message); }
+}, 60e3).unref();
 // Alte Tische aufräumen (24 Stunden ohne Aktivität). Großzügig, damit ein
 // Platz auch nach Handy-Sperre, App-Wechsel oder Pause über Nacht noch da
 // ist und man per Token wieder einsteigen kann. Ist ein Mensch dran,
@@ -2156,6 +2275,10 @@ setInterval(() => { const now = Date.now();
 
 loadState();
 loadRanking();
+// Geister-Aufräumen schon beim Boot: Wiederhergestellte Tische, die
+// beendet sind oder deren Menschen längst weg sind, werden gar nicht
+// erst wieder angeboten (sonst lebt der Zombie per Sicherung weiter).
+sweepZombieTables(Date.now());
 // Mit DATABASE_URL danach den Stand aus der Datenbank holen (DB ist
 // führend) bzw. Datei-Daten einmalig migrieren. Läuft asynchron
 // nebenher; bis dahin gilt der Datei-Stand, bei DB-Fehler bleibt er es.
@@ -2494,5 +2617,7 @@ server._aiSocialStep = (rand, now) => aiSocialStep(
 // wählbarer Zeit (Pflege + Ablauf aller Lobby-Countdowns).
 server._lobbyTick = (now) => lobbyCountdownTick(now === undefined ? Date.now() : now);
 server._openGames = () => openGamesList();
+server._sweepZombies = (now) => sweepZombieTables(now === undefined ? Date.now() : now);
+server._humanContactAt = (t) => humanContactAt(t);
 server._formatRegion = formatRegion;
 module.exports = server;

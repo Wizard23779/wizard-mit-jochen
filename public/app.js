@@ -609,6 +609,13 @@ function hasProfile() {
   // (wiz-name aus früherer Version / Gastfeld) ist kein Profil.
   try { return localStorage.getItem('wiz-profile-created') === '1'; } catch { return false; }
 }
+// Eigene Profil-ID fürs Verlassen: Der Server gibt einen Platz auch
+// per Profil-ID frei, wenn der gespeicherte Token nicht mehr passt
+// (Geister-Tisch nach Wiederherstellung) – Gäste haben keine (ihre
+// Plätze löst der Server per Token bzw. Geister-Aufräumer).
+function myProfileId() {
+  try { return hasProfile() ? (getProfile().id || '') : ''; } catch { return ''; }
+}
 function getGuestName() {
   try { return (localStorage.getItem('wiz-guest-name') || (!hasProfile() ? localStorage.getItem('wiz-name') : '') || '').trim(); }
   catch { return ''; }
@@ -4690,6 +4697,10 @@ const REJOIN_RETRY_MS = 4000;
 let sessionTable = null; // { tableId, s } | null
 function noteSessionTable(id, s) {
   if (!id || !s || !s.players) return;
+  // Ein BEENDETES Spiel ist kein Wiedereinstieg: Wer das Ergebnis
+  // ansieht, bekommt danach im Menü kein „Zurück ins Spiel“ für die
+  // Leiche angeboten (Geister-Befund).
+  if (s.phase === 'gameEnd') return;
   const me = s.players[s.mySeat];
   if (!me || !me.claimed || s.kicked) return;
   sessionTable = { tableId: id, s };
@@ -4739,28 +4750,49 @@ async function rejoinAttempt() {
   }
   if (!savedSeats().length) { endRejoinTimer(); rejoinSearch = null; return; } // Platz z. B. per ✕ aufgegeben
   search.attempting = true;
+  let found = null; // erster WIRKLICH betretbarer Tisch dieses Durchlaufs
+  const unknown404 = []; // Kandidaten, die der Server (noch) nicht kennt
   try {
+    // ALLE Kandidaten abarbeiten, nicht beim ersten Fund stoppen:
+    // Token-Leichen (ungültiger Platz, beendetes Spiel, 404 bei
+    // nachweislich wachem Server) werden im selben Durchlauf
+    // weggeräumt, sonst taucht nach jedem Löschen die nächste Leiche
+    // als „neuer“ Geist wieder auf (Whack-a-Mole, Dennis-Befund).
     for (const cand of savedSeats()) {
       let s = null;
-      try { s = await api(`/api/tables/${cand.tableId}?token=${encodeURIComponent(cand.token)}`); }
+      try { s = await api(`/api/tables/${cand.tableId}?token=${encodeURIComponent(cand.token)}&probe=1`); }
       catch (e) {
-        if (e && e.status) search.answered = true; // Server hat geantwortet (z. B. 404)
+        if (e && e.status) { search.answered = true; unknown404.push(cand); } // Server hat geantwortet (z. B. 404)
         continue; // noch nicht da: bis zur Frist weiter suchen
       }
+      if (rejoinSearch !== search) return; // Suche wurde abgelöst (Einstieg per Tipp o. Ä.)
       if (s && s.kicked) {
         clearSeat(cand.tableId);
         rejoinNotice = 'kicked';
         continue;
       }
       if (!s || s.mySeat === null || s.mySeat === undefined) { clearSeat(cand.tableId); continue; }
-      if (rejoinSearch !== search) return; // Suche wurde abgelöst (Einstieg per Tipp o. Ä.)
-      // Gefunden: Suche beenden und den Tisch anbieten.
-      endRejoinTimer();
-      rejoinSearch = { done: 'found', cand, s };
-      offerRejoin(cand, s);
-      return;
+      if (s.phase === 'gameEnd') {
+        // Beendetes Spiel gilt als weg: Kein Wiedereinstieg in die
+        // Ergebnis-Leiche; der Platz wird lokal verworfen (server-
+        // seitig räumt der Geister-Aufräumer den Tisch weg).
+        clearSeat(cand.tableId);
+        continue;
+      }
+      if (!found) found = { cand, s };
     }
   } finally { search.attempting = false; }
+  if (rejoinSearch !== search) return; // abgelöst (Einstieg per Tipp o. Ä.)
+  if (found) {
+    // Der Server ist nachweislich wach und kennt einen echten Tisch:
+    // 404-Kandidaten desselben Durchlaufs sind dann endgültige
+    // Leichen (kein Aufwach-Fall mehr) – gleich mit wegräumen.
+    for (const cand of unknown404) clearSeat(cand.tableId);
+    endRejoinTimer();
+    rejoinSearch = { done: 'found', cand: found.cand, s: found.s };
+    offerRejoin(found.cand, found.s);
+    return;
+  }
   if (rejoinSearch !== search || tableId) return; // abgelöst / inzwischen im Spiel
   if (!savedSeats().length) {
     // Alle Plätze unterwegs aufgelöst (gekickt/ungültig): Suche aus,
@@ -4905,8 +4937,23 @@ function confirmLeaveSavedGame(cand) {
     <button class="btn danger" id="rejoin-leave-yes">Ja, Spiel verlassen</button>
     <button class="btn secondary" onclick="closeModal()">Doch bleiben</button>`);
   $('#rejoin-leave-yes').onclick = async () => {
-    try { await post(`/api/tables/${cand.tableId}/action`, { token: cand.token, type: 'leave' }); } catch {}
+    // Ein Leave-Rumpf für alle Plätze: Token + Profil-ID (der Server
+    // gibt den Platz frei, sobald eines von beiden passt – so bleibt
+    // auch ein wiederhergestellter Geister-Platz nicht kleben).
+    const pid = myProfileId();
+    const sendLeave = c => post(`/api/tables/${c.tableId}/action`,
+      { token: c.token, type: 'leave', profileId: pid }).catch(() => {});
+    await sendLeave(cand);
     clearSeat(cand.tableId);
+    // Altlasten gleich mit wegräumen (Ein-Spiel-Regel: Mehrere
+    // gespeicherte Plätze sind per Definition Überreste): Die übrigen
+    // Kandidaten werden serverseitig verlassen und lokal gelöscht,
+    // sonst taucht nach diesem Löschen die nächste Leiche als
+    // „Zurück ins Spiel“ wieder auf.
+    for (const other of savedSeats()) {
+      await sendLeave(other);
+      clearSeat(other.tableId);
+    }
     rejoinCand = null;
     closeModal();
     const row = $('#rejoin-row'), hint = $('#rejoin-hint');
@@ -5327,7 +5374,7 @@ async function act(body) {
 function leaveGame(ask = true) {
   const go = () => {
     const lt = tableId, lk = token;
-    if (lt && lk) post(`/api/tables/${lt}/action`, { token: lk, type: 'leave' }).catch(() => {});
+    if (lt && lk) post(`/api/tables/${lt}/action`, { token: lk, type: 'leave', profileId: myProfileId() }).catch(() => {});
     clearInterval(pollTimer); pollTimer = null;
     clearSeat(tableId);
     tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
