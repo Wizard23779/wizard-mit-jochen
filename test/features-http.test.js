@@ -125,12 +125,15 @@ const server=require('../server');
  const dayMine=await get('/api/daily?profileId=p-http-1');
  assert.strictEqual(dayMine.open,true,'Heutige Challenge muss offen sein, solange ungespielt');
  assert.strictEqual(dayMine.doneToday,false,'Heutige Challenge fälschlich als erledigt gemeldet');
- // Ein-Spiel-Regel: Dennis verlässt das Tages-Spiel bewusst (Platz wird
- // frei, Tisch ohne Menschen löst sich auf) – sonst dürfte er gleich
- // kein neues Spiel erstellen.
+ // Verlassen (Dennis-Korrektur zu v129): Dennis verlässt das
+ // LAUFENDE Tages-Spiel bewusst – er war der einzige Mensch, also
+ // wird der Tisch aufgelöst (kein Away-Platz, kein Wiedereinstieg).
+ // Ein neues Spiel darf er danach sofort erstellen.
  const lvDaily=await post(`/api/tables/${daily.tableId}/action`,{token:daily.token,type:'leave'});
  assert.strictEqual(lvDaily.left,true,'Verlassen des Tages-Spiels fehlgeschlagen');
- assert.strictEqual(lvDaily.dissolved,true,'Tisch ohne Menschen wird nicht aufgelöst');
+ assert.ok(!lvDaily.away,'Verlassen darf KEINEN Away-Platz mehr ergeben (kein Wiedereinstieg)');
+ assert.strictEqual(lvDaily.dissolved,true,'Tisch des einzigen Menschen muss sich auflösen');
+ assert.ok(!server._tables.has(daily.tableId),'Aufgelöster Tisch darf nicht bestehen bleiben');
  // Turnier + Revanche: Tisch künstlich beenden
  const h=await post('/api/tables',{name:'Dennis',profile:prof,playerCount:4,rounds:5,mode:'basis',seriesGames:2});
  await post(`/api/tables/${h.tableId}/action`,{token:h.token,type:'start'});
@@ -260,23 +263,19 @@ const server=require('../server');
  await post('/api/friends',{profile:prof,friendId:'p-http-2',action:'invite',tableId:og1.tableId});
  let hbS=await post('/api/presence',{profile:sophiaProf,sessionId:'sophia-main',deviceId:'sophia-device',presenceVersion:2,active:true,screen:'main'});
  assert.ok((hbS.invites||[]).some(i=>i.tableId===og1.tableId),'Lobby-Einladung kommt nicht an');
- // Ein-Spiel-Regel: Ein zweites Spiel desselben Hosts wird abgelehnt,
- // solange er noch in og1 sitzt – und auch der Beitritt zu einem
- // fremden Spiel ist dann gesperrt.
- const og2fail=await fetch(base+'/api/tables',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Dennis',profile:prof,playerCount:4,rounds:8,mode:'dennis'})});
- assert.strictEqual(og2fail.status,400,'Zweites Spiel trotz Ein-Spiel-Regel erlaubt');
+ // Ein-Spiel-Regel (v129/G2): Ein zweites Spiel desselben Hosts
+ // ERSETZT sein altes – die wartende Lobby og1 wird aufgelöst, die
+ // Neuanlage gewinnt immer (kein 400 mehr). Der BEITRITT zu einem
+ // fremden Spiel bleibt dagegen gesperrt, solange er irgendwo sitzt.
+ const og2=await post('/api/tables',{name:'Dennis',profile:prof,playerCount:4,rounds:8,mode:'dennis'});
+ assert.ok(og2.tableId && og2.tableId!==og1.tableId,'Neuanlage muss einen frischen Tisch geben');
+ assert.ok(!server._tables.has(og1.tableId),'Ersetzte Lobby og1 wird nicht aufgelöst');
+ ogList=await get('/api/open-games');
+ assert.ok(!ogList.games.some(g=>g.tableId===og1.tableId),'Ersetztes Spiel noch offen gelistet');
  const guestTable=await post('/api/tables',{name:'FremderHost',playerCount:4,rounds:5,mode:'basis'});
  const joinFail=await fetch(base+`/api/tables/${guestTable.tableId}/join`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Dennis',profile:prof})});
  assert.strictEqual(joinFail.status,400,'Beitritt zu zweitem Spiel trotz Ein-Spiel-Regel erlaubt');
- // Host verlässt og1 aus der Lobby: Platz frei, Tisch ohne Menschen
- // löst sich auf und ist nicht mehr offen gelistet.
- const lv1=await post(`/api/tables/${og1.tableId}/action`,{token:og1.token,type:'leave'});
- assert.strictEqual(lv1.dissolved,true,'Verlassene leere Lobby wird nicht aufgelöst');
- ogList=await get('/api/open-games');
- assert.ok(!ogList.games.some(g=>g.tableId===og1.tableId),'Verlassenes Spiel noch offen gelistet');
- // Danach darf er ein neues Spiel erstellen; die Eingeladene sieht
- // genau diese eine (neueste) Einladung.
- const og2=await post('/api/tables',{name:'Dennis',profile:prof,playerCount:4,rounds:8,mode:'dennis'});
+ // Die Eingeladene sieht genau diese eine (neueste) Einladung.
  await post('/api/friends',{profile:prof,friendId:'p-http-2',action:'invite',tableId:og2.tableId});
  hbS=await post('/api/presence',{profile:sophiaProf,sessionId:'sophia-main',deviceId:'sophia-device',presenceVersion:2,active:true,screen:'main'});
  const fromDennis=(hbS.invites||[]).filter(i=>i.from==='p-http-1');
@@ -323,18 +322,20 @@ const server=require('../server');
  const rtBack=await post('/api/tables',{name:'Rueckkehr',profile:rp,playerCount:4,rounds:5,mode:'basis',rejoinLobby:true});
  assert.strictEqual(rtBack.existing,true,'Wartende Lobby wird der Setup-Ansicht nicht als Wiedereinstieg gemeldet');
  assert.strictEqual(rtBack.tableId,rt1.tableId,'Wiedereinstieg zeigt auf einen anderen Tisch');
- // Ohne die Setup-Anfrage (Daily/Tutorial) bleibt es beim Fehler –
- // und die Ein-Spiel-Regel selbst gilt weiter.
- const rtFail=await fetch(base+'/api/tables',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Rueckkehr',profile:rp,playerCount:4,rounds:5,mode:'basis'})});
- assert.strictEqual(rtFail.status,400,'Zweites Spiel ohne Wiedereinstieg-Kontext trotz Ein-Spiel-Regel erlaubt');
+ // Ohne die Setup-Anfrage gilt seit v129 (Dennis, G2): Die
+ // Neuanlage ersetzt die eigene wartende Lobby – frischer Tisch,
+ // alte Lobby aufgelöst, kein Fehler mehr.
+ const rtNeu=await post('/api/tables',{name:'Rueckkehr',profile:rp,playerCount:4,rounds:5,mode:'basis'});
+ assert.ok(rtNeu.tableId && rtNeu.tableId!==rt1.tableId,'Neuanlage ohne Wiedereinstieg-Kontext muss ersetzen (v129)');
+ assert.ok(!server._tables.has(rt1.tableId),'Ersetzte wartende Lobby nicht aufgelöst');
  // Nach Spielende darf keine veraltete Sperre hängen bleiben: Tisch
  // auf gameEnd setzen (so steht er nach dem letzten Stich serverseitig)
  // -> neues Erstellen geht sofort wieder.
- server._tables.get(rt1.tableId).phase='gameEnd';
+ server._tables.get(rtNeu.tableId).phase='gameEnd';
  const rt2=await post('/api/tables',{name:'Rueckkehr',profile:rp,playerCount:4,rounds:5,mode:'basis'});
- assert.ok(rt2.tableId && rt2.tableId!==rt1.tableId,'Nach Spielende hängt eine veraltete Ein-Spiel-Sperre');
+ assert.ok(rt2.tableId && rt2.tableId!==rtNeu.tableId,'Nach Spielende hängt eine veraltete Ein-Spiel-Sperre');
  await post(`/api/tables/${rt2.tableId}/action`,{token:rt2.token,type:'leave'});
- console.log('OK HTTP: Wiedereinstieg in wartende Lobby aus dem Setup, keine Sperre nach Spielende');
+ console.log('OK HTTP: Wiedereinstieg in wartende Lobby aus dem Setup, Neuanlage ersetzt (v129), keine Sperre nach Spielende');
  // Lobby-Einstellungen nachträglich ändern (Dennis): Der Gastgeber geht
  // aus der Lobby ins Erstellen-Menü zurück; dort darf der Button nicht
  // „Spiel erstellen“ heißen, sondern übernimmt die geänderten
@@ -467,6 +468,78 @@ const server=require('../server');
  cv3=await get('/api/tables/'+ct3.tableId+'?'+new URLSearchParams({token:ct3.token}));
  assert.notStrictEqual(cv3.phase,'lobby','Direktstart des alleinigen Gastgebers klappt');
  console.log('OK HTTP: Start-Countdown – Gastgeber allein ohne Countdown, Direktstart wie bisher');
+ // --- v129 + Dennis-Korrektur: Verlassen → Bot-Ersatz OHNE
+ // Wiedereinstieg (G), Spieler-Status (E), Gesamt-Rangliste (H),
+ // Neuanlage ersetzt altes Spiel (G2)
+ {
+   const awayProf={...prof,id:'p-http-40',name:'WegUndZurueck'};
+   await post('/api/profile',{create:true,profile:awayProf});
+   const g1=await post('/api/tables',{name:'WegUndZurueck',profile:awayProf,playerCount:3,rounds:5,mode:'basis'});
+   await post(`/api/tables/${g1.tableId}/action`,{token:g1.token,type:'start'});
+   let gv=await get(`/api/tables/${g1.tableId}?token=${g1.token}`);
+   assert.notStrictEqual(gv.phase,'lobby','Bot-Partie läuft');
+   // E: In der Lobby-Datenlieferung steht der Status „Im Spiel“.
+   let lob=await get('/api/lobby?profileId=p-http-40');
+   assert.strictEqual((lob.profiles.find(p=>p.id==='p-http-40')||{}).activity,'playing','Status „Im Spiel“ fehlt');
+   // G (Korrektur): Freiwilliges Verlassen als einziger Mensch →
+   // KEIN Away-Platz, Tisch wird aufgelöst, alter Zugang tot.
+   const lv=await post(`/api/tables/${g1.tableId}/action`,{token:g1.token,type:'leave',profileId:'p-http-40'});
+   assert.strictEqual(lv.left,true,'Leave muss klappen');
+   assert.ok(!lv.away,'Leave darf KEINEN Away-Platz mehr ergeben');
+   assert.strictEqual(lv.dissolved,true,'Solo-Tisch muss sich beim Verlassen auflösen');
+   assert.ok(!server._tables.has(g1.tableId),'Aufgelöster Tisch darf nicht bestehen bleiben');
+   // Kein Wiedereinstieg: „reclaim“ auf den toten Tisch läuft ins Leere.
+   const rawPost=async(p,b)=>{const r=await fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return {status:r.status,data:await r.json()};};
+   const rc=await rawPost(`/api/tables/${g1.tableId}/action`,{token:g1.token,type:'reclaim',profileId:'p-http-40'});
+   assert.strictEqual(rc.status,404,'Reclaim auf aufgelösten Tisch muss fehlschlagen (404)');
+   assert.ok(rc.data.error,'Reclaim-Antwort muss einen Fehler tragen');
+   assert.ok(rc.data.mySeat===null||rc.data.mySeat===undefined,'Reclaim darf keinen Platz zurückgeben');
+   // G mit Mitspieler: Sitzt noch ein zweiter Mensch am Tisch, läuft
+   // die Partie mit Bot-Ersatz weiter – der Aussteiger bleibt aber
+   // draußen (alter Zugang tot, Reclaim abgelehnt).
+   const stayProf={...prof,id:'p-http-42',name:'BleibtDrin'};
+   await post('/api/profile',{create:true,profile:stayProf});
+   const g3=await post('/api/tables',{name:'WegUndZurueck',profile:awayProf,playerCount:4,rounds:5,mode:'basis'});
+   const j3=await post(`/api/tables/${g3.tableId}/join`,{name:'BleibtDrin',profile:stayProf});
+   assert.ok(j3.token,'Zweiter Mensch tritt bei');
+   await post(`/api/tables/${g3.tableId}/action`,{token:j3.token,type:'ready',ready:true});
+   await post(`/api/tables/${g3.tableId}/action`,{token:g3.token,type:'start'});
+   gv=await get(`/api/tables/${g3.tableId}?token=${j3.token}`);
+   assert.notStrictEqual(gv.phase,'lobby','Zwei-Menschen-Partie läuft');
+   const lv3=await post(`/api/tables/${g3.tableId}/action`,{token:g3.token,type:'leave',profileId:'p-http-40'});
+   assert.strictEqual(lv3.left,true,'Leave mit Mitspieler muss klappen');
+   assert.ok(!lv3.dissolved,'Tisch mit verbleibendem Menschen darf sich NICHT auflösen');
+   assert.ok(server._tables.has(g3.tableId),'Partie läuft für den Mitspieler weiter');
+   gv=await get(`/api/tables/${g3.tableId}?token=${j3.token}`);
+   assert.strictEqual(gv.players[0].isBot,true,'Platz des Aussteigers spielt ein Bot weiter');
+   const backView=await get(`/api/tables/${g3.tableId}?token=${g3.token}`);
+   assert.ok(backView.mySeat===null||backView.mySeat===undefined,'Alter Zugang des Aussteigers ist tot (kein Sitz)');
+   const rc3=await rawPost(`/api/tables/${g3.tableId}/action`,{token:g3.token,type:'reclaim',profileId:'p-http-40'});
+   assert.strictEqual(rc3.status,403,'Reclaim des Aussteigers muss abgelehnt werden (403)');
+   assert.ok(rc3.data.error,'Reclaim-Ablehnung muss einen Fehler tragen');
+   gv=await get(`/api/tables/${g3.tableId}?token=${j3.token}`);
+   assert.strictEqual(gv.players[0].isBot,true,'Platz bleibt auch nach Reclaim-Versuch ein Bot-Platz');
+   // G2: Neues Spiel erstellen geht für den Aussteiger sofort wieder.
+   const g2=await post('/api/tables',{name:'WegUndZurueck',profile:awayProf,playerCount:3,rounds:5,mode:'basis'});
+   assert.ok(g2.tableId && g2.tableId!==g3.tableId && g2.tableId!==g1.tableId,'Neuanlage erstellt einen frischen Tisch');
+   // G2: Einrichten-Leiste ist weg – der Hauptmenü-Eintrag bleibt
+   // (Client-Markup wird in client.test.js geprüft).
+   // E: Offene Lobby eines anderen Spielers = „Spiel offen“.
+   const lobProf={...prof,id:'p-http-41',name:'LobbyWart'};
+   await post('/api/profile',{create:true,profile:lobProf});
+   await post('/api/tables',{name:'LobbyWart',profile:lobProf,playerCount:4,rounds:5,mode:'basis'});
+   lob=await get('/api/lobby?profileId=p-http-41');
+   assert.strictEqual((lob.profiles.find(p=>p.id==='p-http-41')||{}).activity,'lobby','Status „Spiel offen“ fehlt');
+   // H: Gesamt-Rangliste aller Spieler ist in der Ranking-Antwort.
+   const rk=await get('/api/ranking?profileId=p-http-40');
+   assert.ok(Array.isArray(rk.lists.allPlayers),'lists.allPlayers fehlt');
+   const me40=rk.lists.allPlayers.find(p=>p.id==='p-http-40');
+   assert.ok(me40,'Eigener Eintrag in der Gesamt-Rangliste fehlt');
+   assert.strictEqual(me40.points,20,'Gesamt-Rangliste: Liga-Punkte am Eintrag');
+   assert.ok(me40.league && me40.league.id==='bronze','Gesamt-Rangliste: Liga-Symbol/-Stufe am Eintrag');
+   assert.ok(rk.lists.allPlayers.every(p=>!p.ai),'Keine Bewohner in der Gesamt-Rangliste');
+   console.log('OK HTTP v129: Away/Reclaim, Neuanlage ersetzt, Spieler-Status, Gesamt-Rangliste');
+ }
  console.log('features-http.test.js OK');
  server.close(); process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});

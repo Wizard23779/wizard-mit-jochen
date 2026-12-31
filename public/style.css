@@ -6,6 +6,8 @@ html,body{margin:0;padding:0;background:#0b0906;color:#f0e6d2;font-family:Georgi
 h1{font-size:28px;text-align:center;color:#d8b96a;letter-spacing:1px;margin:10px 0 2px}
 .sub{text-align:center;color:#b8a888;margin-bottom:8px;font-size:14px;line-height:1.35}
 .card-back-hero{display:block;width:104px;margin:6px auto;border-radius:10px;border:2px solid #8a713f}
+.weekly-reward-line{display:flex;align-items:center;gap:10px}
+.weekly-back-preview{height:56px;border-radius:6px;border:1px solid #8a713f;box-shadow:0 2px 8px rgba(0,0,0,.45)}
 .panel{background:#171208;border:1px solid #8a713f;border-radius:14px;padding:12px;margin:10px 0}
 label{display:block;margin:9px 0 4px;color:#d8b96a;font-size:14px}
 input,select{width:100%;padding:10px;font-size:17px;border-radius:10px;border:1px solid #8a713f;background:#241b0d;color:#f0e6d2}
@@ -63,9 +65,10 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 .identity-fixed{display:flex;align-items:center;gap:10px;background:rgba(23,18,8,.72);border:1px solid #55431f;border-radius:10px;padding:8px 10px;margin:4px 0 10px}
 .identity-fixed small{color:#b8a888}
 .chip.leader-chip{background:linear-gradient(#f2d98c,#c9a44e);border-color:#ffe9a0;color:#241b0d;font-weight:bold;box-shadow:0 0 8px rgba(242,197,49,.75)}
-.dots{white-space:nowrap}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin:0 1px;background:#6b6252;border:1px solid #999;vertical-align:middle}
-.dot.made{background:#f2c531;border-color:#ffe9a0}.dot.over{background:#e23b22;border-color:#ffb0a0}
+.trick-fraction{white-space:nowrap;font-weight:bold;font-size:12.5px;vertical-align:middle}
+.trick-fraction.under{color:#f2c531}
+.trick-fraction.exact{color:#62d06f}
+.trick-fraction.over{color:#ff6a55}
 .err{color:#ff9a85;text-align:center;margin:6px 0;font-size:13px}
 .hidden{display:none!important}
 
@@ -179,11 +182,11 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 .bscore{flex:0 0 auto;color:#e6c877}
 /* Ansage-Zeile über die volle Box-Breite (nicht nur die Namens-
    Spalte): „Ansage 0“ + BOT-Chip + Punkte brauchen ~120 px und
-   wurden in der Spalte auf „Ans…“ gestutzt. Die Stich-Punkte sind
-   das einzige flexible Element und kürzen sich im Zweifel ein. */
+   wurden in der Spalte auf „Ans…“ gestutzt. Die Stich-Bruch-Anzeige
+   (gemacht/angesagt) ist kompakt und bleibt immer vollständig. */
 .bbid{grid-column:1/-1;display:flex;align-items:center;gap:4px;height:14px;font-size:12px;color:#cfc0a0;white-space:nowrap;line-height:1.15;min-width:0;overflow:hidden}
 .bbid-text{flex:0 0 auto;white-space:nowrap}
-.bbid .dots{flex:0 1 auto;min-width:0;overflow:hidden}
+.bbid .trick-fraction{flex:0 0 auto}
 .bbid .chip{flex:0 0 auto}
 .bchips{grid-column:1/-1;height:15px;line-height:15px;overflow:hidden;text-align:center}
 .bchips .chip{line-height:13px;margin-top:0;margin-bottom:0}
@@ -289,9 +292,14 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
   padding:calc(64px + env(safe-area-inset-top,0px)) 12px 14px}
 #news-overlay.hidden{display:none}
 #news-overlay .news-card{width:min(92vw,400px);background:linear-gradient(#2b2008,#1a1206);border:1.5px solid #e6c877;border-radius:16px;
-  box-shadow:0 12px 34px rgba(0,0,0,.65),0 0 18px rgba(201,164,78,.35);padding:13px 15px 11px;text-align:left}
+  box-shadow:0 12px 34px rgba(0,0,0,.65),0 0 18px rgba(201,164,78,.35);padding:13px 15px 11px;text-align:left;
+  /* Lange Update-Listen komplett lesbar: Karte begrenzt hoch und
+     in sich scrollbar (Touch-Scrollen), Dennis 31.12. */
+  max-height:calc(100dvh - 96px);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 #news-overlay .news-title{font-size:17px;font-weight:bold;color:#f2d98c;text-align:center;letter-spacing:1.5px}
 #news-overlay .news-date{font-size:13.5px;font-weight:bold;color:#e6c877;letter-spacing:.6px;text-align:center;margin:3px 0 6px}
+#news-overlay .news-edition{font-size:15.5px;font-weight:bold;color:#f2d98c;letter-spacing:.8px;text-align:center;margin:0 0 7px;
+  text-shadow:0 0 10px rgba(201,164,78,.45)}
 #news-overlay .news-list{margin:0;padding-left:19px;color:#f5eeda;font-size:14.5px;line-height:1.35}
 #news-overlay .news-list li{padding:2.5px 0}
 #news-overlay .news-close{display:block;width:100%;margin:12px 0 2px;min-height:48px;font-size:16.5px}
@@ -587,6 +595,10 @@ button.zoomable:focus-visible{outline:2px solid #f2c531;outline-offset:2px;borde
 .main-menu .btn.main-btn.primary{font-size:23px;padding:19px 14px;text-transform:uppercase;color:#241b0d;
   background:linear-gradient(180deg,#f2d98c,#c9a44e 55%,#9a7527);
   box-shadow:0 8px 26px rgba(0,0,0,.65),0 0 20px rgba(230,200,119,.4)}
+/* Hauptmenü-Trio (v129): Schnelles Spiel / Spiel erstellen / Spiel
+   beitreten etwas flacher als bisher (gleiche Breite, gleicher Stil),
+   damit alle drei Hauptknöpfe kompakt untereinander passen. */
+.main-menu .btn.main-btn.primary.menu-trio{padding:12px 14px;font-size:21px}
 .main-menu .btn.rejoin{margin:0}
 /* Musik an/aus nur in den Optionen; kein Musik-Symbol in der Leiste. */
 .music-option{font-size:19px;font-weight:bold}
@@ -860,6 +872,7 @@ table.scores.score-table td.score-player{text-align:left}
 @media (max-height:760px){
   .lobby-box{margin:2px 0 4px;padding:7px 8px}
   .main-menu .btn.main-btn.primary{padding:15px 12px}
+  .main-menu .btn.main-btn.primary.menu-trio{padding:10px 12px}
   .menu-grid .btn.main-btn{padding:8px 5px}
   .lobby-chat-list,.lobby-profile-list{height:min(44dvh,360px)}
 }
@@ -1025,6 +1038,7 @@ body.reduce-motion .portal-play.burning::after,body.reduce-motion .portal-play.b
 /* Rangliste & Liga: eigene Logos pro Liga, Stufen-Liste, eigener Stand */
 .league-logo{display:inline-flex;flex:none;line-height:0}
 .league-logo svg{width:38px;height:38px;filter:drop-shadow(0 2px 4px rgba(0,0,0,.55))}
+.league-logo.small svg{width:20px;height:20px;vertical-align:-5px}
 .league-logo.big svg{width:62px;height:62px}
 .league-open-btn{margin:8px 0 4px;font-size:15px}
 .league-status-head{display:flex;align-items:center;gap:12px}

@@ -83,6 +83,7 @@ function pollGoneDecision(firstGoneAt, now) {
   return now - firstGoneAt >= GONE_GRACE_MS ? 'gone' : 'wait';
 }
 let pollGoneSince = null;
+
 let pollInFlight = false; // kein Stapel überlappender Polling-Abrufe
 let pollOwner = 0; // Besitzer der Polling-Sperre (Reconnect übernimmt)
 let state = null, pollTimer = null, shownEvents = new Set(), toastQueue = [], toastBusy = false, toastTimer = null;
@@ -120,7 +121,7 @@ const CARD_INFO = {
   nebel:'Nebel: der Stich bleibt liegen, wer den nächsten gewinnt, bekommt beide.',
   dieb:'Dieb: zählt als 7 in Trumpf, ohne Trumpf als 7 in der aufgespielten Farbe, dazu eine Handkarte mit einem Mitspieler tauschen.',
   fluchweberin:'Fluchweberin: verflucht den Stich – die niedrigste Zahlenkarte gewinnt (Magier/Weltenfresser bleiben unberührt).',
-  bluttrinker:'Bluttrinker: zählt als 8 in Trumpf, ohne Trumpf als 8 in der aufgespielten Farbe. Gewinnt ein anderer den Stich, saugt er ihm einen Stich ab.',
+  bluttrinker:'Bluttrinker: zählt als 8 in Trumpf, ohne Trumpf als 8 in der aufgespielten Farbe. Gewinnt ein anderer den Stich, saugt er ihm einen Stich ab – aber nur, wenn der Gewinner schon einen Stich hat.',
 };
 function cardInfo(id) {
   const c = CARDS[id]; if (!c) return '';
@@ -562,13 +563,20 @@ const PROFILE_TITLES = ['Schattenwanderer','Bannkreis-Novize','Stichjäger','Neb
   'Trumpfflüsterer','Gauklerfreund','Magierjäger','Nachteule','Kartenhexe','Dunkler Recke'];
 const UNLOCK_TITLES = ['Erster Sieger','Präzisionsmagier','Rissmeister','Weltenfressertöter','Bannbrecher','Tagesheld','Turniermeister',
   'Feuerlauf','Unaufhaltsamer','Schattensturm','Pechvogel','Grabwanderer','Untoter','Schattenkönig','Herr der Schatten',
-  'Menschenjäger','Duellmeister','Meisterbrecher','Großmagier-Schreck','Ansage-Orakel','Schicksalsleser','Stammgast','Burgherr'];
+  'Menschenjäger','Duellmeister','Meisterbrecher','Großmagier-Schreck','Ansage-Orakel','Schicksalsleser','Stammgast','Burgherr',
+  // Wochen-Challenge-Titel (v129): nur über die Wochen-Challenge freischaltbar.
+  'Mondwächter','Sternenläufer','Drachenhüter',
+  // Login-Challenge-Titel (v129): 3 Tage in Folge mit Profil eingeloggt.
+  'Treuer Schatten'];
 const CARD_BACKS = [
   ['standard','Standard','/cards/rueckseite-shadowtrick.webp'],['drache','Weltenfresser','/cards/rueck-urwyrm-v2.webp'],
   ['fee','Irrlicht','/cards/rueck-irrlicht-v2.webp'],['werwolf','Mondbestie','/cards/rueck-mondbestie-v2.webp'],
   ['bannkreis','Bannkreis','/cards/rueck-bannkreis-v2.webp'],['phoenix','Feuerberge','/cards/rueck-feuerberge-v2.webp'],
   ['leviathan','Tiefsee-Krake','/cards/rueck-tiefsee-v2.webp'],['baumriese','Waldgeist','/cards/rueck-waldgeist-v2.webp'],
-  ['riesenadler','Wüsten-Sphinx','/cards/rueck-sphinx-v2.webp']];
+  ['riesenadler','Wüsten-Sphinx','/cards/rueck-sphinx-v2.webp'],
+  // Wochen-Challenge-Rücken (v129): nur über die Wochen-Challenge freischaltbar.
+  ['mondphasen','Mondphasen','/cards/rueck-mondphasen.webp'],['sternenrunen','Sternenrunen','/cards/rueck-sternenrunen.webp'],
+  ['drachenauge','Drachenauge','/cards/rueck-drachenauge.webp']];
 const cardBackImg = id => (CARD_BACKS.find(x=>x[0]===id)||CARD_BACKS[0])[2];
 const EMOTES = [['gl','🍀','Viel Glück!'],['stark','💪','Stark!'],['aua','😖','Aua!'],['haha','😂','Haha!'],
   ['denk','🤔','Hmm …'],['wow','😲','Wow!'],['drache','🐉','Weltenfresser!'],['nebel','🌫️','Nebel!'],
@@ -1523,6 +1531,21 @@ function sfxForCard(cardId) {
 // Erster gesehener Stand (Wiedereinstieg) macht keine Geräusche für Altes.
 let audioPrev = null;
 const audioPlayedKeys = new Set();
+// Ausgelöschte Sonderkarte (v129, Dennis-Bug): Liegt ein Bannkreis
+// FRÜHER im Stich als diese Karte, hat der Bannkreis sie zerstört –
+// sie darf KEINERLEI Wirkung zeigen: keine Effekt-Animation, kein
+// Sound, keine Meldung (die Engine wertet sie auch nicht). Der
+// gemeldete Fall: Ein vom Bannkreis zerstörter Riss spielte trotzdem
+// seine Einsaug-Animation samt „in den Riss gerissen“-Meldung.
+function destroyedOnEntry(s, play) {
+  const c = CARDS[play.cardId] || {};
+  if (!(c.kind === 'special' || c.kind === 'zauberer' || c.special === 'gestaltenwandler')) return false;
+  if (c.special === 'bannkreis') return false;
+  const trick = s.trick || [];
+  const idx = trick.indexOf(play);
+  return trick.slice(0, idx < 0 ? trick.length : idx)
+    .some(x => (CARDS[x.cardId] || {}).special === 'bannkreis');
+}
 function observeAudioState(s) {
   if (!s || s.mySeat === null || s.mySeat === undefined) { audioPrev = null; return; }
   const plays = (s.trick || []).map(p => `${s.round}:${p.cardId}`);
@@ -1542,7 +1565,10 @@ function observeAudioState(s) {
   }
   for (const p of (s.trick || [])) {
     const key = `${s.round}:${p.cardId}`;
-    if (!audioPlayedKeys.has(key)) { audioPlayedKeys.add(key); sfxForCard(p.cardId); }
+    if (!audioPlayedKeys.has(key)) {
+      audioPlayedKeys.add(key);
+      if (!destroyedOnEntry(s, p)) sfxForCard(p.cardId); // ausgelöscht = stumm (v129)
+    }
   }
   if (audioPrev.phase === 'trickEnd' && s.phase !== 'trickEnd') sfxCollect();
   audioPrev = { id: s.id, round: s.round, phase: s.phase, trumpCard: s.trumpCard };
@@ -2436,10 +2462,13 @@ function observeFxState(s) {
   }
   for (const p of (s.trick || [])) {
     const key = `${s.round}:${p.cardId}`;
-    if (!fxPlayedKeys.has(key)) { fxPlayedKeys.add(key); playCardFx(p.cardId, p, s, fxPrev.trump); }
+    if (!fxPlayedKeys.has(key)) {
+      fxPlayedKeys.add(key);
+      if (!destroyedOnEntry(s, p)) playCardFx(p.cardId, p, s, fxPrev.trump); // ausgelöscht = kein Effekt (v129)
+    }
   }
   if (s.phase === 'trickEnd' && fxPrev.phase !== 'trickEnd'
-      && s.lastTrick && (s.lastTrick.plays || []).some(pl => (CARDS[pl.cardId] || {}).special === 'bombe')) {
+      && s.lastTrick && s.lastTrick.reason === 'bombe') {
     // Der Riss hat den Stich geholt: Karten werden eingesaugt, dazu
     // reißt der Sog Luft-Partikel zur Tischmitte.
     if (!motionReduced()) fxLater(() => {
@@ -3046,6 +3075,21 @@ function chatTime(at) {
     ? time
     : d.toLocaleDateString('de-DE', { day:'2-digit', month:'2-digit' }) + ' ' + time;
 }
+// Spieler-Status (v129, Dennis): genau drei kurze Zustände –
+// „Spiel offen“ (sitzt an einem Tisch in der Lobby-Phase), „Im
+// Spiel“ (sitzt in einer laufenden Partie), „Online“ (online ohne
+// Tisch). Offline → „Offline“ (in Listen, die nur Online-Spieler
+// zeigen, kommt das nicht vor). Der Server liefert p.activity.
+// ACHTUNG Name: NICHT „statusText“ nennen – so heißt weiter unten
+// schon die Kommentator-Zeile des Spiels (ohne Argument). Die
+// Doppelbelegung in v129 hat diese Funktion hier verdrängt und
+// alle Spieler-Listen im Sozialmenü/Freunde-Bereich mit einer
+// Ausnahme auf dem Lade-Platzhalter eingefroren (Fix in v129).
+function playerStatusText(p) {
+  if (p && p.activity === 'lobby') return 'Spiel offen';
+  if (p && p.activity === 'playing') return 'Im Spiel';
+  return p && p.online ? 'Online' : 'Offline';
+}
 function renderLobbyModal(data) {
   renderLobbyCounts(data);
   document.querySelectorAll('[data-lobby-tab]').forEach(b =>
@@ -3080,7 +3124,7 @@ function renderLobbyModal(data) {
       + (onlinePeople.length ? onlinePeople.map(p => `
       <div class="friend-row lobby-profile-row">${p.guest ? '<span class="avatar small">👤</span>' : avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
         <span class="friend-name"><span class="online-dot on"></span>${nameSpanHtml(p.guest ? 'Gast (ohne Profil)' : displayName(p, { own:p.own }))}
-        <small>Online</small></span>${p.own ? '<span class="chip">DU</span>' : ''}</div>`).join('')
+        <small>${playerStatusText(p)}</small></span>${p.own ? '<span class="chip">DU</span>' : ''}</div>`).join('')
         : '<div class="hint lobby-empty">Gerade ist niemand online.</div>');
   } else if (profileList && lobbyTab === 'all') {
     // Nur eine Liste: alle angelegten Profile.
@@ -3088,7 +3132,7 @@ function renderLobbyModal(data) {
     profileList.innerHTML = '<h3 class="menu-subheading">Alle Profile</h3>' + (data.profiles.length ? data.profiles.map(p => `
       <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
         <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span>${nameSpanHtml(displayName(p, { own:p.own }))}${leagueBadge(p)}
-        <small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
+        <small>${playerStatusText(p)} · ${p.ladderPoints ?? 20} Punkte</small></span>
         ${p.own ? '<span class="chip">DU</span>' : !hasProfile() ? '' : friendButtons(p, { list:true })}
       </div>`).join('')
       : '<div class="hint lobby-empty">Noch keine Profile angelegt.</div>')
@@ -3144,7 +3188,7 @@ function renderFriendsOnlineList(data) {
   list.innerHTML = on.length ? on.map(p => { const og = openGameFor(p.id); return `
     <div class="friend-row lobby-profile-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
       <span class="friend-name"><span class="online-dot on"></span>${nameSpanHtml(displayName(p, { own:p.own }))}
-      <small>Online${og ? ' · wartet in einer Lobby' : ''}</small></span>
+      <small>${playerStatusText(p)}</small></span>
       <button class="btn slim" data-fo-dm="${esc(p.id)}">✉ Nachricht${dmBadgeFor(p.id)}</button>
       ${og ? `<button class="btn slim" data-fo-join="${esc(og.tableId)}">🎮 Beitreten</button>` : ''}
       <button class="btn slim" data-fo-invite="${esc(p.id)}">Einladen</button>
@@ -3233,7 +3277,7 @@ let lobbyFriendsData = null;
 function socialFriendRow(p) {
   return `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
     <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span>${nameSpanHtml(displayName(p))}${leagueBadge(p)}
-    <small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
+    <small>${playerStatusText(p)} · ${p.ladderPoints ?? 20} Punkte</small></span>
     ${friendButtons(p, { list:true })}</div>`;
 }
 async function loadLobbyFriends() {
@@ -3446,12 +3490,50 @@ async function achievementsMenu() {
         <div>${esc(a.desc)}</div><small>Belohnung: ${esc(a.reward)} · +${data.achievementXp || 50} EP${a.unlocked?' · ✓ freigeschaltet':''}</small></div></div>`).join('');
   } catch { const el=$('#ach-list'); if(el) el.innerHTML='<div class="err">Erfolge gerade nicht erreichbar.</div>'; }
 }
+// „Schnelles Spiel“ (Dennis, v129): Ein Tipp im Hauptmenü startet
+// sofort eine Bot-Partie mit Zufalls-Einstellungen – Zufalls-Pack
+// (Grunddeck/Schattenpakt/Das Große Ritual), Zufalls-Spielerzahl
+// 3–6, Runden zufällig (Schnell 5 / Schnell 8 / Standard), Zufalls-
+// Schwierigkeit (alle vier Stufen), Ansage-Modus immer Standard,
+// keine Twists. Läuft über den normalen Bot-Spiel-Startweg
+// (Tisch erstellen → starten → Polling), wie bei der Tages-Challenge.
+async function quickPlay() {
+  try {
+    const ident = gameIdentity();
+    const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+    const mode = pick(['basis', 'jubilaeum', 'dennis']);
+    const playerCount = 3 + Math.floor(Math.random() * 4); // 3–6
+    const rounds = pick([5, 8, 0]); // 0 = Standard-Rundenzahl
+    const difficulty = pick(['lehrling', 'schatten', 'bannkreis', 'erzmagier']);
+    const opts = getOptions();
+    const d = await post('/api/tables', {
+      name: ident.name, profile: ident.profile, playerCount, rounds, mode, bidMode: 'offen',
+      plusMinus: localStorage.getItem('wiz-plusminus') !== '0',
+      difficulty, tempo: opts.tempo, announce: opts.announce });
+    // Wie bei jedem anderen Einstieg (Tutorial/Tages-Challenge/Setup):
+    // Die globalen Tisch-Variablen MÜSSEN aus der Antwort gesetzt und
+    // der Poll-Zustand zurückgesetzt werden, bevor startPolling()
+    // läuft – sonst pollt der Client den alten (oder gar keinen)
+    // Tisch und die eben gestartete Partie erscheint nie (Bug v129:
+    // quickPlay setzte tableId/token nicht, die Partie lief
+    // serverseitig unsichtbar weiter).
+    tableId = d.tableId; token = d.token;
+    state = null; lastVersion = -1; eventsReady = false; shownEvents.clear();
+    saveSeat(tableId, token);
+    pushBackGuard('/?t=' + tableId);
+    await post(`/api/tables/${tableId}/action`, { token, type: 'start' });
+    startPolling();
+  } catch (e) { showErr(e); }
+}
+
 async function dailyMenu() {
   const prof = getProfile();
   menuShell('📅 Tägliche Herausforderung', `
-    <p>Jeden Tag eine andere Herausforderung für alle: Paket, Spielerzahl, Runden und Bot-Stärke wechseln täglich – von Lehrling über Aufsteiger-Bots bis zu Bannkreis-Meister und Erzmagier –, manchmal kommt ein Twist dazu. Die Kartenverteilung ist für alle gleich (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung). Es gibt jeden Tag genau eine neue Herausforderung – die vom Vortag verfällt, Nachholen geht nicht.</p>
+    <p>Jeden Tag eine andere Herausforderung für alle: Paket, Spielerzahl, Runden und Bot-Stärke wechseln täglich – von Lehrling über Aufsteiger-Bots bis zu Bannkreis-Meister und Erzmagier –, manchmal kommt ein Twist dazu. Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung). Es gibt jeden Tag genau eine neue Herausforderung – die vom Vortag verfällt, Nachholen geht nicht.</p>
     <p class="daily-variant" id="daily-variant">Heutige Challenge: <span class="hint">Lade …</span></p>
     <button class="btn primary" id="daily-start">▶ Tages-Challenge spielen</button>
+    <div id="weekly-box"><div class="hint">Lade Wochen-Challenge …</div></div>
+    <div id="login-box"></div>
     <h3 class="menu-subheading">🏆 Tages-Rangliste</h3><div id="daily-list"><div class="hint">Lade …</div></div>
     <div class="err" id="err"></div>`);
   enterScreen('daily');
@@ -3469,6 +3551,39 @@ async function dailyMenu() {
     const vel=$('#daily-variant');
     if (vel && data.variant)
       vel.innerHTML = `Heute: <b>${esc(data.variant.title)}</b> – ${esc(data.variant.description)}`;
+    // Wochen-Challenge (v129): Diese Woche zu holen + eigener
+    // Fortschritt + Wochen-Rangliste der laufenden Woche.
+    const wbox = $('#weekly-box');
+    if (wbox && data.weekly) {
+      const w = data.weekly;
+      wbox.innerHTML = `
+        <h3 class="menu-subheading">🎁 Wochen-Challenge</h3>
+        <p class="weekly-reward-line"><img class="weekly-back-preview" src="${cardBackImg(w.reward.back)}" alt=""><span>Diese Woche zu holen: <b>${esc(w.reward.backLabel)}</b> (Kartenrücken) + Titel <b>„${esc(w.reward.title)}“</b> – schaffst du alle 7 Tages-Challenges dieser Woche (Freitag bis Donnerstag), gehört beides dir, für immer.</span></p>
+        <p>${w.unlocked ? '✅ Diese Woche schon geschafft – Belohnung ist in deinem Profil!' : `Du hast <b>${w.daysDone} von 7</b> Tagen dieser Woche geschafft.`}</p>
+        <div id="weekly-list">${w.list.length ? `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Tage</th></tr>
+          ${w.list.map((r,i)=>`<tr class="${r.id===prof.id?'own-row':''}"><td>${i+1}</td>
+          <td class="ranking-player">${avatarHtml(r.avatar,r.color,'small',r.avatarImg)}<span>${esc(displayName(r, { own:r.id===prof.id }))}${leagueBadge(r)}</span></td>
+          <td><b>${r.points}</b></td><td>${r.days} / 7</td></tr>`).join('')}</table>`
+          : '<div class="hint">Diese Woche noch keine Punkte. Die Wochen-Rangliste startet jeden Freitag neu.</div>'}</div>`;
+    }
+    // Login-Challenge (v129): kompakter Block unter der Wochen-
+    // Challenge. Gäste sehen nur den Profil-Hinweis (gezählt wird
+    // ausschließlich mit Profil über den täglichen Login).
+    const lbox = $('#login-box');
+    if (lbox) {
+      if (!hasProfile()) {
+        lbox.innerHTML = `
+        <h3 class="menu-subheading">🔑 Login-Challenge</h3>
+        <p class="hint">Die Login-Challenge braucht ein Profil – als Gast zählen deine Login-Tage nicht. Belohnung: Titel „Treuer Schatten“ für 3 Tage in Folge.</p>`;
+      } else if (data.loginChallenge) {
+        const lc = data.loginChallenge;
+        lbox.innerHTML = `
+        <h3 class="menu-subheading">🔑 Login-Challenge</h3>
+        <p>${lc.done
+          ? 'Geschafft ✓ – der Titel „Treuer Schatten“ ist in deinem Profil freigeschaltet!'
+          : `Fortschritt: <b>${lc.daysDone} von 3 Tagen</b> in Folge eingeloggt. Belohnung: Titel <b>„Treuer Schatten“</b> – ein ausgelassener Tag setzt die Serie zurück.`}</p>`;
+      }
+    }
     const el=$('#daily-list'); if(!el) return;
     el.innerHTML = data.list.length ? `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Versuche</th></tr>
       ${data.list.map((r,i)=>`<tr class="${r.id===prof.id?'own-row':''}"><td>${i+1}</td>
@@ -3502,7 +3617,7 @@ async function friendsMenu() {
   enterScreen('friends'); heartbeat();
   const row = p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
     <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span>${nameSpanHtml(displayName(p))}${leagueBadge(p)}
-    <small>${p.online ? 'Online' : 'Offline'} · ${p.ladderPoints ?? 20} Punkte</small></span>
+    <small>${playerStatusText(p)} · ${p.ladderPoints ?? 20} Punkte</small></span>
     ${friendButtons(p, { list:true })}</div>`;
   const load = async () => {
     try {
@@ -3709,23 +3824,23 @@ async function checkUnlockNews() {
 }
 // ---------- Update-Infos (Dennis) ----------
 // Nach jedem Update zeigt das Hauptmenü, was sich geändert hat –
-// kurz und knackig in Spielersprache, ohne Technik-Jargon, als
-// TAGES-ZUSAMMENFASSUNG: Alle Versionen eines Tages (Kalendertag
-// Europe/Berlin) werden zu einem Eintrag „Neues vom <Datum>“
-// zusammengeführt, und gezeigt wird immer nur der JÜNGSTE Tag mit
-// Updates – dieser Eintrag bleibt stehen, bis ein Update an einem
-// anderen Tag erscheint. Die Stichpunkte stehen in UPDATE_NOTES;
-// künftige Builds tragen ihre Punkte NUR dort ein (eine Stelle, pro
-// Version ein Eintrag mit Veröffentlichungs-Datum). Automatisches
-// Aufpoppen beim ersten Start gibt es NUR, wenn der jüngste
-// Update-Tag der HEUTIGE Tag ist und seine neueste Version noch
-// ungesehen ist; bei älteren Neuigkeiten ploppt nichts auf – dann
-// weist nur der rote Punkt am Update-Symbol in der Kopfleiste
-// darauf hin, und die Infos lassen sich dort jederzeit nachlesen.
-// Der Gesehen-Stand (localStorage „wiz-news-seen“) wird erst beim
-// Wegklicken gespeichert. Die eigene Version kommt aus der
-// Asset-Version der Seite (app.js?v=…) – dieselbe Versionsführung
-// wie SW-Cache und Cache-Busting, keine zweite Versions-Wahrheit.
+// kurz und knackig in Spielersprache, ohne Technik-Jargon. Gezeigt
+// wird immer nur der Eintrag der NEUESTEN Version („Neues vom
+// <Datum>“) – ältere Einträge tauchen in der Anzeige NICHT auf,
+// auch keine vom selben Tag (Dennis, 31.12.2026: keine
+// Tages-Zusammenführung mehr). Die Stichpunkte stehen in
+// UPDATE_NOTES; künftige Builds tragen ihre Punkte NUR dort ein
+// (eine Stelle, pro Version ein Eintrag mit Veröffentlichungs-
+// Datum). Automatisches Aufpoppen beim ersten Start gibt es NUR,
+// wenn der neueste Eintrag von HEUTE ist (Kalendertag
+// Europe/Berlin) und seine Version noch ungesehen ist; bei älteren
+// Neuigkeiten ploppt nichts auf – dann weist nur der rote Punkt am
+// Update-Symbol in der Kopfleiste darauf hin, und die Infos lassen
+// sich dort jederzeit nachlesen. Der Gesehen-Stand (localStorage
+// „wiz-news-seen“) wird erst beim Wegklicken gespeichert. Die
+// eigene Version kommt aus der Asset-Version der Seite (app.js?v=…)
+// – dieselbe Versionsführung wie SW-Cache und Cache-Busting, keine
+// zweite Versions-Wahrheit.
 const UPDATE_NOTES = {
   121: { date: '2026-12-31', items: [
     'Tisch bei 6 Spielern komplett neu angeordnet: alle Namen gut lesbar, jede Karte klar an ihrem Platz',
@@ -3746,27 +3861,28 @@ const UPDATE_NOTES = {
   127: { date: '2026-12-31', items: [
     'Fehler bei Sonderkarte Bannkreis wurde behoben',
   ] },
+  129: { date: '2026-12-31', title: 'Neujahrs-Update 1.1', items: [
+    'Neu: „Schnelles Spiel“ im Hauptmenü – ein Tipp und die Partie startet mit zufälligen Einstellungen.',
+    'Neu: Wochen-Challenge – schaffst du alle 7 Tages-Challenges einer Woche, schaltest du einen exklusiven Kartenrücken und einen Titel frei. Was diese Woche zu holen ist, steht bei der Tages-Challenge – dazu gibt es eine Wochen-Rangliste.',
+    'Rangliste neu sortiert: alle Spieler mit Punkten und Liga-Symbol in einer Liste. Die Bot-Statistiken findest du jetzt in deinem Profil.',
+    'Neu: Bei Freunden und allen Spielern steht jetzt kurz dabei: „Spiel offen“, „Online“ oder „Im Spiel“.',
+    'Wer eine laufende Partie verlässt, wird durch einen Bot ersetzt – die Partie läuft für die anderen weiter.',
+    'Bluttrinker wirkt jetzt nur, wenn der Stich-Gewinner schon einen Stich hat.',
+    'Fehler behoben: Ausgelöschte Sonderkarten zeigen keine Wirkung mehr.',
+  ] },
 };
-// Reine Logik (testbar): Versionen nach Kalendertag gruppieren –
-// neuester Tag zuerst, innerhalb des Tages neueste Version zuerst,
-// Stichpunkte in dieser Reihenfolge zusammengeführt. Nur Versionen
-// bis zur eigenen Version zählen. (`notes` nur für Tests.)
-function updateDayGroups(currentVersion, notes) {
+// Reine Logik (testbar): Gezeigt wird NUR der Eintrag der neuesten
+// Version (bis zur eigenen Version) – keine Zusammenführung, auch
+// nicht von Versionen desselben Tages; ältere Einträge erscheinen
+// in der Anzeige nicht. (`notes` nur für Tests.)
+function latestUpdateEntry(currentVersion, notes) {
   const src = notes || UPDATE_NOTES;
-  const byDate = new Map();
-  for (const v of Object.keys(src).map(Number).filter(v => v <= currentVersion).sort((a, b) => b - a)) {
-    const entry = src[v];
-    if (!entry || !entry.date || !Array.isArray(entry.items)) continue;
-    if (!byDate.has(entry.date)) byDate.set(entry.date, { date: entry.date, versions: [], items: [] });
-    const g = byDate.get(entry.date);
-    g.versions.push(v);
-    g.items.push(...entry.items);
-  }
-  return [...byDate.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-}
-// Gezeigt wird immer nur der jüngste Tag mit Updates.
-function latestUpdateDay(currentVersion, notes) {
-  return updateDayGroups(currentVersion, notes)[0] || null;
+  const versions = Object.keys(src).map(Number)
+    .filter(v => v <= currentVersion && src[v] && src[v].date && Array.isArray(src[v].items))
+    .sort((a, b) => b - a);
+  if (!versions.length) return null;
+  const entry = src[versions[0]];
+  return { version: versions[0], date: entry.date, title: entry.title || null, items: entry.items.slice() };
 }
 // Datumsschlüssel '2026-12-31' → '31.12.2026' (reine Zeichenarbeit,
 // keine Zeitzonen-Fallen).
@@ -3781,12 +3897,12 @@ function hasUnseenUpdateNews(seenVersion, currentVersion) {
   return Object.keys(UPDATE_NOTES).map(Number)
     .some(v => v > (seenVersion || 0) && v <= currentVersion);
 }
-// Automatisches Aufpoppen NUR, wenn der jüngste Update-Tag der
-// heutige Tag ist und seine neueste Version noch ungesehen ist.
+// Automatisches Aufpoppen NUR, wenn der neueste Eintrag von heute
+// ist und seine Version noch ungesehen ist.
 function shouldAutoShowUpdateNews(seenVersion, currentVersion, todayKey, notes) {
-  const day = latestUpdateDay(currentVersion, notes);
-  if (!day || day.date !== todayKey) return false;
-  return day.versions[0] > (seenVersion || 0);
+  const entry = latestUpdateEntry(currentVersion, notes);
+  if (!entry || entry.date !== todayKey) return false;
+  return entry.version > (seenVersion || 0);
 }
 function updateNewsSeenVersion() {
   try { return parseInt(localStorage.getItem('wiz-news-seen'), 10) || 0; } catch { return 0; }
@@ -3826,30 +3942,31 @@ function maybeShowUpdateNews() {
       return;
     }
     updateNewsState = 'shown';
-    showUpdateNewsOverlay(latestUpdateDay(APP_BUILD));
+    showUpdateNewsOverlay(latestUpdateEntry(APP_BUILD));
   };
   setTimeout(attempt, 400); // dem Freischalt-Check einen Moment Vorsprung geben
 }
 // Manuelles Öffnen über das Update-Symbol in der Kopfleiste: zeigt
-// jederzeit dieselbe Ansicht (Tages-Zusammenfassung des jüngsten
-// Update-Tages) – auch wenn die Updates nicht von heute sind.
+// jederzeit dieselbe Ansicht (nur der Eintrag der neuesten
+// Version) – auch wenn das Update nicht von heute ist.
 // Öffnen zählt als gesehen wie das Wegklicken des Overlays.
 function openUpdateNews() {
   const el = $('#news-overlay');
   if (el && !el.classList.contains('hidden')) return; // schon offen
-  const day = latestUpdateDay(APP_BUILD);
-  if (!day) return;
+  const entry = latestUpdateEntry(APP_BUILD);
+  if (!entry) return;
   updateNewsState = 'shown';
-  showUpdateNewsOverlay(day);
+  showUpdateNewsOverlay(entry);
 }
-function showUpdateNewsOverlay(day) {
-  if (!day) return;
+function showUpdateNewsOverlay(entry) {
+  if (!entry) return;
   let el = $('#news-overlay');
   if (!el) { el = document.createElement('div'); el.id = 'news-overlay'; document.body.appendChild(el); }
   el.innerHTML = `<div class="news-card"><div class="news-title">SHADOWTRICK Alpha</div>`
-    + `<div class="news-date">Neues vom ${esc(formatUpdateDate(day.date))}</div>`
+    + `<div class="news-date">Neues vom ${esc(formatUpdateDate(entry.date))}</div>`
+    + (entry.title ? `<div class="news-edition">${esc(entry.title)}</div>` : '')
     + `<ul class="news-list">`
-    + day.items.map(t => `<li>${esc(t)}</li>`).join('') + `</ul>`
+    + entry.items.map(t => `<li>${esc(t)}</li>`).join('') + `</ul>`
     + `<button type="button" class="btn news-close">Alles klar</button></div>`;
   el.classList.remove('hidden');
   el.querySelector('.news-close').onclick = hideUpdateNewsOverlay;
@@ -3935,8 +4052,9 @@ function mainMenu() {
         <button type="button" class="rejoin-x" id="rejoin-leave" title="Dieses Spiel verlassen" aria-label="Dieses Spiel verlassen">✕</button>
       </div>
       <div class="hint hidden" id="rejoin-hint"></div>
-      <button class="btn main-btn primary portal-play" id="menu-play"><span class="portal-play-label">▶ Spiel erstellen</span></button>
-      <button class="btn main-btn primary portal-play" id="menu-join"><span class="portal-play-label">${ICONS.key} Spiel beitreten</span></button>
+      <button class="btn main-btn primary portal-play menu-trio" id="menu-quick"><span class="portal-play-label">⚡ Schnelles Spiel</span></button>
+      <button class="btn main-btn primary portal-play menu-trio" id="menu-play"><span class="portal-play-label">▶ Spiel erstellen</span></button>
+      <button class="btn main-btn primary portal-play menu-trio" id="menu-join"><span class="portal-play-label">${ICONS.key} Spiel beitreten</span></button>
       <div class="menu-grid">
         <button class="btn main-btn" id="menu-profile">${ICONS.person} Profil</button>
         <button class="btn main-btn" id="menu-options">${ICONS.gear} Optionen</button>
@@ -3953,6 +4071,7 @@ function mainMenu() {
       <div class="err" id="err"></div>
       </div>
     </div>`;
+  $('#menu-quick').onclick = e => portalBurn(e.currentTarget, () => quickPlay());
   $('#menu-play').onclick = e => portalToSetup(e.currentTarget);
   $('#menu-join').onclick = e => portalToJoin(e.currentTarget);
   $('#menu-news').onclick = openUpdateNews;
@@ -4015,7 +4134,7 @@ async function loadProfileStats(prof) {
     const data = await api('/api/ranking?profileId=' + encodeURIComponent(prof.id));
     serverProfile = data.profile || null;
     if (serverProfile && serverProfile.snapshot) saveProgressBackup(serverProfile.snapshot);
-    for (const [key] of RANKING_TABS) {
+    for (const [key] of PROFILE_CAT_TABS) {
       const list = (data.lists && data.lists[key]) || [];
       const idx = list.findIndex(r => r.id === prof.id);
       cats[key] = idx >= 0 ? { ...list[idx], place: idx + 1 } : null;
@@ -4063,11 +4182,12 @@ async function loadProfileStats(prof) {
       ${stat(tot.bestStreak || '–', 'Beste Siegesserie')}
       ${stat(tot.bestPlace ? '#' + tot.bestPlace : '–', 'Bester Ranglistenplatz')}
     </div>
-    <table class="scores profile-cat-table"><tr><th>Wertung</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Platz</th></tr>
-    ${RANKING_TABS.map(([key,label]) => { const c = cats[key];
+    <table class="scores profile-cat-table"><tr><th>Wertung</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Quote</th><th>Platz</th></tr>
+    ${PROFILE_CAT_TABS.map(([key,label]) => { const c = cats[key];
       const points = key === 'ladder' ? ladder.points : (c ? c.points : 0);
       const catLabel = key === 'ladder' ? '⚔️ Online gegen Spieler' : label;
-      return `<tr><td>${catLabel}</td><td><b>${points}</b></td><td>${c ? c.wins : 0}</td><td>${c ? c.games : 0}</td><td>${c ? '#' + c.place : '–'}</td></tr>`; }).join('')}
+      const quote = c && c.games ? Math.round(100 * c.wins / c.games) : 0;
+      return `<tr><td>${catLabel}</td><td><b>${points}</b></td><td>${c ? c.wins : 0}</td><td>${c ? c.games : 0}</td><td>${c ? quote + '%' : '–'}</td><td>${c ? '#' + c.place : '–'}</td></tr>`; }).join('')}
     </table>
     <div class="hint">EP gibt es pro Spiel für Teilnahme, Platzierung und genaue Ansagen, Erfolge geben je 50 EP. Punkte gibt es nur gegen andere Spieler nach Platzierung – alle Ligen und Grenzen stehen im Menü „Rangliste & Liga“ im Reiter „Liga-Stufen“.</div>
     ${tot.games ? '' : '<div class="hint">Noch keine gewerteten Spiele. Gewinne ein Spiel, dann füllt sich deine Statistik!</div>'}`;
@@ -4399,17 +4519,26 @@ function leagueMenuHtml(points) {
 }
 // Reiter des gemeinsamen Menüs „Rangliste & Liga“: Ladder online,
 // Bot-Listen je Schwierigkeit, Tages-Rangliste und Liga-Stufen.
+// Ranglisten-Menü (v129, Dennis): nur noch die Gesamt-Rangliste
+// aller Spieler, die Tages-Rangliste und die Liga-Stufen. Die
+// Bot-Kategorien sind Einzelspieler-Statistik und stehen im Profil
+// (PROFILE_CAT_TABS) – nichts geht verloren.
 const RANKING_TABS = [
+  ['ladder','⚔️ Alle Spieler'],
+  ['daily','📅 Tages-Rangliste'],
+  ['leagues','💎 Liga-Stufen'],
+];
+// Kategorie-Reiter für die Statistik im Profil: Online-Wertung plus
+// die vier Bot-Stufen (früher Reiter im Ranglisten-Menü).
+const PROFILE_CAT_TABS = [
   ['ladder','⚔️ Online gegen Spieler'],
   ['bots-lehrling','🤖 Bots · Lehrling'],
   ['bots-schatten','🤖 Bots · Aufsteiger'],
   ['bots-bannkreis','🤖 Bots · Bannkreis-Meister'],
   ['bots-erzmagier','🤖 Bots · Erzmagier'],
-  ['daily','📅 Tages-Rangliste'],
-  ['leagues','💎 Liga-Stufen'],
 ];
 function rankingHint(tab) {
-  if (tab === 'ladder') return 'Die Punktewertung startet bei 20 Punkten in Bronze 3 und zählt nur gegen andere Spieler: Sieg +6 bis +10, 2. Platz 0 bis +4, Vorletzter 0 bis −4, Letzter −6 bis −10 (je nach Spielerzahl, Gleichstand gemittelt). Ligen aufsteigend: 🥉 Bronze, 🥈 Silber, 🥇 Gold, 💎 Diamant, 🌑 Obsidian – je Liga Staffel 1 (unterste) bis 3 (oberste). Die Stufen sind entzerrt: unten kleine Abstände, nach oben größer (Bronze 10, Silber 15, Gold 20, Diamant 30, Obsidian 40 Punkte je Staffel), unten geht ein Aufstieg also schnell, oben wird es anspruchsvoll. Obsidian 3 gibt es ab 305 Punkten. Alle Stufen und Grenzen stehen im Reiter „💎 Liga-Stufen“. EP und Level stehen hinter dem Namen. Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.';
+  if (tab === 'ladder') return 'Alle Spieler in einer Liste, sortiert nach Liga-Punkten – das kleine Symbol zeigt die Liga-Stufe. Die Punktewertung startet bei 20 Punkten in Bronze 3 und zählt nur gegen andere Spieler: Sieg +6 bis +10, 2. Platz 0 bis +4, Vorletzter 0 bis −4, Letzter −6 bis −10 (je nach Spielerzahl, Gleichstand gemittelt). Ligen aufsteigend: 🥉 Bronze, 🥈 Silber, 🥇 Gold, 💎 Diamant, 🌑 Obsidian – je Liga Staffel 1 (unterste) bis 3 (oberste). Die Stufen sind entzerrt: unten kleine Abstände, nach oben größer (Bronze 10, Silber 15, Gold 20, Diamant 30, Obsidian 40 Punkte je Staffel), unten geht ein Aufstieg also schnell, oben wird es anspruchsvoll. Obsidian 3 gibt es ab 305 Punkten. Alle Stufen und Grenzen stehen im Reiter „💎 Liga-Stufen“. EP und Level stehen hinter dem Namen. Das Tutorial zählt nicht. Deine Bot-Statistiken stehen in deinem Profil.';
   if (tab === 'daily') return 'Jeden Tag gibt es genau eine neue Herausforderung, dasselbe Spiel für alle – dein bestes Ergebnis des Tages zählt. Die Challenge vom Vortag verfällt, Nachholen geht nicht. Als Gast spielst du ohne Wertung. Bots und Gäste stehen nicht in der Liste.';
   if (tab === 'leagues') return 'Deine aktuelle Stufe ist oben an deinem Stand und in der Liste markiert. Aufstieg und Abstieg werden am Spielende in der Punkte-Tabelle angezeigt.';
   return 'Bot-Punkte gibt es für gewonnene Spiele (Platz 1): 100 Basis + 20 je Spieler über 3 + 5 je Runde + Bonus (Lehrling 0, Aufsteiger 50, Bannkreis-Meister 100, Erzmagier 150) + Vorsprung-Bonus bis 50. Bots und Gäste stehen nicht in der Liste, das Tutorial zählt nicht.';
@@ -4477,16 +4606,19 @@ async function rankingMenu(tab) {
     el.innerHTML = '<div class="err">Rangliste gerade nicht erreichbar. Später nochmal versuchen.</div>';
     return;
   }
-  const list = (data.lists && data.lists[tab]) || [];
+  // Gesamt-Rangliste (v129): ALLE Spieler in einer Liste, sortiert
+  // nach Liga-Punkten, Punkte am rechten Zeilenende, dazu ein
+  // kleines Liga-Symbol in der Liga-Farbe des Spielers.
+  const list = (data.lists && data.lists.allPlayers) || [];
   if (!list.length) {
-    el.innerHTML = `<div class="hint">Noch keine gewerteten Spiele in dieser Liste. Gewinne ein Spiel, dann stehst du hier${me.name ? ', ' + esc(displayName(me)) : ''}!</div>`;
+    el.innerHTML = `<div class="hint">Noch keine Spieler in der Rangliste${me.name ? ', ' + esc(displayName(me)) : ''} – erstelle ein Profil, dann stehst du hier!</div>`;
     return;
   }
-  el.innerHTML = `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Siege</th><th>Spiele</th><th>Quote</th></tr>
+  el.innerHTML = `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th style="text-align:right">Punkte</th></tr>
     ${list.map((r,i)=>`<tr class="${r.id===me.id?'own-row':''}">
       <td>${i+1}</td>
-      <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small', r.avatarImg)}<span>${esc(displayName(r, { own:r.id===me.id }))}${leagueBadge(r)}<br><small>${r.xp || 0} EP${tab === 'ladder' ? '' : ' · ' + (r.ladderPoints ?? 20) + ' Punkte'}</small></span></td>
-      <td><b>${r.points}</b></td><td>${r.wins}</td><td>${r.games}</td><td>${r.winRate}%</td></tr>`).join('')}
+      <td class="ranking-player">${avatarHtml(r.avatar, r.color, 'small', r.avatarImg)}<span>${leagueLogo(r.league ? r.league.id : 'bronze', 'small')} ${esc(displayName(r, { own:r.id===me.id }))}${leagueBadge(r)}<br><small>Lv. ${r.level || 1} · ${r.xp || 0} EP</small></span></td>
+      <td style="text-align:right"><b>${r.points}</b></td></tr>`).join('')}
     </table>`;
 }
 function optionsMenu() {
@@ -4597,11 +4729,6 @@ function setupMenu() {
   if (!['lehrling','schatten','bannkreis','erzmagier'].includes(difficulty)) difficulty = 'schatten';
   app.innerHTML = `
     ${bannerHtml(true)}
-    <div class="rejoin-row rejoin-bar hidden" id="rejoin-row">
-      <button class="btn rejoin" id="rejoin">↩ Zurück ins Spiel</button>
-      <button type="button" class="rejoin-x" id="rejoin-leave" title="Dieses Spiel verlassen" aria-label="Dieses Spiel verlassen">✕</button>
-    </div>
-    <div class="hint hidden" id="rejoin-hint"></div>
     <div class="panel menu-panel">
       <h2 class="menu-heading">Spiel einrichten</h2>
       <button class="btn secondary" id="setup-tutorial">🎓 Tutorial spielen</button>
@@ -5053,8 +5180,10 @@ function renderRejoinUi() {
 // auf. Der Such-Startzeitpunkt bleibt über alle Aufrufe hinweg
 // derselbe – Neu-Rendern verlängert die Frist nicht.
 async function checkSavedTable() {
-  const btn = $('#rejoin'), row = $('#rejoin-row');
-  if (!btn || !row) return;
+  // Läuft auch in der Einrichten-Ansicht (v129): Dort gibt es keinen
+  // Wiedereinstieg-Eintrag mehr, aber die Suche muss trotzdem laufen –
+  // der Setup-Hook (savedTableHook) verdrahtet darüber den
+  // „Änderungen übernehmen“-Weg für eine bestehende eigene Lobby.
   if (tableGoneHint || rejoinNotice || rejoinSearch) { renderRejoinUi(); return; }
   if (!savedSeats().length) return;
   // „Bekannt vorhanden“: Der Tisch wurde in dieser Sitzung schon
@@ -5074,11 +5203,15 @@ async function checkSavedTable() {
 // Ansicht informieren, Button + Verlassen-✕ verdrahten, Zeile zeigen.
 function offerRejoin(cand, s) {
   const btn = $('#rejoin'), row = $('#rejoin-row'), hint = $('#rejoin-hint');
-  if (!btn || !row) return; // Ansicht inzwischen verlassen – Fund bleibt in rejoinSearch liegen
   noteSessionTable(cand.tableId, s); // Fund = „bekannt vorhanden“ für diese Sitzung
   saveSeat(cand.tableId, cand.token);
   rejoinCand = cand;
+  // Setup-Hook VOR der Anzeige-Prüfung (v129): In der Einrichten-
+  // Ansicht gibt es den Wiedereinstieg-Eintrag nicht mehr, aber der
+  // Hook muss trotzdem feuern – er verdrahtet dort den
+  // „Änderungen übernehmen“-Weg für eine bestehende eigene Lobby.
   if (savedTableHook) { try { savedTableHook(s, cand); } catch {} }
+  if (!btn || !row) return; // keine Anzeige-Elemente (z. B. Einrichten-Ansicht) – Fund bleibt in rejoinSearch liegen
   wireRejoinButton(cand, s);
   row.classList.remove('hidden');
   if (hint) hint.classList.add('hidden');
@@ -5556,12 +5689,17 @@ async function act(body) {
 }
 // Spiel verlassen: Der Platz wird auch beim Server freigegeben
 // (Lobby: Platz frei + Führungs-Nachfolge; laufendes Spiel: Bot
-// übernimmt) – nicht nur lokal vergessen. Nur ein bewusstes Beenden
-// löst das aus; App schließen/Handy sperren behält den Platz (24 h).
+// übernimmt den Platz, der Aussteiger ist endgültig raus – kein
+// Wiedereinstieg nach bewusstem Verlassen) – nicht nur lokal
+// vergessen. Nur ein bewusstes Beenden löst das aus; App
+// schließen/Handy sperren oder Verbindungsverlust behält den
+// Platz (Wiedereinstieg über „Zurück ins Spiel“ bleibt dafür).
 function leaveGame(ask = true) {
-  const go = () => {
+  const go = async () => {
     const lt = tableId, lk = token;
-    if (lt && lk) post(`/api/tables/${lt}/action`, { token: lk, type: 'leave', profileId: myProfileId() }).catch(() => {});
+    if (lt && lk) {
+      try { await post(`/api/tables/${lt}/action`, { token: lk, type: 'leave', profileId: myProfileId() }); } catch {}
+    }
     clearInterval(pollTimer); pollTimer = null;
     clearSeat(tableId);
     tableId = null; token = null; state = null; lastVersion = -1; eventsReady = false;
@@ -5574,7 +5712,7 @@ function leaveGame(ask = true) {
   if (!ask) return go();
   quitDialogAt = Date.now();
   modal(`<h3>Spiel wirklich beenden?</h3>
-    <p>Du verlässt das Spiel.</p>
+    <p>Du verlässt das Spiel. Läuft die Partie noch, übernimmt ein Bot deinen Platz – über „Zurück ins Spiel“ im Hauptmenü kannst du wieder einsteigen.</p>
     <button class="btn danger" id="quit-yes">Spiel beenden</button>
     <button class="btn secondary" onclick="closeModal()">Weiter spielen</button>`);
   $('#quit-yes').onclick = go;
@@ -5614,18 +5752,19 @@ function bindShare() {
     else { await navigator.clipboard.writeText(inviteLink()); nat.textContent = 'Link kopiert!'; }
   };
 }
-function dots(p) {
-  if (p.bid === null) {
-    // Ansage geheim/verdeckt: keine Punkte-Anzeige. Im Schweigegelübde
-    // bleiben auch fremde Stichzahlen geheim (Dennis) – der Server
-    // liefert sie für Mitspieler gar nicht erst aus (tricks: null),
-    // die eigene Stichzahl läuft über den normalen Zweig unten.
+function trickFraction(p) {
+  if (!p || p.bid === null || p.bid === undefined || p.tricks === null || p.tricks === undefined) {
+    // Noch keine Ansage (oder Ansage/Stichzahl geheim): keine Anzeige.
+    // Im Schweigegelübde bleiben auch fremde Stichzahlen geheim
+    // (Dennis) – der Server liefert sie für Mitspieler gar nicht erst
+    // aus (tricks: null), die eigene Stichzahl läuft normal unten.
     return '';
   }
-  let h = '';
-  for (let i = 0; i < p.bid; i++) h += `<span class="dot ${i < p.tricks ? 'made' : ''}"></span>`;
-  for (let i = p.bid; i < p.tricks; i++) h += `<span class="dot over"></span>`;
-  return `<span class="dots">${h}</span>`;
+  // Kompakte Bruch-Anzeige statt Punkte-Reihe (Dennis): gemachte /
+  // angesagte Stiche, z. B. „0/2“. Gelb, solange die Ansage noch
+  // nicht voll ist; Grün bei genau voller Ansage; Rot bei zu vielen.
+  const cls = p.tricks < p.bid ? 'under' : p.tricks === p.bid ? 'exact' : 'over';
+  return `<span class="trick-fraction ${cls}" title="Stiche: ${p.tricks} von ${p.bid} angesagt">${p.tricks}/${p.bid}</span>`;
 }
 function isLeaderSeat(seat) {
   // Ausspieler des aktuellen Stichs; in Trumpfwahl/Ansage ist das zugleich
@@ -5661,7 +5800,7 @@ function badge(p) {
     <div class="bname ${badgeNameClass(displayName(p))}"><span class="bname-text" title="${esc(displayName(p))}">${softHyphenHtml(displayName(p))}</span></div>
     <div class="bbid"><span class="bbid-text">${p.bid!==null ? 'Ansage '+p.bid
       : p.bidDone ? (state.bidMode==='geheim' ? 'Ansage geheim' : 'Ansage ✓')
-      : 'Ansage –'}</span>${dots(p)}${identityChip}<span class="bscore" title="Punkte">${p.score} Pkt</span></div>
+      : 'Ansage –'}</span>${trickFraction(p)}${identityChip}<span class="bscore" title="Punkte">${p.score} Pkt</span></div>
     <div class="bchips">${chips}</div>
     ${latestEmote ? `<div class="emote-bubble">${latestEmote.icon} ${esc(latestEmote.text)}</div>` : ''}
   </div>`;
@@ -5741,7 +5880,7 @@ function showTutorialTip() {
 const SPECIAL_TUT_INFO = {
   drache: 'Die stärkste Karte im Spiel: Der Weltenfresser schlägt Magier und alles andere. Seine einzige Schwachstelle ist das Irrlicht – liegt es im selben Stich, gewinnt ausgerechnet das Irrlicht.',
   fee: 'Die schwächste Karte im Spiel, noch unter dem Gaukler: Das Irrlicht verliert gegen alles – außer gegen den Weltenfresser. Treffen beide aufeinander, gewinnt das Irrlicht den Stich.',
-  bombe: 'Der Riss reißt den Stich ins Nichts: Niemand bekommt ihn gutgeschrieben. Ausspielen darf danach der Spieler, der den Stich ohne den Riss gewonnen hätte. Im Stich mit dem Riss gelten keine Sonderkarten-Effekte – auch kein Weitergeben durch den Klingentänzer.',
+  bombe: 'Der Riss reißt den Stich ins Nichts: Niemand bekommt ihn gutgeschrieben. Ausspielen darf danach der Spieler, der den Stich ohne den Riss gewonnen hätte. Im Stich mit dem Riss gelten keine Sonderkarten-Effekte.',
   werwolf: 'Die Mondbestie wirkt, bevor angesagt wird: Ihr Besitzer tauscht sie gegen die aufgedeckte Trumpfkarte ein und nimmt sie auf die Hand. Dafür bestimmt er die Trumpffarbe dieser Runde – „kein Trumpf“ geht auch.',
   jongleur: 'Der Klingentänzer ist eine Zahlenkarte mit gebrochenem Wert: 7½ schlägt die 7 und verliert gegen die 8. Beim Ausspielen wird seine Farbe ausgerufen. Nach diesem Stich gibt jeder Spieler eine Karte verdeckt an den linken Nachbarn weiter.',
   wolke: 'Der Sturmwirbel ist eine gebrochene Zahlenkarte: 9½ in der Farbe, die beim Ausspielen ausgerufen wird. Wer diesen Stich gewinnt, muss danach seine Ansage um 1 verschieben – rauf oder runter entscheidet der Gewinner selbst.',
@@ -5752,7 +5891,7 @@ const SPECIAL_TUT_INFO = {
   nebel: 'Der Stich bleibt im Nebel liegen – vorerst bekommt ihn niemand. Wer den nächsten Stich gewinnt, nimmt den Nebel-Stich gleich mit. Endet die Runde vorher, verfällt er.',
   dieb: 'Der Dieb zählt als 7 in Trumpf. Jetzt tauscht sein Spieler verdeckt eine eigene Karte gegen eine Karte eines Mitspielers: Er wählt, wen er bestiehlt und was er abgibt – was er bekommt, bleibt Zufall. Die anderen sehen nur, dass getauscht wird.',
   fluchweberin: 'Die Fluchweberin verflucht ihren Stich: Die niedrigste Zahlenkarte gewinnt ihn. Klingentänzer, Sturmwirbel, Bannkreis, Dieb und Bluttrinker zählen dabei mit ihrem Wert als Zahlenkarten. Magier und Weltenfresser lässt der Fluch kalt – sie gewinnen wie immer. Liegt gar keine Zahlenkarte im Stich, kassiert die Fluchweberin selbst.',
-  bluttrinker: 'Der Bluttrinker zählt als 8 in Trumpf – ohne Trumpf als 8 in der aufgespielten Farbe. Gewinnt jemand anderes den Stich, saugt er ihm einen Stich ab und bekommt ihn selbst gutgeschrieben.',
+  bluttrinker: 'Der Bluttrinker zählt als 8 in Trumpf – ohne Trumpf als 8 in der aufgespielten Farbe. Gewinnt jemand anderes den Stich, saugt er ihm einen Stich ab und bekommt ihn selbst gutgeschrieben – aber nur, wenn der Gewinner schon einen Stich hat. Ist der gewonnene Stich sein erster, passiert nichts.',
 };
 function specialInfoText(p) {
   let text = SPECIAL_TUT_INFO[p.special] || '';
@@ -5881,7 +6020,7 @@ async function loadLobbyInviteFriends() {
     box.innerHTML = friends.length ? friends.map(p => `
       <div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
         <span class="friend-name"><span class="online-dot ${p.online?'on':''}"></span><b>${esc(displayName(p))}</b>
-        <br><small>${p.online ? 'Online' : 'Offline'}</small></span>
+        <br><small>${playerStatusText(p)}</small></span>
         <button class="btn slim" data-lobby2-invite="${esc(p.id)}">Einladen</button>
       </div>`).join('')
       : '<div class="hint">Noch keine Freunde – im Sozialmenü kannst du Freundschaftsanfragen schicken.</div>';
@@ -6274,13 +6413,18 @@ function scoreTable() {
         + (a.ladder.leagueChange < 0 ? ` · ⬇️ Liga-Abstieg: ${a.ladder.leagueAfter}` : '')).join(' · ')}</div>` : '';
   const dailyAward = state.phase === 'gameEnd' && state.dailyAward
     ? `<div class="hint">📅 Tages-Challenge: ${state.dailyAward.awards.map(a=>`${esc(displayName(state.players[a.seat]))} ${a.score} Punkte (bestes Ergebnis ${a.best})`).join(', ')}</div>` : '';
+  // Wochen-Challenge geschafft (v129): Hat ein Award die Wochen-
+  // Belohnung freigeschaltet, steht das als eigene Zeile dabei.
+  const weeklyAward = state.phase === 'gameEnd' && state.dailyAward
+    ? state.dailyAward.awards.filter(a => a.weeklyUnlock).map(a =>
+        `<div class="hint">🎁 Wochen-Challenge geschafft! Neuer Kartenrücken „${esc(a.weeklyUnlock.backLabel)}“ + Titel „${esc(a.weeklyUnlock.title)}“ freigeschaltet.</div>`).join('') : '';
   const achAward = state.phase === 'gameEnd' && state.achievementAward && state.achievementAward.length
     ? `<div class="hint award-box">✨ Neuer Erfolg: ${state.achievementAward.map(a=>`${esc(displayName(state.players[a.seat]))}: ${esc((a.unlockedNames || a.unlocked).join(', '))} (+${a.xpGain || 0} EP)`).join(' · ')}</div>` : '';
   const seriesBox = state.series ? `<div class="hint">🏟️ Turnier Spiel ${state.series.current}/${state.series.games}: ${
     Object.entries(state.series.scores||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${esc(state.series.names[k]||k)} ${v}`).join(' · ') || 'noch keine Punkte'
     }${state.series.finished && state.series.winnerName ? `<br><b>Turniersieger: ${esc(state.series.winnerName)} 👑</b>` : ''}</div>` : '';
   const title = state.phase === 'gameEnd' ? 'Spiel vorbei – Punkte' : `Runde ${state.round} fertig – Punkte`;
-  return `<div class="panel score-panel"><h3>${title}</h3>${award}${xpAward}${ladderAward}${dailyAward}${achAward}${seriesBox}
+  return `<div class="panel score-panel"><h3>${title}</h3>${award}${xpAward}${ladderAward}${dailyAward}${weeklyAward}${achAward}${seriesBox}
     <div class="score-scroll"><table class="scores score-table">
     <colgroup><col class="col-player"><col class="col-num"><col class="col-num"><col class="col-num"><col class="col-total"></colgroup>
     <thead><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Runde</th><th>Gesamt</th></tr></thead>

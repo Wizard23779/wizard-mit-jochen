@@ -5,14 +5,32 @@ const path = require('path');
 const E = require('../engine');
 const R = require('../ranking');
 
-// Tages-Seed: gleiche Verteilung bei gleichem Seed
-function dailyHands(seed) {
-  const t = E.createTable({ daily:true, dailyDate:'2026-12-28', seed, profile:{id:'p1',name:'Dennis'} });
-  E.startGame(t);
-  return { hands:t.players.map(p=>[...p.hand]), trump:t.trumpCard, phase:t.phase, rounds:t.totalRounds };
+// Tages-Challenge OHNE Datums-Seed (Dennis, 31.12.2026): Die Variante
+// des Tages ist für alle gleich (deterministisch aus dem Datum, siehe
+// Varianten-Block unten), aber die Kartenfolge ist für jeden Spieler
+// und jeden Versuch zufällig. Daily-Tische werden deshalb – genau wie
+// vom Server (server.js) – OHNE Seed erzeugt.
+{
+  const dv = E.dailyVariant('2026-12-28');
+  const t = E.createTable({ daily:true, dailyDate:'2026-12-28', dailySpec: dv, profile:{id:'p1',name:'Dennis'} });
+  assert.strictEqual(t.seed, null, 'Daily-Tisch hat keinen Seed');
+  assert.strictEqual(t.rngState, null, 'Daily-Tisch hat keinen Seed-Zustand');
+  assert.strictEqual(t.dealRngState, null, 'Daily-Tisch hat keinen Karten-Seed-Zustand');
+  assert.strictEqual(E.tableRng(t), Math.random, 'Daily-Tisch: Tisch-Zufall ist Math.random');
+  assert.strictEqual(E.dealRng(t), Math.random, 'Daily-Tisch: Austeilen ist Math.random (eigene Folge pro Spieler)');
+  // Der Server darf Daily-Tischen keinen Datums-Seed mehr mitgeben.
+  const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(!/seed:\s*b\.daily/.test(serverSrc), 'server.js setzt für Daily-Tische wieder einen Seed');
+  assert.ok(!serverSrc.includes("'shadowtrick-daily-' + dailyDate"), 'server.js baut wieder einen Datums-Seed für Daily-Tische');
+  // Normale Spiele unverändert ohne Seed.
+  const normal = E.createTable({ profile:{id:'p1',name:'Dennis'} });
+  assert.strictEqual(normal.seed, null, 'normales Spiel hat keinen Seed');
+  assert.strictEqual(normal.rngState, null, 'normales Spiel hat keinen Seed-Zustand');
+  assert.strictEqual(normal.dealRngState, null, 'normales Spiel hat keinen Karten-Seed-Zustand');
+  assert.strictEqual(E.tableRng(normal), Math.random, 'normale Spiele bleiben un-geseedet zufällig');
+  assert.strictEqual(E.dealRng(normal), Math.random, 'Austeilen normaler Spiele bleibt un-geseedet zufällig');
+  console.log('OK Tages-Challenge: kein Datums-Seed – Variante datumsdeterministisch, Kartenfolge pro Spieler zufällig');
 }
-assert.deepStrictEqual(dailyHands('shadowtrick-daily-2026-12-28'), dailyHands('shadowtrick-daily-2026-12-28'));
-assert.strictEqual(dailyHands('x').rounds, 8);
 
 // Tages-Challenge-Varianten (Dennis): Rotation nach Datum – gleicher
 // Tag = gleiche Variante für alle, verschiedene Tage = Abwechslung.
@@ -119,6 +137,110 @@ assert.strictEqual(dailyHands('x').rounds, 8);
     assert.ok(lateAward && !lateAward.dailyAward, 'Verfallene Challenge wurde als Tages-Ergebnis gewertet');
     assert.strictEqual(R.dailyStatus(s2,'2026-12-28','p1').score, 70, 'Verfallenes Spiel hat das Tages-Ergebnis verändert');
     console.log('features.test.js Tages-Challenge: eine pro Tag, Vortag verfällt OK');
+  }
+  // Wochen-Challenge (v129): Alle 7 Tages-Challenges einer Woche
+  // (Fr–Do; die Challenge-Woche startet am Freitag) schalten die
+  // Wochen-Belohnung frei (Kartenrücken + Titel, dauerhaft),
+  // Wochen-Punkte = Summe der Tages-Bestwerte, Rotation
+  // deterministisch.
+  {
+    assert.strictEqual(R.berlinWeekKey('2026-12-25'), '2026-12-25', 'Freitag eröffnet die Woche');
+    assert.strictEqual(R.berlinWeekKey('2026-12-31'), '2026-12-25', 'Donnerstag gehört zur selben Freitag-Woche');
+    assert.strictEqual(R.berlinWeekKey('2027-01-01'), '2027-01-01', 'Neuer Freitag = neue Woche');
+    assert.notStrictEqual(R.berlinWeekKey('2026-12-31'), R.berlinWeekKey('2027-01-01'), 'Do 31.12. und Fr 01.01. liegen in verschiedenen Wochen');
+    assert.strictEqual(R.berlinWeekKey('2027-01-07'), '2027-01-01', 'Fr 01.01. und Do 07.01. liegen in derselben Woche');
+    const r0 = R.weeklyRewardFor('2026-12-25'), r1 = R.weeklyRewardFor('2027-01-01'),
+      r2 = R.weeklyRewardFor('2027-01-08'), r3 = R.weeklyRewardFor('2027-01-15');
+    assert.strictEqual(r0.key, 'mondphasen', 'Woche ab Fr 25.12.2026 = Mondphasen (Index 0)');
+    assert.strictEqual(r1.key, 'sternenrunen', 'Woche ab Fr 01.01.2027 = Sternenrunen (Index 1)');
+    assert.strictEqual(r2.key, 'drachenauge', 'Woche ab Fr 08.01.2027 = Drachenauge (Index 2)');
+    assert.ok(r0.key !== r1.key && r1.key !== r2.key && r0.key !== r2.key, 'Rotation: 3 verschiedene Wochen-Belohnungen');
+    assert.strictEqual(r3.key, r0.key, 'Rotation wiederholt sich nach 3 Wochen');
+    const s3 = R.emptyStore();
+    R.upsertProfile(s3, { id:'p1', name:'Dennis' });
+    const days = ['2026-12-25','2026-12-26','2026-12-27','2026-12-28','2026-12-29','2026-12-30','2026-12-31'];
+    let lastAward = null;
+    days.forEach((day, i) => {
+      const td = E.createTable({ daily:true, dailyDate:day, seed:'s', profile:{id:'p1',name:'Dennis'} });
+      E.startGame(td); td.phase='gameEnd'; td.players[0].score = 100 + i * 10;
+      lastAward = R.recordGame(s3, td, day);
+      assert.ok(lastAward && lastAward.dailyAward, 'Tages-Abschluss muss gewertet werden: ' + day);
+      if (i < 6) assert.ok(!lastAward.dailyAward.awards[0].weeklyUnlock, 'Vor Tag 7 keine Wochen-Freischaltung');
+    });
+    const unlock = lastAward.dailyAward.awards[0].weeklyUnlock;
+    assert.ok(unlock, 'Am 7. Tag muss die Wochen-Belohnung freischalten');
+    assert.strictEqual(unlock.key, r0.key, 'Freischaltung = Belohnung dieser Woche');
+    assert.deepStrictEqual(s3.players.p1.weeklyUnlocks, [r0.key], 'weeklyUnlocks im Profil');
+    const weekEntry = s3.weekly['2026-12-25'].p1;
+    assert.strictEqual(Object.keys(weekEntry.days).length, 7, '7 Tage in der Wochen-Wertung');
+    assert.strictEqual(weekEntry.points, 100+110+120+130+140+150+160, 'Wochen-Punkte = Summe der Tages-Bestwerte');
+    // Rücken + Titel sind im Profil verfügbar (dauerhaft).
+    const ach3 = R.achievementsFor(s3, 'p1');
+    assert.ok(ach3.unlockedCardBacks.includes(r0.back), 'Wochen-Rücken freigeschaltet');
+    assert.ok(ach3.unlockedTitles.includes(r0.title), 'Wochen-Titel freigeschaltet');
+    assert.ok(ach3.titles.find(x => x.title === r0.title && x.unlocked), 'Wochen-Titel in der Titel-Liste als freigeschaltet');
+    // Freischaltung erscheint einmalig als „neu“ und lässt sich abhaken.
+    assert.ok(R.newUnlocksFor(s3, 'p1').some(u => u.id === 'weekly:' + r0.key), 'Wochen-Freischaltung als neu gemeldet');
+    R.markUnlocksSeen(s3, 'p1', ['weekly:' + r0.key]);
+    assert.ok(!R.newUnlocksFor(s3, 'p1').some(u => u.id === 'weekly:' + r0.key), 'Wochen-Freischaltung nach Abhaken nicht mehr neu');
+    // Wochen-Status: Struktur + laufende Woche (deterministisch aus
+    // dem heutigen Berlin-Datum abgeleitet).
+    const ws = R.weeklyStatus(s3, 'p1');
+    assert.strictEqual(ws.weekKey, R.berlinWeekKey(R.berlinDateKey()), 'weeklyStatus nutzt die laufende Woche');
+    assert.ok(R.WEEKLY_REWARDS.some(r => r.key === ws.reward.key), 'weeklyStatus liefert eine gültige Belohnung');
+    assert.ok(Array.isArray(ws.list), 'weeklyStatus liefert eine Liste');
+    console.log('features.test.js Wochen-Challenge: 7 Tage → Rücken + Titel, Punkte, Rotation OK');
+  }
+  // Login-Challenge (v129): 3 aufeinanderfolgende Berlin-Tage mit
+  // Profil → Titel „Treuer Schatten" (dauerhaft). Selber Tag zählt
+  // einmal, Lücke setzt auf 1 zurück, Freischaltung exakt bei Tag 3
+  // und nur einmal; Gäste zählen nicht.
+  {
+    const sl = R.emptyStore();
+    R.upsertProfile(sl, { id:'p1', name:'Dennis' });
+    // Gäste / unbekannte Profile: keine Zählung, kein Profil-Eintrag.
+    assert.strictEqual(R.recordLoginChallenge(sl, '', '2026-12-29'), null, 'Gast ohne Profil-ID wird gezählt');
+    assert.strictEqual(R.recordLoginChallenge(sl, 'gibts-nicht', '2026-12-29'), null, 'unbekanntes Profil wird gezählt');
+    assert.strictEqual(R.loginChallengeStatus(sl, '').guest, true, 'Gast-Status ohne Profil');
+    assert.strictEqual(R.loginChallengeStatus(sl, 'p1').daysDone, 0, 'Start bei 0 Tagen');
+    let st = R.recordLoginChallenge(sl, 'p1', '2026-12-29');
+    assert.strictEqual(st.daysDone, 1, 'Tag 1 zählt');
+    assert.strictEqual(st.unlocked, false, 'Tag 1 schaltet noch nichts frei');
+    st = R.recordLoginChallenge(sl, 'p1', '2026-12-29');
+    assert.strictEqual(st.daysDone, 1, 'selber Tag zählt nicht doppelt (idempotent)');
+    assert.strictEqual(st.unlocked, false, 'selber Tag schaltet nichts frei');
+    st = R.recordLoginChallenge(sl, 'p1', '2026-12-30');
+    assert.strictEqual(st.daysDone, 2, 'Folgetag: Serie steigt auf 2');
+    assert.strictEqual(st.done, false, 'Tag 2 noch nicht geschafft');
+    st = R.recordLoginChallenge(sl, 'p1', '2027-01-01'); // 31.12. ausgelassen
+    assert.strictEqual(st.daysDone, 1, 'Lücke setzt die Serie auf 1 zurück');
+    assert.strictEqual(st.done, false, 'nach Lücke nicht geschafft');
+    st = R.recordLoginChallenge(sl, 'p1', '2027-01-02');
+    assert.strictEqual(st.daysDone, 2, 'Serie steigt wieder (Tag 2)');
+    assert.ok(!R.newUnlocksFor(sl, 'p1').some(u => u.id === R.LOGIN_CHALLENGE_UNLOCK_ID), 'vor Tag 3 keine Freischaltung als neu');
+    st = R.recordLoginChallenge(sl, 'p1', '2027-01-03');
+    assert.strictEqual(st.done, true, 'Tag 3: Challenge geschafft');
+    assert.strictEqual(st.daysDone, 3, 'Tag 3: 3 von 3');
+    assert.strictEqual(st.unlocked, true, 'Freischaltung exakt bei Tag 3');
+    st = R.recordLoginChallenge(sl, 'p1', '2027-01-04');
+    assert.strictEqual(st.unlocked, false, 'Freischaltung nur einmal');
+    assert.strictEqual(st.done, true, 'Geschafft bleibt dauerhaft');
+    // Titel ist über denselben Mechanismus wie Wochen-Titel da:
+    // Overlay-Eintrag + Titel-Liste + UNLOCK-Auswahl.
+    assert.ok(R.newUnlocksFor(sl, 'p1').some(u => u.id === R.LOGIN_CHALLENGE_UNLOCK_ID && u.title === 'Treuer Schatten'),
+      'Login-Freischaltung erscheint als neu (Overlay)');
+    const ach = R.achievementsFor(sl, 'p1');
+    assert.ok(ach.unlockedTitles.includes('Treuer Schatten'), 'Titel in unlockedTitles');
+    assert.ok(ach.titles.find(x => x.title === 'Treuer Schatten' && x.unlocked), 'Titel in der Titel-Liste freigeschaltet');
+    R.markUnlocksSeen(sl, 'p1', [R.LOGIN_CHALLENGE_UNLOCK_ID]);
+    assert.ok(!R.newUnlocksFor(sl, 'p1').some(u => u.id === R.LOGIN_CHALLENGE_UNLOCK_ID), 'nach Abhaken nicht mehr neu');
+    // Migrationssicherheit: Altprofil ohne loginChallenge-Feld wird
+    // von ensureStore/ensureProfileProgress sauber normalisiert.
+    const old = R.emptyStore();
+    old.players.p9 = { id:'p9', name:'Alt', categories:{}, achievements:{}, counters:{}, ladder:{ points:20, games:0, wins:0, seconds:0, lasts:0, bestPlace:null } };
+    R.ensureStore(old);
+    assert.deepStrictEqual(old.players.p9.loginChallenge, { streak:0, lastDay:null, done:false }, 'Altprofil bekommt leeren Login-Stand');
+    console.log('features.test.js Login-Challenge: Serie/Lücke/Idempotenz/Freischaltung OK');
   }
   // Freischalt-Overlays: Neue Erfolge sind genau einmal „neu“ – nach
   // dem Als-gesehen-Markieren (serverseitig im Profil) kommen sie

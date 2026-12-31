@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v127'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=127') && swJs.includes('/style.css?v=127'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v129'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=129') && swJs.includes('/style.css?v=129'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -478,6 +478,40 @@ for (const marker of ['.cardback-grid{display:grid;grid-template-columns:repeat(
   '.cardback-btn span{display:block', 'overflow-wrap:anywhere', 'min-width:0;overflow:hidden'])
   assert.ok(css.includes(marker) || appJs.includes(marker), `Kartenrücken-Anzeige-Marker fehlt: ${marker}`);
 console.log('OK Client: Neue Kartenrücken-Motive, alte ersetzt, Label-Anzeige repariert');
+// Wochen-Challenge-Rücken (v129): drei neue Rücken (Mondphasen,
+// Sternenrunen, Drachenauge) mit eigenen IDs/Dateien, in der
+// Client-Liste, im SW-Cache und als echte Bilddateien vorhanden.
+for (const marker of ["'mondphasen','Mondphasen','/cards/rueck-mondphasen.webp'",
+  "'sternenrunen','Sternenrunen','/cards/rueck-sternenrunen.webp'",
+  "'drachenauge','Drachenauge','/cards/rueck-drachenauge.webp'",
+  "'Mondwächter','Sternenläufer','Drachenhüter'"])
+  assert.ok(appJs.includes(marker), `Wochen-Rücken-Marker fehlt: ${marker}`);
+for (const f of ['rueck-mondphasen.webp','rueck-sternenrunen.webp','rueck-drachenauge.webp']) {
+  const st = fs.statSync(path.join(__dirname, '..', 'public', 'cards', f));
+  assert.ok(st.size > 5000, `${f} zu klein: ${st.size}`);
+  assert.ok(swJs.includes('/cards/' + f), `Wochen-Rücken fehlt im SW-Cache: ${f}`);
+}
+console.log('OK Client: Wochen-Challenge-Rücken verdrahtet (Liste, Dateien, SW-Cache)');
+// Hauptmenü v129: Reihenfolge Schnelles Spiel → Spiel erstellen →
+// Spiel beitreten, alle drei mit der flacheren Trio-Klasse im
+// bestehenden Portal-Stil; Quick-Play-Funktion vorhanden.
+{
+  const iQ = appJs.indexOf('id="menu-quick"'), iP = appJs.indexOf('id="menu-play"'), iJ = appJs.indexOf('id="menu-join"');
+  assert.ok(iQ > -1 && iQ < iP && iP < iJ, 'Hauptmenü-Reihenfolge falsch (Schnelles Spiel zuerst)');
+  assert.strictEqual((appJs.match(/portal-play menu-trio/g) || []).length, 3, 'Alle drei Hauptknöpfe brauchen die Trio-Klasse');
+  assert.ok(appJs.includes('async function quickPlay('), 'quickPlay fehlt');
+  assert.ok(appJs.includes("pick(['basis', 'jubilaeum', 'dennis'])"), 'Quick-Play: Zufalls-Pack fehlt');
+  assert.ok(appJs.includes("pick(['lehrling', 'schatten', 'bannkreis', 'erzmagier'])"), 'Quick-Play: Zufalls-Schwierigkeit fehlt');
+  assert.ok(css.includes('.btn.main-btn.primary.menu-trio{padding:12px 14px;font-size:21px}'), 'Trio-CSS (flacher) fehlt');
+  console.log('OK Client: Hauptmenü-Trio mit Schnellem Spiel, flacher, Portal-Stil');
+}
+// Ausgelöschte Sonderkarten (v129): Client unterdrückt Effekt +
+// Sound per destroyedOnEntry, und die Riss-Einsaug-Animation hängt
+// am echten Stich-Ergebnis (reason === 'bombe'), nicht an der
+// bloßen Anwesenheit eines Riss im letzten Stich.
+assert.ok(appJs.includes('function destroyedOnEntry('), 'destroyedOnEntry fehlt');
+assert.ok(appJs.includes("s.lastTrick.reason === 'bombe'"), 'Riss-Einsaug-Animation nicht ans Stich-Ergebnis gebunden');
+console.log('OK Client: Ausgelöschte Sonderkarten ohne Effekt/Sound verdrahtet');
 assert.ok(!appJs.includes('id="menu-scan"'), 'QR-Scanner-Button noch im Hauptmenü');
 console.log('OK Client: Freunde statt QR-Scanner im Hauptmenü');
 
@@ -522,6 +556,45 @@ for (const n of ['Nebelfee Morgana','Mondjäger Tharok','Höllenhund Fenris','Fl
 assert.strictEqual(bctx.cls('Magierjäger Spielername123456789 · Lv. 10'), 'name-xlong',
   'Titel + 20-Zeichen-Name + Level nicht in kleinster Stufe');
 console.log('OK Client: Spielernamen am Tisch vollständig lesbar');
+
+// Stich-Anzeige in den Spieler-Boxen: kompakte Bruch-Zahl
+// gemacht/angesagt statt der Punkte-Reihe (Dennis) – Gelb unter der
+// Ansage, Grün bei genau voller Ansage, Rot bei zu vielen Stichen.
+// Ohne Ansage (bid null) und bei geheimer Stichzahl keine Anzeige.
+{
+  const tf = appJs.match(/function trickFraction[\s\S]*?\n\}/);
+  assert.ok(tf, 'trickFraction in app.js gefunden');
+  const tctx = {};
+  vm.runInNewContext(tf[0] + '; this.frac = trickFraction;', tctx);
+  const under = tctx.frac({ bid: 2, tricks: 0 });
+  assert.ok(under.includes('>0/2<'), 'Bruch-Text drunter fehlt: ' + under);
+  assert.ok(under.includes('trick-fraction under'), 'Farbklasse Gelb (under) fehlt: ' + under);
+  const exact = tctx.frac({ bid: 2, tricks: 2 });
+  assert.ok(exact.includes('>2/2<'), 'Bruch-Text genau fehlt: ' + exact);
+  assert.ok(exact.includes('trick-fraction exact'), 'Farbklasse Grün (exact) fehlt: ' + exact);
+  const over = tctx.frac({ bid: 2, tricks: 3 });
+  assert.ok(over.includes('>3/2<'), 'Bruch-Text drüber fehlt: ' + over);
+  assert.ok(over.includes('trick-fraction over'), 'Farbklasse Rot (over) fehlt: ' + over);
+  assert.strictEqual(tctx.frac({ bid: null, tricks: 0 }), '', 'ohne Ansage keine Bruch-Anzeige');
+  assert.strictEqual(tctx.frac({ bid: 2, tricks: null }), '', 'bei geheimer Stichzahl keine Bruch-Anzeige');
+  assert.ok(appJs.includes('${trickFraction(p)}'), 'Badge nutzt die Bruch-Anzeige nicht');
+  assert.ok(!appJs.includes('function dots(p)'), 'alte Punkte-Reihe (dots) noch im Client');
+  assert.ok(!appJs.includes('class="dots"'), 'alte Punkte-Reihe wird noch gerendert');
+  for (const marker of ['.trick-fraction.under{color:#f2c531}', '.trick-fraction.exact{color:#62d06f}', '.trick-fraction.over{color:#ff6a55}'])
+    assert.ok(css.includes(marker), `Bruch-Farbe fehlt im CSS: ${marker}`);
+  console.log('OK Client: Stich-Bruch-Anzeige 0/2 mit Gelb/Grün/Rot, keine Punkte-Reihe mehr');
+}
+
+// Login-Challenge (v129): kompakter Block im Tages-Challenge-Bereich,
+// Fortschritt + Belohnung, Geschafft-Zeile, Gast-Hinweis, Titel in der
+// UNLOCK_TITLES-Liste (im Profil wählbar).
+for (const marker of ['id="login-box"', 'Login-Challenge', 'von 3 Tagen', 'Treuer Schatten',
+  'Geschafft ✓', 'Die Login-Challenge braucht ein Profil', 'data.loginChallenge'])
+  assert.ok(appJs.includes(marker), `Login-Challenge-Marker fehlt: ${marker}`);
+assert.ok(appJs.includes("'Treuer Schatten'"), 'Login-Titel fehlt in UNLOCK_TITLES');
+assert.ok(serverJs.includes('loginChallenge'), 'Server liefert den Login-Status nicht aus');
+assert.ok(serverJs.includes('recordLoginChallenge'), 'Server verbucht den Tages-Login nicht');
+console.log('OK Client: Login-Challenge-Block + Gast-Hinweis + Titel');
 
 // Kein kurzer Neustart beim Spielstart: kein Auto-Reload bei neuem
 // Service Worker, keine Menü-Reanimation nach dem Intro, veraltete
@@ -1539,17 +1612,21 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
   console.log('OK Client: Tutorial-Einstieg unter „Spiel starten“ (Setup)');
 }
 
-// Wiedereinstieg direkt in der Setup-Ansicht (Dennis-Bug): Wer aus der
-// Lobby per „← Zurück“ ins Setup geht, sieht dort „Zurück ins Spiel“
-// (+ rotes ✕) und landet per „Spiel erstellen“ wieder in seiner
-// wartenden Lobby – keine rote Sackgasse mehr, kein Umweg übers
-// Hauptmenü.
+// Einrichten-Ansicht OHNE Wiedereinstieg-Leiste (Dennis, v129): Die
+// „↩ Zurück ins Spiel“-Leiste steht NUR noch im Hauptmenü – wer ein
+// neues Spiel einrichten will, wird dort nicht mehr von seinem alten
+// Spiel begrüßt. Der Setup-Ablauf selbst bleibt verdrahtet: Die
+// Ansicht prüft weiter das gespeicherte eigene Spiel (checkSavedTable
+// läuft auch ohne Anzeige-Elemente), damit der Hook (savedTableHook)
+// den „Änderungen übernehmen“-Weg für eine bestehende eigene Lobby
+// verdrahten kann, und die Erstellanfrage meldet den Wiedereinstieg-
+// Kontext (rejoinLobby) für die wartende Lobby.
 {
   const setupAt = appJs.indexOf('function setupMenu()');
   const setupEnd = appJs.indexOf('async function checkSavedTable()', setupAt);
   const setupSrc = appJs.slice(setupAt, setupEnd);
   for (const marker of ['id="rejoin-row"', 'id="rejoin"', 'id="rejoin-leave"', 'id="rejoin-hint"'])
-    assert.ok(setupSrc.includes(marker), `Rejoin-Element fehlt im Setup: ${marker}`);
+    assert.ok(!setupSrc.includes(marker), `Rejoin-Element darf im Setup nicht mehr stehen: ${marker}`);
   assert.ok(setupSrc.includes('checkSavedTable();'),
     'Setup-Ansicht prüft das gespeicherte eigene Spiel nicht (checkSavedTable)');
   assert.ok(setupSrc.includes('rejoinLobby: true'),
@@ -1558,30 +1635,26 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
     'Setup behandelt die wartende Lobby (existing) nicht');
   assert.ok(setupSrc.includes('savedSeats().find(c => c.tableId === d.tableId)'),
     'Setup sucht den gespeicherten Platz-Token für die wartende Lobby nicht');
-  console.log('OK Client: Wiedereinstieg „Zurück ins Spiel“ direkt in der Setup-Ansicht');
+  console.log('OK Client: Einrichten-Ansicht ohne Rejoin-Leiste, Lobby-Übernahme weiter verdrahtet');
 }
 
 // „Zurück ins Spiel“ als eigene, frei stehende Leiste ÜBER dem
-// Einstellungs-Panel (Dennis): Im Setup steht die Zeile außerhalb/
-// oberhalb des Panels, im Hauptmenü trägt sie dieselbe Leisten-
-// Klasse (konsistent). Dazu: Start-Countdown-Anzeige in der Lobby.
+// Panel gibt es nur noch im Hauptmenü (v129); im Setup ist sie weg.
+// Dazu: Start-Countdown-Anzeige in der Lobby.
 {
-  const barAt = appJs.indexOf('function setupMenu()');
-  const barEnd = appJs.indexOf('async function checkSavedTable()', barAt);
-  const barSrc = appJs.slice(barAt, barEnd);
-  assert.ok(barSrc.indexOf('id="rejoin-row"') > -1
-    && barSrc.indexOf('id="rejoin-row"') < barSrc.indexOf('class="panel menu-panel"'),
-    'Rejoin-Zeile steht im Setup nicht ÜBER dem Panel');
-  assert.ok(barSrc.includes('rejoin-row rejoin-bar'), 'Rejoin-Zeile im Setup ohne Leisten-Klasse');
-  assert.strictEqual((appJs.match(/rejoin-row rejoin-bar/g) || []).length, 2,
-    'Leisten-Klasse muss in Setup + Hauptmenü auftauchen (konsistent)');
+  const menuAt = appJs.indexOf('function mainMenu()');
+  const menuEnd = appJs.indexOf('function setupMenu()', menuAt);
+  const menuSrc = appJs.slice(menuAt, menuEnd);
+  assert.ok(menuSrc.includes('rejoin-row rejoin-bar'), 'Rejoin-Leiste fehlt im Hauptmenü');
+  assert.strictEqual((appJs.match(/rejoin-row rejoin-bar/g) || []).length, 1,
+    'Leisten-Klasse darf nur noch im Hauptmenü auftauchen');
   const cssBar = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
   assert.ok(cssBar.includes('.rejoin-bar{'), 'Leisten-CSS (.rejoin-bar) fehlt');
   assert.ok(cssBar.includes('.start-countdown{'), 'Countdown-CSS (.start-countdown) fehlt');
   assert.ok(appJs.includes('id="start-countdown"') && appJs.includes('Spiel startet in'),
     'Start-Countdown-Anzeige in der Lobby fehlt');
   assert.ok(appJs.includes('state.startCountdown'), 'Lobby liest den Server-Countdown nicht');
-  console.log('OK Client: „Zurück ins Spiel“ als eigene Leiste über dem Panel + Countdown-Anzeige');
+  console.log('OK Client: „Zurück ins Spiel“-Leiste nur im Hauptmenü + Countdown-Anzeige');
 }
 
 // Stich-Aufpopp-Fix (Dennis): Nach der Riss-Einzieh-Animation
@@ -1920,7 +1993,7 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
     'function dmBadgeFor() { return ""; }',
     grabFn('displayName'), grabFn('softHyphenHtml'), grabFn('nameWordParts'),
     grabFn('nameSyllableParts'), grabFn('nameSpanHtml'), grabFn('friendButtons'),
-    grabFn('friendRequestsHtml'), grabFn('socialFriendRow'),
+    grabFn('friendRequestsHtml'), grabFn('socialFriendRow'), grabFn('playerStatusText'),
     '; this.friendButtons = friendButtons; this.friendRequestsHtml = friendRequestsHtml;',
     'this.socialFriendRow = socialFriendRow; this.nameSpanHtml = nameSpanHtml;'
   ].join('\n'), ctx);
@@ -2156,17 +2229,18 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   console.log('OK Client: Freischalt-Overlays am Spielende + im Hauptmenü, Gesehen-Status serverseitig, exakt einmal');
 }
 {
-  // Update-Infos (Dennis): Tages-Zusammenfassung statt Versions-
-  // Listen – alle Versionen eines Tages werden zu einem Eintrag
-  // „Neues vom <Datum>“ zusammengeführt, gezeigt wird immer nur der
-  // jüngste Tag. Automatisches Aufpoppen NUR bei Updates von heute
+  // Update-Infos (Dennis): Gezeigt wird nur der Eintrag der
+  // NEUESTEN Version („Neues vom <Datum>“) – ältere Einträge
+  // tauchen in der Anzeige nicht auf, auch keine vom selben Tag
+  // (keine Tages-Zusammenführung mehr, Dennis 31.12.2026).
+  // Automatisches Aufpoppen NUR bei Updates von heute
   // (Europe/Berlin) und nur einmal pro Version; ältere Neuigkeiten
   // meldet allein der rote Punkt am neuen Update-Symbol in der
   // Kopfleiste, über das die Infos jederzeit nachlesbar sind
   // (openUpdateNews). Der Gesehen-Stand (wiz-news-seen) wird erst
   // beim Wegklicken gespeichert (hideUpdateNewsOverlay ->
   // markUpdateNewsSeen), nicht beim Zeigen.
-  for (const marker of ['const UPDATE_NOTES', 'function updateDayGroups', 'function latestUpdateDay',
+  for (const marker of ['const UPDATE_NOTES', 'function latestUpdateEntry',
     'function formatUpdateDate', 'function hasUnseenUpdateNews', 'function shouldAutoShowUpdateNews',
     'function maybeShowUpdateNews', 'function showUpdateNewsOverlay', 'function hideUpdateNewsOverlay',
     'function openUpdateNews', 'function refreshNewsDot', 'wiz-news-seen',
@@ -2229,55 +2303,58 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   const store = {};
   const nctx = { localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } } };
   vm.runInNewContext(appJs.slice(blockAt, blockEnd)
-    + '; this.groups = updateDayGroups; this.latest = latestUpdateDay; this.fmt = formatUpdateDate;'
+    + '; this.latest = latestUpdateEntry; this.fmt = formatUpdateDate;'
     + ' this.unseenFlag = hasUnseenUpdateNews; this.auto = shouldAutoShowUpdateNews;'
     + ' this.seen = updateNewsSeenVersion; this.mark = markUpdateNewsSeen;', nctx);
   // (Listen per JSON vergleichen – VM-Kontext hat eigene
   // Array-Prototypen, deepStrictEqual würde daran scheitern.)
-  // Echte Daten: v121–v125 liegen alle am 31.12.2026 – EIN Eintrag,
-  // Versionen neueste zuerst, Stichpunkte in dieser Reihenfolge
-  // zusammengeführt (v125 zuerst, v121 zuletzt).
-  let days = nctx.groups(125);
-  assert.strictEqual(days.length, 1, 'v121–v125 sind ein einziger Tages-Eintrag');
-  assert.strictEqual(days[0].date, '2026-12-31', 'Tages-Eintrag trägt das Datum 2026-12-31');
-  assert.strictEqual(JSON.stringify(days[0].versions), '[125,124,123,122,121]',
-    'Versionen des Tages: neueste zuerst');
-  assert.strictEqual(days[0].items.length, 6, 'Alle Stichpunkte des Tages zusammengeführt');
-  assert.ok(days[0].items[0].includes('Update-Infos jetzt oben in der Leiste'), 'v125-Punkt steht vorn');
-  assert.ok(days[0].items.some(t => t.includes('Neues Sonderkarten-Tutorial')), 'v124-Punkt fehlt');
-  assert.ok(days[0].items.some(t => t.includes('Keine schwarze Leerfläche mehr unter dem Tisch')),
-    'v121-Punkt (Leerfläche) fehlt');
-  // Panel zeigt nur den jüngsten Tag: Auf einem v122-Client sind
-  // nur v121+v122 im (einzigen) Eintrag, v123–v125 tauchen nicht auf.
-  days = nctx.groups(122);
-  assert.strictEqual(days.length, 1, 'v122-Client: ein Tages-Eintrag');
-  assert.strictEqual(JSON.stringify(days[0].versions), '[122,121]', 'v122-Client: nur v121+v122');
-  assert.strictEqual(nctx.latest(125).date, '2026-12-31', 'Jüngster Tag ist der 31.12.2026');
+  // Die alte Tages-Zusammenführung ist weg: Es gibt keine
+  // Gruppierungs-Funktion mehr im Client.
+  assert.ok(!appJs.includes('function updateDayGroups'), 'Alte Tages-Gruppierung muss entfernt sein');
+  assert.ok(!appJs.includes('latestUpdateDay'), 'Alte Jüngster-Tag-Funktion muss entfernt sein');
+  // Echte Daten: Gezeigt wird NUR der Eintrag der neuesten Version.
+  // Auf einem v125-Client ist das der v125-Eintrag selbst – ein
+  // einziger Stichpunkt; die Punkte von v121–v124 tauchen NICHT auf.
+  let entry = nctx.latest(125);
+  assert.strictEqual(entry.version, 125, 'Neueste Version bis 125 ist 125');
+  assert.strictEqual(entry.date, '2026-12-31', 'Eintrag trägt das Datum 2026-12-31');
+  assert.strictEqual(entry.items.length, 1, 'Nur die Stichpunkte der neuesten Version werden gezeigt');
+  assert.ok(entry.items[0].includes('Update-Infos jetzt oben in der Leiste'), 'v125-Punkt steht da');
+  assert.ok(!entry.items.some(t => t.includes('Neues Sonderkarten-Tutorial')), 'v124-Punkt darf NICHT auftauchen');
+  assert.ok(!entry.items.some(t => t.includes('Tisch bei 6 Spielern')), 'v121/v123-Punkte dürfen NICHT auftauchen');
+  assert.ok(!entry.items.some(t => t.includes('Keine schwarze Leerfläche')), 'v121-Punkt darf NICHT auftauchen');
+  // Versionen über der eigenen zählen nicht: Auf einem v122-Client
+  // ist der neueste Eintrag v122 (v123–v125 tauchen nicht auf).
+  entry = nctx.latest(122);
+  assert.strictEqual(entry.version, 122, 'v122-Client: neueste Version ist 122');
+  assert.strictEqual(entry.items.length, 1, 'v122-Client: nur der v122-Punkt');
+  assert.ok(entry.items[0].includes('Nach jedem Update zeigen wir dir'), 'v122-Punkt steht da');
   // Datumsanzeige: '2026-12-31' → '31.12.2026'.
   assert.strictEqual(nctx.fmt('2026-12-31'), '31.12.2026', 'Datumsformat falsch');
-  // Mehrtages-Gruppierung mit synthetischen Daten: zwei Tage, der
-  // jüngere gewinnt, Stichpunkte innerhalb des Tages neueste
-  // Version zuerst.
+  // Synthetische Daten: Zwei Versionen am SELBEN Tag werden NICHT
+  // zusammengeführt – gezeigt wird allein die neueste Version, und
+  // ein Eintrag eines anderen (älteren) Tages erst recht nicht.
   const synth = {
     201: { date: '2027-01-02', items: ['a1'] },
     202: { date: '2027-01-02', items: ['b1', 'b2'] },
     203: { date: '2027-01-05', items: ['c1'] },
   };
-  days = nctx.groups(203, synth);
-  assert.strictEqual(days.length, 2, 'Zwei Tage = zwei Einträge');
-  assert.strictEqual(days[0].date, '2027-01-05', 'Jüngster Tag steht vorn');
-  assert.strictEqual(days[1].date, '2027-01-02', 'Älterer Tag steht hinten');
-  assert.strictEqual(JSON.stringify(days[1].versions), '[202,201]', 'Tages-Versionen neueste zuerst');
-  assert.strictEqual(JSON.stringify(days[1].items), '["b1","b2","a1"]', 'Stichpunkte des Tages zusammengeführt');
-  assert.strictEqual(nctx.latest(203, synth).date, '2027-01-05', 'Panel zeigt nur den jüngsten Tag');
-  assert.strictEqual(nctx.latest(202, synth).date, '2027-01-02', 'Versionen über der eigenen zählen nicht');
-  // Overlay-Regel: Aufpoppen NUR, wenn der jüngste Update-Tag heute
-  // ist und die Version ungesehen ist.
+  entry = nctx.latest(203, synth);
+  assert.strictEqual(entry.version, 203, 'Synthetisch: neueste Version ist 203');
+  assert.strictEqual(entry.date, '2027-01-05', 'Synthetisch: Datum des neuesten Eintrags');
+  assert.strictEqual(JSON.stringify(entry.items), '["c1"]', 'Synthetisch: nur die Punkte der v203');
+  entry = nctx.latest(202, synth);
+  assert.strictEqual(entry.version, 202, 'Synthetisch: bis 202 ist 202 die neueste Version');
+  assert.strictEqual(entry.date, '2027-01-02', 'Synthetisch: Datum 2027-01-02');
+  assert.strictEqual(JSON.stringify(entry.items), '["b1","b2"]',
+    'Gleicher Tag: KEINE Zusammenführung mit v201 – nur v202-Punkte');
+  // Overlay-Regel: Aufpoppen NUR, wenn der neueste Eintrag von
+  // heute ist und seine Version ungesehen ist.
   assert.strictEqual(nctx.auto(0, 203, '2027-01-05', synth), true, 'Updates von heute + ungesehen: aufpoppen');
   assert.strictEqual(nctx.auto(202, 203, '2027-01-05', synth), true, 'Neue Version von heute: aufpoppen');
   assert.strictEqual(nctx.auto(203, 203, '2027-01-05', synth), false, 'Schon gesehen: kein Aufpoppen');
-  assert.strictEqual(nctx.auto(0, 203, '2027-01-06', synth), false, 'Updates von gestern: KEIN Aufpoppen');
-  assert.strictEqual(nctx.auto(0, 203, '2027-01-04', synth), false, 'Updates von morgen: kein Aufpoppen');
+  assert.strictEqual(nctx.auto(0, 203, '2027-01-06', synth), false, 'Neuester Eintrag nicht von heute: KEIN Aufpoppen');
+  assert.strictEqual(nctx.auto(0, 203, '2027-01-04', synth), false, 'Neuester Eintrag nicht von heute: kein Aufpoppen');
   assert.strictEqual(nctx.auto(0, 125, '2026-12-31'), true, 'Echte Daten: 31.12. + ungesehen poppt auf');
   assert.strictEqual(nctx.auto(0, 125, '2027-01-01'), false, 'Echte Daten: am 1.1. poppt nichts mehr auf');
   // Roter Punkt: an bei ungelesenen Infos (egal von welchem Tag),
@@ -2290,19 +2367,19 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   assert.strictEqual(nctx.auto(nctx.seen(), 125, '2026-12-31'), false, 'Nach dem Öffnen: kein Aufpoppen mehr');
   // v126 (Dennis): KEIN eigener UPDATE_NOTES-Eintrag – die Version
   // korrigiert nur den v124-Text (Tutorial: 3 statt 5 Runden). Die
-  // Tages-Zusammenfassung bleibt dadurch unverändert, und v126 allein
-  // löst weder roten Punkt noch Overlay aus.
+  // Anzeige bleibt dadurch unverändert (neuester Eintrag weiter
+  // v125), und v126 allein löst weder roten Punkt noch Overlay aus.
   const notesBlock = appJs.match(/const UPDATE_NOTES = \{([\s\S]*?)\n\};/);
   assert.ok(notesBlock, 'UPDATE_NOTES-Block gefunden');
   assert.ok(!/\n\s+126:\s*\{/.test(notesBlock[1]), 'UPDATE_NOTES darf KEINEN Eintrag für 126 haben');
-  days = nctx.groups(126);
-  const v124Item = days[0].items.find(t => t.includes('Neues Sonderkarten-Tutorial'));
+  const v124Entry = nctx.latest(124);
+  assert.strictEqual(v124Entry.version, 124, 'v124-Client: neuester Eintrag ist v124');
+  const v124Item = v124Entry.items.find(t => t.includes('Neues Sonderkarten-Tutorial'));
   assert.ok(v124Item && v124Item.includes('über 3 Runden'), 'v124-Text nennt jetzt 3 Runden: ' + v124Item);
-  assert.ok(!days[0].items.some(t => t.includes('über 5 Runden')), 'Alter 5-Runden-Text ist weg');
-  assert.strictEqual(days.length, 1, 'v126-Client: weiterhin ein Tages-Eintrag');
-  assert.strictEqual(JSON.stringify(days[0].versions), '[125,124,123,122,121]',
-    'v126 ohne Eintrag: Tages-Versionen unverändert');
-  assert.strictEqual(days[0].items.length, 6, 'v126 ohne Eintrag: Stichpunkte unverändert');
+  assert.ok(!v124Entry.items.some(t => t.includes('über 5 Runden')), 'Alter 5-Runden-Text ist weg');
+  entry = nctx.latest(126);
+  assert.strictEqual(entry.version, 125, 'v126 ohne Eintrag: neuester Eintrag bleibt v125');
+  assert.strictEqual(entry.items.length, 1, 'v126 ohne Eintrag: Anzeige unverändert (nur v125-Punkt)');
   assert.strictEqual(nctx.unseenFlag(125, 126), false, 'v126 allein: KEIN roter Punkt');
   assert.strictEqual(nctx.auto(125, 126, '2026-12-31'), false, 'v126 allein: KEIN Aufpoppen');
   // v127 (Dennis): GENAU EIN neuer Stichpunkt mit seinem Wortlaut zur
@@ -2310,15 +2387,159 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   // wird in den Update-Infos ausdrücklich NICHT erwähnt.
   assert.ok(appJs.includes("  127: { date: '2026-12-31'"), 'UPDATE_NOTES: Eintrag 127 fehlt');
   assert.ok(!notesBlock[1].includes('Riss'), 'Update-Infos dürfen die Riss-Änderung nicht erwähnen');
-  days = nctx.groups(127);
-  assert.strictEqual(JSON.stringify(days[0].versions), '[127,125,124,123,122,121]',
-    'v127-Client: Tages-Versionen inkl. 127 (126 weiter ohne Eintrag)');
-  assert.strictEqual(days[0].items.length, 7, 'v127 bringt genau einen neuen Stichpunkt');
-  assert.strictEqual(days[0].items[0], 'Fehler bei Sonderkarte Bannkreis wurde behoben',
+  entry = nctx.latest(127);
+  assert.strictEqual(entry.version, 127, 'v127-Client: neuester Eintrag ist v127 (126 weiter ohne Eintrag)');
+  assert.strictEqual(entry.items.length, 1, 'v127-Eintrag hat genau einen Stichpunkt');
+  assert.strictEqual(entry.items[0], 'Fehler bei Sonderkarte Bannkreis wurde behoben',
     'v127-Stichpunkt ist exakt Dennis\' Bannkreis-Satz');
+  assert.ok(!entry.items.some(t => t.includes('Tisch bei 6 Spielern')), 'Ältere Punkte tauchen auch bei v127 NICHT auf');
   assert.strictEqual(nctx.unseenFlag(125, 127), true, 'v127 ungesehen: roter Punkt an');
   assert.strictEqual(nctx.auto(125, 127, '2026-12-31'), true, 'v127 von heute: Overlay poppt auf');
-  console.log('OK Client: Update-Infos – Tages-Zusammenfassung (nur jüngster Tag), Overlay nur bei Updates von heute, roter Punkt bis zum Öffnen, Gesehen erst beim Wegklicken');
+  // v128 (Dennis): KEIN eigener UPDATE_NOTES-Eintrag – die Version
+  // entfernt nur still die Bewohnerin „Luna“ (ai-lara; echte
+  // Spielerin heißt so). Wie v126 löst v128 allein weder roten
+  // Punkt noch Overlay aus; die Anzeige bleibt gleich.
+  assert.ok(!/\n\s+128:\s*\{/.test(notesBlock[1]), 'UPDATE_NOTES darf KEINEN Eintrag für 128 haben');
+  entry = nctx.latest(128);
+  assert.strictEqual(entry.version, 127, 'v128 ohne Eintrag: neuester Eintrag bleibt v127');
+  assert.strictEqual(entry.items.length, 1, 'v128 ohne Eintrag: Anzeige unverändert');
+  assert.strictEqual(nctx.unseenFlag(127, 128), false, 'v128 allein: KEIN roter Punkt');
+  assert.strictEqual(nctx.auto(127, 128, '2026-12-31'), false, 'v128 allein: KEIN Aufpoppen');
+  // v129 (Dennis): Sammelpaket mit genau den sieben freigegebenen
+  // Stichpunkten. Die Riss-/Nebel-Korrektur wird auch hier NICHT
+  // erwähnt, und nirgends steht „echte Spieler“ (immer nur „Spieler“).
+  assert.ok(appJs.includes("  129: { date: '2026-12-31'"), 'UPDATE_NOTES: Eintrag 129 fehlt');
+  assert.ok(!notesBlock[1].includes('echte Spieler'), 'Update-Infos: „echte Spieler“ ist verboten (nur „Spieler“)');
+  entry = nctx.latest(129);
+  assert.strictEqual(entry.version, 129, 'v129-Client: neuester Eintrag ist v129');
+  assert.strictEqual(entry.date, '2026-12-31', 'v129-Eintrag trägt das Datum 2026-12-31');
+  assert.strictEqual(entry.items.length, 7, 'Gezeigt werden NUR die sieben Stichpunkte der neuesten Version');
+  assert.strictEqual(entry.items[0], 'Neu: „Schnelles Spiel“ im Hauptmenü – ein Tipp und die Partie startet mit zufälligen Einstellungen.', 'v129 Punkt 1 (Schnelles Spiel)');
+  assert.strictEqual(entry.items[1], 'Neu: Wochen-Challenge – schaffst du alle 7 Tages-Challenges einer Woche, schaltest du einen exklusiven Kartenrücken und einen Titel frei. Was diese Woche zu holen ist, steht bei der Tages-Challenge – dazu gibt es eine Wochen-Rangliste.', 'v129 Punkt 2 (Wochen-Challenge)');
+  assert.strictEqual(entry.items[2], 'Rangliste neu sortiert: alle Spieler mit Punkten und Liga-Symbol in einer Liste. Die Bot-Statistiken findest du jetzt in deinem Profil.', 'v129 Punkt 3 (Rangliste)');
+  assert.strictEqual(entry.items[3], 'Neu: Bei Freunden und allen Spielern steht jetzt kurz dabei: „Spiel offen“, „Online“ oder „Im Spiel“.', 'v129 Punkt 4 (Spieler-Status)');
+  assert.strictEqual(entry.items[4], 'Wer eine laufende Partie verlässt, wird durch einen Bot ersetzt – die Partie läuft für die anderen weiter.', 'v129 Punkt 5 (Bot-Ersatz, gekürzt: kein Wiedereinstieg mehr)');
+  // Vermerk „Neujahrs-Update 1.1“ (Dennis): Der Eintrag 129 trägt
+  // den sichtbaren Titel, die Anzeige reicht ihn durch.
+  assert.ok(appJs.includes("  129: { date: '2026-12-31', title: 'Neujahrs-Update 1.1'"), 'UPDATE_NOTES: Vermerk „Neujahrs-Update 1.1“ am Eintrag 129 fehlt');
+  assert.strictEqual(entry.title, 'Neujahrs-Update 1.1', 'Eintrag trägt den Vermerk „Neujahrs-Update 1.1“');
+  assert.strictEqual(entry.items[5], 'Bluttrinker wirkt jetzt nur, wenn der Stich-Gewinner schon einen Stich hat.', 'v129 Punkt 6 (Bluttrinker)');
+  assert.strictEqual(entry.items[6], 'Fehler behoben: Ausgelöschte Sonderkarten zeigen keine Wirkung mehr.', 'v129 Punkt 7 (Ausgelöschte Karten)');
+  // KEINE Stichpunkte älterer Versionen in der Anzeige (Dennis):
+  // Im gerenderten Eintrag darf z. B. „Tisch bei 6 Spielern“ nicht
+  // vorkommen – Overlay und Panel rendern exakt diese items.
+  for (const fremd of ['Tisch bei 6 Spielern', 'Neues Sonderkarten-Tutorial',
+    'Fehler bei Sonderkarte Bannkreis wurde behoben', 'Keine schwarze Leerfläche',
+    'Update-Infos jetzt oben in der Leiste', 'Nach jedem Update zeigen wir dir'])
+    assert.ok(!entry.items.some(t => t.includes(fremd)), `Älterer Stichpunkt darf NICHT auftauchen: ${fremd}`);
+  assert.strictEqual(nctx.unseenFlag(128, 129), true, 'v129 ungesehen: roter Punkt an');
+  assert.strictEqual(nctx.auto(128, 129, '2026-12-31'), true, 'v129 von heute: Overlay poppt auf');
+  console.log('OK Client: Update-Infos – nur der Eintrag der neuesten Version, Overlay nur bei Updates von heute, roter Punkt bis zum Öffnen, Gesehen erst beim Wegklicken');
+}
+{
+  // --- Fix-Paket zur v129 (Dennis-Befunde aus der Test-App):
+  // (1) „Schnelles Spiel“ startete keine Partie: quickPlay nutzte
+  //     den rohen api()-Weg, übernahm tableId/token NIE in die
+  //     globalen Variablen und sein Fehlerzweig rief die nicht
+  //     existierende Funktion flashButtonError auf – das Polling
+  //     lief gegen /api/tables/null (404), die serverseitig längst
+  //     gestartete Partie erschien nie. Jetzt läuft quickPlay über
+  //     denselben post()-Pfad wie Tutorial/Tages-Challenge.
+  const qpStart = appJs.indexOf('async function quickPlay()');
+  assert.ok(qpStart >= 0, 'quickPlay fehlt');
+  const qpBody = appJs.slice(qpStart, appJs.indexOf('\n}', qpStart));
+  assert.ok(qpBody.includes("post('/api/tables'"), 'quickPlay muss über post() erstellen');
+  assert.ok(qpBody.includes('tableId = d.tableId') && qpBody.includes('token = d.token'),
+    'quickPlay muss tableId/token aus der Antwort übernehmen (Bug: Polling gegen null)');
+  assert.ok(qpBody.includes('pushBackGuard'), 'quickPlay muss den Zurück-Schutz setzen');
+  assert.ok(qpBody.includes("type: 'start'"), 'quickPlay muss die Partie starten');
+  assert.ok(qpBody.includes('startPolling()'), 'quickPlay muss das Polling starten');
+  assert.ok(qpBody.includes('showErr(e)'), 'quickPlay-Fehler müssen sichtbar gemeldet werden');
+  assert.ok(!appJs.includes('flashButtonError'), 'flashButtonError existiert nicht und darf nirgends aufgerufen werden');
+  // Zufallsregeln (v129) unverändert in quickPlay (interne Schlüssel:
+  // basis/jubilaeum/dennis = die drei Pakete, Runden 5/8/0=Standard,
+  // vier Schwierigkeits-Schlüssel, bidMode 'offen' = Standard-Ansage):
+  for (const frag of ["['basis', 'jubilaeum', 'dennis']", '3 + Math.floor(Math.random() * 4)',
+    'pick([5, 8, 0])', "['lehrling', 'schatten', 'bannkreis', 'erzmagier']", "bidMode: 'offen'"])
+    assert.ok(qpBody.includes(frag), `quickPlay-Zufallsregel fehlt: ${frag}`);
+  // Gleiche Animation wie „Spiel erstellen“/„Spiel beitreten“:
+  assert.ok(appJs.includes("portalBurn(e.currentTarget, () => quickPlay())"),
+    'Schnelles Spiel muss über portalBurn laufen (gleiche Animation wie die anderen Menü-Knöpfe)');
+  console.log('OK Client: Schnelles Spiel – post()-Pfad mit Sitz-Übernahme, Polling, portalBurn-Animation, Zufallsregeln');
+}
+{
+  // (2) „Alle Profile“ hing ewig auf „Lade Spieler …“: Die in v129
+  //     neue Spieler-Status-Hilfsfunktion hieß statusText – genau
+  //     wie der Spiel-Kommentator weiter unten in app.js. Die
+  //     spätere Definition gewann, jede Profilzeile warf mit
+  //     state === null (Hauptmenü) eine TypeError, das Rendern
+  //     starb mitten in der Liste und der Platzhalter blieb stehen.
+  //     Schutz 1: Jede der beiden Funktionen existiert genau EINMAL
+  //     und unter eigenem Namen.
+  const count = (hay, needle) => hay.split(needle).length - 1;
+  assert.strictEqual(count(appJs, 'function statusText('), 1, 'Genau EIN Spiel-Kommentator statusText() erlaubt');
+  assert.strictEqual(count(appJs, 'function playerStatusText('), 1, 'Genau EIN Spieler-Status playerStatusText() erlaubt');
+  assert.ok(count(appJs, 'playerStatusText(p)') >= 5, 'Profil-/Freundes-Listen müssen playerStatusText(p) nutzen');
+  // Schutz 2: Die „Alle Profile“-Liste rendert funktional (vm) mit
+  // dem echten Lobby-Abschnitt aus app.js – inkl. Status-Spalte und
+  // Profilen mit/ohne activity-Feld, bei state === null wie im
+  // Hauptmenü (genau dort warf die Kollision).
+  const lobbyStart = appJs.indexOf('// ---------- Hauptmenü-Lobby: Online-Zähler, Chat, alle Profile ----------');
+  const lobbyEnd = appJs.indexOf('\nfunction openDm(');
+  assert.ok(lobbyStart >= 0 && lobbyEnd > lobbyStart, 'Lobby-Abschnitt in app.js gefunden');
+  const chunk = appJs.slice(lobbyStart, lobbyEnd);
+  const mkEl = () => ({ innerHTML: '', textContent: '', value: '', dataset: {},
+    scrollHeight: 0, scrollTop: 0, clientHeight: 0,
+    classList: { add() {}, remove() {}, toggle() {} },
+    setAttribute() {}, querySelector: () => null, querySelectorAll: () => [] });
+  const els = {};
+  const c = { console, setTimeout, clearTimeout, setInterval, clearInterval,
+    document: { querySelector: s => (els[s] ||= mkEl()), querySelectorAll: () => [],
+      getElementById: () => mkEl(), createElement: () => mkEl(), body: mkEl(), addEventListener() {} },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { origin: 'http://test', href: '' }, navigator: {}, URLSearchParams,
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+    state: null, currentScreen: 'main',
+    $: s => (els[s] ||= mkEl()), $$: () => [],
+    hasProfile: () => true, getProfile: () => ({ id: 'p-dennis' }),
+    knownOpenGames: [], esc: s => String(s ?? ''),
+    avatarHtml: () => '<span>A</span>', displayName: p => p.name,
+    nameSpanHtml: s => String(s ?? ''), leagueBadge: () => '',
+    refreshDailyBadge() {}, api: async () => ({}), showErr() {}, toast() {} };
+  c.window = c; c.globalThis = c;
+  vm.createContext(c);
+  vm.runInContext(chunk + '\nthis.__r = renderLobbyModal; this.__setTab = v => { lobbyTab = v; };', c);
+  c.__setTab('all');
+  const data = { profiles: [
+      { id: 'p-dennis', name: 'Dennis', level: 2, online: true, own: true, activity: 'playing', ladderPoints: 20 },
+      { id: 'p-luna', name: 'Luna', level: 5, online: true, activity: 'lobby', ladderPoints: 34 },
+      { id: 'p-ka05', name: 'Ka05', level: 4, online: true, ladderPoints: 20 },
+      { id: 'p-off', name: 'Weg', level: 1, online: false, ladderPoints: 20 },
+    ], chat: [], openGames: [], onlinePlayers: 3, onlineGames: 0,
+    runningGames: 0, waitingGames: 0, profileCount: 4, friendsOnline: 0 };
+  c.__r(data); // darf NICHT werfen (genau das war der Bug)
+  const html = els['#lobby-profile-list'].innerHTML;
+  assert.ok(html.includes('Alle Profile'), 'Alle-Profile-Überschrift fehlt');
+  for (const frag of ['Dennis', 'Luna', 'Ka05', 'Im Spiel', 'Spiel offen'])
+    assert.ok(html.includes(frag), `Alle-Profile-Liste: Inhalt fehlt: ${frag}`);
+  assert.ok(!html.includes('Lade Spieler'), 'Platzhalter „Lade Spieler …“ darf nach dem Rendern nicht stehen bleiben');
+  console.log('OK Client: „Alle Profile“ rendert (Status-Kollision statusText/playerStatusText abgesichert)');
+}
+{
+  // (3) Wochen-Challenge: kleine Kartenrücken-Vorschau bei der
+  //     „Diese Woche zu holen“-Zeile (Dennis-Wunsch, ohne
+  //     Update-Infos-Eintrag).
+  assert.ok(appJs.includes('weekly-back-preview'), 'Wochen-Vorschau-Klasse fehlt im Tages-Menü');
+  assert.ok(appJs.includes('cardBackImg(w.reward.back)'), 'Wochen-Vorschau muss den aktiven Wochen-Rücken zeigen');
+  assert.ok(css.includes('.weekly-back-preview'), 'Wochen-Vorschau-Stil fehlt in style.css');
+  // (4) Update-Infos-Overlay scrollbar (Dennis): Karte mit
+  //     Maximalhöhe + eigenem Scrollen inkl. Touch.
+  assert.ok(css.includes('max-height:calc(100dvh - 96px);overflow-y:auto;-webkit-overflow-scrolling:touch'),
+    'Update-Infos-Karte muss scrollbar sein (max-height + overflow-y:auto + Touch)');
+  // (5) Version bleibt 129 (Dennis): kein v130-Hochzählen.
+  assert.ok(swJs.includes("shadowtrick-v129"), 'SW-Cache muss shadowtrick-v129 bleiben');
+  assert.ok(!swJs.includes('v130'), 'SW-Cache darf nicht auf v130 hochgezählt sein');
+  console.log('OK Client: Wochen-Vorschau, scrollbares Update-Overlay, Version 129');
 }
 {
   // Anleitung komplett neu verfasst (Dennis): eigene Formulierungen,

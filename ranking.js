@@ -155,7 +155,7 @@ const FUNNEL_KINDS = ['app-opened', 'profile-created', 'lobby-created',
   'tutorial-started', 'tutorial-finished', 'tutorial-special-started',
   'tutorial-special-finished', 'rules-opened', 'ranking-viewed'];
 function emptyStore() {
-  return { players: {}, countedGames: {}, daily: {}, friends: {}, friendRequests: [], invites: [], presence: {}, chat: [], chatSeq: 0, dms: {}, dmRead: {}, visits: [], statsSessions: [], statsGames: [], statsDays: {}, ladderVersion: LADDER_VERSION, storeEpoch: STORE_EPOCH };
+  return { players: {}, countedGames: {}, daily: {}, weekly: {}, friends: {}, friendRequests: [], invites: [], presence: {}, chat: [], chatSeq: 0, dms: {}, dmRead: {}, visits: [], statsSessions: [], statsGames: [], statsDays: {}, ladderVersion: LADDER_VERSION, storeEpoch: STORE_EPOCH };
 }
 function ensureStore(store) {
   if (!store || typeof store !== 'object') return emptyStore();
@@ -195,6 +195,7 @@ function ensureStore(store) {
     store.aiProgressResetV1 = true;
   }
   store.daily = store.daily || {}; store.friends = store.friends || {};
+  store.weekly = store.weekly && typeof store.weekly === 'object' ? store.weekly : {};
   store.friendRequests = Array.isArray(store.friendRequests) ? store.friendRequests : [];
   store.dmRead = store.dmRead || {};
   if (!store.friendsMutualV2) {
@@ -290,6 +291,8 @@ function ensureProfileProgress(prof) {
   if (prof.email === undefined) prof.email = null;
   if (prof.linkedAt === undefined) prof.linkedAt = null;
   if (!Array.isArray(prof.unlockSeen)) prof.unlockSeen = [];
+  if (!Array.isArray(prof.weeklyUnlocks)) prof.weeklyUnlocks = []; // Wochen-Challenge-Freischaltungen (v129)
+  prof.loginChallenge = sanitizeLoginChallenge(prof.loginChallenge); // Login-Challenge (v129): Serie + letzter Tag + Geschafft-Flag
   prof.categories = prof.categories || {};
   prof.achievements = prof.achievements || {};
   prof.counters = prof.counters || {};
@@ -474,8 +477,18 @@ function progressSnapshotOf(prof) {
     // Gesehen-Status der Freischalt-Overlays mit ins Backup nehmen,
     // sonst kämen schon gezeigte Erfolge nach einer Wiederherstellung
     // als „neu“ zurück (Dennis: jede Freischaltung nur EINMAL zeigen).
+    // Wochen-Freischaltungen (v129, „weekly:<key>“) zählen mit.
     unlockSeen: (Array.isArray(prof.unlockSeen) ? prof.unlockSeen : [])
-      .map(String).filter(x => ACHIEVEMENTS.some(a => a.id === x)).slice(0, 100),
+      .map(String).filter(x => ACHIEVEMENTS.some(a => a.id === x)
+        || (x.startsWith('weekly:') && WEEKLY_REWARDS.some(r => r.key === x.slice(7)))
+        || x === LOGIN_CHALLENGE_UNLOCK_ID).slice(0, 100),
+    // Wochen-Challenge-Freischaltungen (v129) bleiben dauerhaft –
+    // auch über eine Snapshot-Wiederherstellung hinweg.
+    weeklyUnlocks: (Array.isArray(prof.weeklyUnlocks) ? prof.weeklyUnlocks : [])
+      .map(String).filter(k => WEEKLY_REWARDS.some(r => r.key === k)),
+    // Login-Challenge (v129): Serie/letzter Tag/Geschafft mit ins
+    // Backup nehmen, damit der Stand einen Server-Verlust überlebt.
+    loginChallenge: sanitizeLoginChallenge(prof.loginChallenge),
     counters: { exactRounds: snapNum((prof.counters || {}).exactRounds, SNAPSHOT_CAPS.count), exactCountedGames } };
 }
 function mergeProgressSnapshot(store, snapshot) {
@@ -527,9 +540,32 @@ function mergeProgressSnapshot(store, snapshot) {
     const seen = new Set(Array.isArray(prof.unlockSeen) ? prof.unlockSeen.map(String) : []);
     for (const x of snapshot.unlockSeen) {
       const aid = String(x);
-      if (ACHIEVEMENTS.some(a => a.id === aid)) seen.add(aid);
+      if (ACHIEVEMENTS.some(a => a.id === aid)
+        || (aid.startsWith('weekly:') && WEEKLY_REWARDS.some(r => r.key === aid.slice(7)))
+        || aid === LOGIN_CHALLENGE_UNLOCK_ID) seen.add(aid);
     }
     prof.unlockSeen = [...seen].slice(0, 100);
+  }
+  // Wochen-Challenge-Freischaltungen (v129): Union – einmal
+  // freigeschaltete Rücken/Titel gehen nie wieder verloren.
+  if (Array.isArray(snapshot.weeklyUnlocks)) {
+    const have = new Set(Array.isArray(prof.weeklyUnlocks) ? prof.weeklyUnlocks.map(String) : []);
+    for (const k of snapshot.weeklyUnlocks) {
+      const key = String(k);
+      if (WEEKLY_REWARDS.some(r => r.key === key)) have.add(key);
+    }
+    prof.weeklyUnlocks = [...have];
+  }
+  // Login-Challenge (v129): Geschafft ist dauerhaft (Union). Bei der
+  // laufenden Serie gewinnt der Stand mit dem späteren Login-Tag;
+  // am selben Tag gewinnt die längere Serie.
+  if (snapshot.loginChallenge) {
+    const snapLc = sanitizeLoginChallenge(snapshot.loginChallenge);
+    const curLc = prof.loginChallenge;
+    if (snapLc.done) prof.loginChallenge = { streak: LOGIN_CHALLENGE_TARGET, lastDay: snapLc.lastDay || curLc.lastDay, done: true };
+    else if (snapLc.lastDay && (!curLc.lastDay || snapLc.lastDay > curLc.lastDay)) prof.loginChallenge = snapLc;
+    else if (snapLc.lastDay && snapLc.lastDay === curLc.lastDay)
+      prof.loginChallenge = { streak: Math.max(curLc.streak, snapLc.streak), lastDay: curLc.lastDay, done: curLc.done };
   }
   // Genaue Ansagen: Zähler max, gezählte Spiele Union (Doppelzählungsschutz).
   prof.counters = prof.counters || {};
@@ -665,7 +701,13 @@ function recordDaily(store, t, refDate) {
     const prev = day[p.profileId];
     const entry = { profileId:p.profileId, score:p.score||0, games:((prev&&prev.games)||0)+1, at:Date.now() };
     if (!prev || entry.score > prev.score) day[p.profileId] = entry; else prev.games = entry.games;
-    awards.push({ seat:p.seat, profileId:p.profileId, score:p.score||0, best:day[p.profileId].score });
+    const award = { seat:p.seat, profileId:p.profileId, score:p.score||0, best:day[p.profileId].score };
+    // Wochen-Challenge (v129): Tages-Abschluss zählt auch für die
+    // laufende Woche; wer damit alle 7 Tage komplett hat, schaltet
+    // die Wochen-Belohnung frei (Vermerk am Award für die Anzeige).
+    const weeklyUnlock = recordWeekly(store, t.dailyDate, p.profileId, day[p.profileId].score);
+    if (weeklyUnlock) award.weeklyUnlock = weeklyUnlock;
+    awards.push(award);
   }
   store.countedGames['daily:'+t.id] = Date.now();
   return { date:t.dailyDate, awards };
@@ -679,6 +721,168 @@ function dailyLeaderboard(store, date) {
     return { id:e.profileId, name:p.name||'Spieler', avatar:p.avatar, avatarImg:p.avatarImg||'', title:p.title||'', color:p.color||'', xp:progress.xp, level:progress.level, league:leagueForPoints(p.ladder ? p.ladder.points : LADDER_START), score:e.score, games:e.games||1 };
   }).sort((a,b)=>b.score-a.score || a.name.localeCompare(b.name)) };
 }
+// --- Wochen-Challenge (Dennis, v129) ---
+// Woche Freitag–Donnerstag (Europe/Berlin; Dennis' Korrektur vom
+// 31.12.2026: Die Challenge-Woche startet am Freitag). Wer alle 7
+// Tages-Challenges einer Woche schafft, schaltet die Belohnung der
+// Woche frei: einen exklusiven Kartenrücken + einen Spezial-Titel.
+// Die drei Motiv/Titel-Paare rotieren deterministisch wochenweise.
+// Wochen-Punkte = Summe der Tages-Bestwerte der Woche je Spieler
+// (nur Menschen); die Wochen-Rangliste gilt immer nur für die
+// laufende Woche (Freitag Neustart). Freigeschaltete Rücken/Titel
+// bleiben dauerhaft im Profil (prof.weeklyUnlocks).
+const WEEKLY_REWARDS = [
+  { key: 'mondphasen', back: 'mondphasen', backLabel: 'Mondphasen', title: 'Mondwächter' },
+  { key: 'sternenrunen', back: 'sternenrunen', backLabel: 'Sternenrunen', title: 'Sternenläufer' },
+  { key: 'drachenauge', back: 'drachenauge', backLabel: 'Drachenauge', title: 'Drachenhüter' },
+];
+// Freitag (Berlin) der Woche, zu der ein Tages-Schlüssel gehört –
+// die Challenge-Woche läuft Freitag 00:00 bis Donnerstag 24:00.
+function berlinWeekKey(dateKey) {
+  const [y, m, d] = String(dateKey).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  const dow = dt.getUTCDay(); // 0 = Sonntag, 5 = Freitag
+  dt.setUTCDate(dt.getUTCDate() - ((dow + 2) % 7)); // zurück auf Freitag
+  return dt.toISOString().slice(0, 10);
+}
+// Deterministische Wochen-Rotation: Wochen seit dem Referenz-Freitag
+// 2026-12-25 modulo 3 (Woche Fr 25.12.–Do 31.12.2026 = Index 0).
+function weeklyRewardFor(weekKey) {
+  const [y, m, d] = String(weekKey).split('-').map(Number);
+  const weeks = Math.round((Date.UTC(y, (m || 1) - 1, d || 1) - Date.UTC(2026, 11, 25)) / (7 * 86400000));
+  const idx = ((weeks % WEEKLY_REWARDS.length) + WEEKLY_REWARDS.length) % WEEKLY_REWARDS.length;
+  return WEEKLY_REWARDS[idx];
+}
+function weeklyEntry(store, weekKey, profileId) {
+  if (!store.weekly || typeof store.weekly !== 'object') store.weekly = {};
+  if (!store.weekly[weekKey]) store.weekly[weekKey] = {};
+  if (!store.weekly[weekKey][profileId])
+    store.weekly[weekKey][profileId] = { days: {}, points: 0 };
+  return store.weekly[weekKey][profileId];
+}
+// Einen Tages-Abschluss in die Wochen-Wertung übernehmen. Gibt bei
+// erstmaligem Komplettieren aller 7 Tage die freigeschaltete
+// Belohnung zurück (sonst null). Alte Wochen werden weggeräumt
+// (nur laufende + Vorwoche bleiben im Store).
+function recordWeekly(store, dateKey, profileId, score) {
+  const weekKey = berlinWeekKey(dateKey);
+  const entry = weeklyEntry(store, weekKey, profileId);
+  const prev = entry.days[dateKey];
+  if (prev === undefined || score > prev) entry.days[dateKey] = score;
+  entry.points = Object.values(entry.days).reduce((a, b) => a + b, 0);
+  const prevWeek = berlinWeekKey(new Date(Date.parse(weekKey + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10));
+  for (const k of Object.keys(store.weekly)) if (k !== weekKey && k !== prevWeek) delete store.weekly[k];
+  const prof = store.players[profileId];
+  if (!prof) return null;
+  if (!Array.isArray(prof.weeklyUnlocks)) prof.weeklyUnlocks = [];
+  if (Object.keys(entry.days).length >= 7) {
+    const reward = weeklyRewardFor(weekKey);
+    if (!prof.weeklyUnlocks.includes(reward.key)) {
+      prof.weeklyUnlocks.push(reward.key);
+      return { key: reward.key, back: reward.back, backLabel: reward.backLabel, title: reward.title };
+    }
+  }
+  return null;
+}
+// Status für die Tages-Challenge-Ansicht: Belohnung der laufenden
+// Woche, eigener Fortschritt und die Wochen-Rangliste (nur
+// Menschen, nach Wochen-Punkten sortiert).
+function weeklyStatus(store, profileId) {
+  ensureStore(store);
+  const weekKey = berlinWeekKey(berlinDateKey());
+  const reward = weeklyRewardFor(weekKey);
+  const week = (store.weekly && store.weekly[weekKey]) || {};
+  const list = [];
+  for (const [id, e] of Object.entries(week)) {
+    const p = store.players[id];
+    if (!p || p.ai) continue; // nur Menschen, keine Bewohner/Bots
+    list.push({ id, name: p.name, avatar: p.avatar, avatarImg: p.avatarImg || '',
+      title: p.title || '', color: p.color || '', level: progressForXp(p.xp || 0).level,
+      league: leagueForPoints(p.ladder ? p.ladder.points : LADDER_START),
+      points: e.points || 0, days: Object.keys(e.days || {}).length });
+  }
+  list.sort((a, b) => b.points - a.points || b.days - a.days || a.name.localeCompare(b.name, 'de'));
+  const mine = profileId ? week[profileId] : null;
+  const prof = profileId ? store.players[profileId] : null;
+  return {
+    weekKey,
+    reward: { key: reward.key, back: reward.back, backLabel: reward.backLabel, title: reward.title },
+    daysDone: mine ? Object.keys(mine.days || {}).length : 0,
+    myDays: mine ? Object.keys(mine.days || {}).sort() : [],
+    myPoints: mine ? (mine.points || 0) : 0,
+    unlocked: !!(prof && Array.isArray(prof.weeklyUnlocks) && prof.weeklyUnlocks.includes(reward.key)),
+    list,
+  };
+}
+// --- Login-Challenge (Dennis, v129) ---
+// An 3 aufeinanderfolgenden Tagen (Europe/Berlin) mit einem Profil
+// einloggen (Spiel öffnen, Profil aktiv – der Server zählt über den
+// Presence-Heartbeat/das Besuchs-Protokoll, höchstens einmal pro Tag)
+// schaltet dauerhaft den Titel „Treuer Schatten" frei. Ein
+// ausgelassener Tag setzt die laufende Serie auf 1 zurück (der
+// Login-Tag selbst zählt). Gäste haben kein Profil und zählen nicht;
+// KI-Bewohner zählen ebenfalls nicht. Der Stand liegt im Profil
+// (prof.loginChallenge: { streak, lastDay, done }) und wird per
+// ensureProfileProgress migrationssicher normalisiert.
+const LOGIN_CHALLENGE_TARGET = 3;
+const LOGIN_CHALLENGE_TITLE = 'Treuer Schatten';
+const LOGIN_CHALLENGE_UNLOCK_ID = 'login:treuer-schatten';
+function sanitizeLoginChallenge(v) {
+  const o = v && typeof v === 'object' ? v : {};
+  let streak = Math.max(0, Math.min(LOGIN_CHALLENGE_TARGET, Math.floor(Number(o.streak) || 0)));
+  const lastDay = typeof o.lastDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.lastDay) ? o.lastDay : null;
+  let done = o.done === true;
+  if (streak >= LOGIN_CHALLENGE_TARGET && lastDay) done = true; // konsistenter Altstand
+  if (done) streak = LOGIN_CHALLENGE_TARGET;
+  return { streak, lastDay, done };
+}
+function loginDayDiff(laterKey, earlierKey) {
+  const a = Date.parse(String(laterKey || '') + 'T00:00:00Z');
+  const b = Date.parse(String(earlierKey || '') + 'T00:00:00Z');
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
+  return Math.round((a - b) / 86400000);
+}
+function loginChallengeStatus(store, profileId) {
+  ensureStore(store);
+  const base = { target: LOGIN_CHALLENGE_TARGET, title: LOGIN_CHALLENGE_TITLE,
+    daysDone: 0, streak: 0, lastDay: null, done: false };
+  if (!profileId) return { ...base, guest: true };
+  const prof = store.players[String(profileId).slice(0, 64)];
+  if (!prof || prof.ai) return base;
+  ensureProfileProgress(prof);
+  const lc = prof.loginChallenge;
+  return { target: LOGIN_CHALLENGE_TARGET, title: LOGIN_CHALLENGE_TITLE,
+    daysDone: lc.done ? LOGIN_CHALLENGE_TARGET : Math.min(LOGIN_CHALLENGE_TARGET, lc.streak),
+    streak: lc.streak, lastDay: lc.lastDay, done: lc.done };
+}
+// Einen Profil-Login an einem Berlin-Tag verbuchen. Idempotent am
+// selben Tag; Folgetag = Serie +1; Lücke = Neustart bei 1. Gibt den
+// Status plus `unlocked: true` genau in dem Aufruf zurück, in dem
+// Tag 3 erreicht wird (danach nie wieder). Gäste (keine Profil-ID),
+// unbekannte Profile und KI-Bewohner werden nicht gezählt.
+function recordLoginChallenge(store, profileId, dayKey) {
+  ensureStore(store);
+  if (!profileId) return null;
+  const prof = store.players[String(profileId).slice(0, 64)];
+  if (!prof || prof.ai) return null;
+  ensureProfileProgress(prof);
+  const day = typeof dayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dayKey) ? dayKey : berlinDateKey();
+  const lc = prof.loginChallenge;
+  let unlocked = false;
+  if (!lc.done) {
+    if (lc.lastDay === day) {
+      // Selber Tag: kein Doppelzählen.
+    } else if (lc.lastDay && loginDayDiff(day, lc.lastDay) <= 0) {
+      // Tag liegt nicht nach dem letzten Login-Tag: nichts ändern.
+    } else {
+      lc.streak = lc.lastDay && loginDayDiff(day, lc.lastDay) === 1
+        ? Math.min(LOGIN_CHALLENGE_TARGET, lc.streak + 1) : 1;
+      lc.lastDay = day;
+      if (lc.streak >= LOGIN_CHALLENGE_TARGET) { lc.streak = LOGIN_CHALLENGE_TARGET; lc.done = true; unlocked = true; }
+    }
+  }
+  return { ...loginChallengeStatus(store, prof.id), unlocked };
+}
 // Freischaltungen, die dem Spieler noch nicht als Overlay gezeigt
 // wurden (Dennis): neue Erfolge inkl. ihrer Belohnungen (Titel,
 // Kartenrücken). Der Gesehen-Status liegt im Profil (unlockSeen),
@@ -688,26 +892,56 @@ function newUnlocksFor(store, profileId) {
   if (!p) return [];
   ensureProfileProgress(p);
   const unlocked = p.achievements || {}, seen = new Set(p.unlockSeen || []);
-  return ACHIEVEMENTS.filter(a => unlocked[a.id] && !seen.has(a.id))
+  const out = ACHIEVEMENTS.filter(a => unlocked[a.id] && !seen.has(a.id))
     .map(a => ({ id:a.id, icon:a.icon, name:a.name, reward:a.reward || '', title:a.title || null, cardBack:a.cardBack || null }));
+  // Wochen-Challenge-Freischaltungen (v129) erscheinen ebenfalls
+  // einmalig als „neu“ im Freischalt-Overlay.
+  for (const key of p.weeklyUnlocks || []) {
+    const rw = WEEKLY_REWARDS.find(r => r.key === key);
+    if (rw && !seen.has('weekly:' + key))
+      out.push({ id:'weekly:' + key, icon:'🌙', name:'Wochen-Challenge geschafft',
+        reward:`Kartenrücken „${rw.backLabel}“ + Titel „${rw.title}“`, title:rw.title, cardBack:rw.back });
+  }
+  // Login-Challenge (v129): Titel-Freischaltung erscheint ebenfalls
+  // einmalig als „neu“ im Freischalt-Overlay.
+  if (p.loginChallenge && p.loginChallenge.done && !seen.has(LOGIN_CHALLENGE_UNLOCK_ID))
+    out.push({ id: LOGIN_CHALLENGE_UNLOCK_ID, icon: '🌒', name: 'Login-Challenge geschafft',
+      reward: `Titel „${LOGIN_CHALLENGE_TITLE}“`, title: LOGIN_CHALLENGE_TITLE, cardBack: null });
+  return out;
 }
 function markUnlocksSeen(store, profileId, ids) {
   ensureStore(store); const p = store.players[profileId];
   if (!p) return [];
   ensureProfileProgress(p);
   const unlocked = p.achievements || {}, seen = new Set(p.unlockSeen || []);
-  for (const id of Array.isArray(ids) ? ids : []) if (unlocked[id]) seen.add(String(id));
+  const weeklyKeys = new Set((p.weeklyUnlocks || []).map(k => 'weekly:' + k));
+  if (p.loginChallenge && p.loginChallenge.done) weeklyKeys.add(LOGIN_CHALLENGE_UNLOCK_ID);
+  for (const id of Array.isArray(ids) ? ids : [])
+    if (unlocked[id] || weeklyKeys.has(String(id))) seen.add(String(id));
   p.unlockSeen = [...seen];
   return newUnlocksFor(store, profileId);
 }
 function achievementsFor(store, profileId) {
   ensureStore(store); const p = store.players[profileId] || {};
   const unlocked = p.achievements || {};
+  // Wochen-Challenge (v129): Freigeschaltete Wochen-Titel und
+  // -Kartenrücken zählen wie Erfolgs-Belohnungen (dauerhaft).
+  const weeklyKeys = Array.isArray(p.weeklyUnlocks) ? p.weeklyUnlocks : [];
+  const weeklyTitles = WEEKLY_REWARDS
+    .map(r => ({ title: r.title, desc: `Wochen-Challenge: alle 7 Tages-Challenges einer Woche schaffen (${r.backLabel})`, unlocked: weeklyKeys.includes(r.key) }));
+  const weeklyBacks = WEEKLY_REWARDS.filter(r => weeklyKeys.includes(r.key)).map(r => r.back);
+  // Login-Challenge (v129): Titel „Treuer Schatten“ zählt wie ein
+  // Erfolgs-/Wochen-Titel (dauerhaft, im Profil wählbar).
+  const loginDone = !!(p.loginChallenge && p.loginChallenge.done);
   return { newUnlocks: newUnlocksFor(store, profileId),
     achievements: ACHIEVEMENTS.map(a=>({ ...a, unlocked:!!unlocked[a.id], unlockedAt:unlocked[a.id]||null })),
-    unlockedTitles: ACHIEVEMENTS.filter(a=>a.title&&unlocked[a.id]).map(a=>a.title),
-    titles: ACHIEVEMENTS.filter(a=>a.title).map(a=>({ title:a.title, desc:a.desc, unlocked:!!unlocked[a.id] })),
-    unlockedCardBacks: ['standard', ...ACHIEVEMENTS.filter(a=>a.cardBack&&unlocked[a.id]).map(a=>a.cardBack)],
+    unlockedTitles: [...ACHIEVEMENTS.filter(a=>a.title&&unlocked[a.id]).map(a=>a.title),
+      ...WEEKLY_REWARDS.filter(r => weeklyKeys.includes(r.key)).map(r => r.title),
+      ...(loginDone ? [LOGIN_CHALLENGE_TITLE] : [])],
+    titles: [...ACHIEVEMENTS.filter(a=>a.title).map(a=>({ title:a.title, desc:a.desc, unlocked:!!unlocked[a.id] })),
+      ...weeklyTitles,
+      { title: LOGIN_CHALLENGE_TITLE, desc: 'Login-Challenge: an 3 aufeinanderfolgenden Tagen einloggen', unlocked: loginDone }],
+    unlockedCardBacks: ['standard', ...ACHIEVEMENTS.filter(a=>a.cardBack&&unlocked[a.id]).map(a=>a.cardBack), ...weeklyBacks],
     achievementXp: ACHIEVEMENT_XP,
     progress: progressForXp(p.xp || 0),
     ladder: p.ladder ? { ...p.ladder } : emptyLadder(),
@@ -1526,6 +1760,16 @@ function leaderboard(store, profileId = '') {
         bestPlace:p.ladder.bestPlace, bestStreak:(p.categories.online || {}).bestStreak || 0,
         winRate:p.ladder.games ? Math.round(100 * p.ladder.wins / p.ladder.games) : 0 }))
       .sort((a,b)=>b.points-a.points || b.wins-a.wins || b.winRate-a.winRate || a.name.localeCompare(b.name)),
+    // Gesamt-Rangliste (v129): ALLE Spieler (nur Menschen, keine
+    // Bewohner/Bots) in einer Liste, sortiert nach Liga-Punkten –
+    // auch Spieler ohne Online-Partie stehen mit ihrem Punktestand
+    // drin. Punkte + Liga kommen aus base() (ladderPoints/league).
+    allPlayers: Object.values(store.players || {})
+      .filter(p => { ensureProfileProgress(p); return !p.ai; })
+      .map(p => ({ ...base(p), points:p.ladder.points, games:p.ladder.games,
+        wins:p.ladder.wins,
+        winRate:p.ladder.games ? Math.round(100 * p.ladder.wins / p.ladder.games) : 0 }))
+      .sort((a,b)=>b.points-a.points || b.wins-a.wins || b.winRate-a.winRate || a.name.localeCompare(b.name)),
   };
   for (const cat of Object.keys(CATEGORIES)) {
     out[cat] = Object.values(store.players || {})
@@ -1563,8 +1807,10 @@ function leaderboard(store, profileId = '') {
 // Namen sind nach derselben Formel gebaut. Bewusst KEINE vollen,
 // brav klingenden Vornamen mehr (die frühere Regel „nur Vornamen“
 // ist ausdrücklich überholt) und KEINE Fantasy-Namen wie die
-// Tisch-Bots. „Luna“ bleibt: Der Tag existiert auch bei einem echten
-// Spieler und passt in den Mix.
+// Tisch-Bots. „Luna“ (ai-lara) wurde am 31.12.2026 auf Dennis'
+// Wunsch entfernt, weil eine echte Spielerin so heißt –
+// Verwechslungsgefahr. Kein Bewohner darf je den Namen eines
+// echten Spielers tragen; ai-lara bleibt draußen.
 // Sie haben echte, persistente Profile, sind zeitweise „online“ und
 // spielen untereinander Partien, damit die Welt bewohnt wirkt. Harte
 // Grenzen: Sie nehmen NIE an der Menschen-Liga („Online gegen
@@ -1609,7 +1855,6 @@ const AI_RESIDENTS = [
   { id:'ai-julia', name:'mondlicht', avatar:'gelb-zauberer', color:'#8fd0a8' },
   { id:'ai-nico', name:'Rogue', avatar:'rot-narr', color:'#e6c877' },
   { id:'ai-lisa', name:'Zimtschnecke', avatar:'blau-13', color:'#e0664f' },
-  { id:'ai-lara', name:'Luna', avatar:'gruen-13', color:'#7a9cc6' },
 ];
 function aiResidentId(name) {
   return 'ai-' + String(name || '').toLowerCase()
@@ -1662,6 +1907,20 @@ function aiTempoFactor(id) {
 function seedAiResidents(store) {
   ensureStore(store);
   store.aiOnline = store.aiOnline || {};
+  // Der Pool ist die Wahrheit: KI-Profile, deren ID nicht (mehr) in
+  // AI_RESIDENTS steht, werden entfernt – so verschwindet z. B.
+  // „Luna“ (ai-lara) beim nächsten Seed auch aus einem Live-Bestand,
+  // in dem sie noch herumliegt (Dennis, 31.12.2026: echte Spielerin
+  // heißt so). Gelöscht wird AUSSCHLIESSLICH, was ai:true trägt und
+  // nicht im Pool ist – menschliche Profile (auch eine echte
+  // Spielerin namens „Luna“) werden nie angefasst. Die
+  // Aufräum-Schleifen unten ziehen die aiOnline-/aiOnlineUntil-
+  // Einträge entfernter IDs gleich mit leer. Idempotent.
+  const poolIds = new Set(AI_RESIDENTS.map(d => d.id || aiResidentId(d.name)));
+  for (const id of Object.keys(store.players || {})) {
+    const p = store.players[id];
+    if (p && p.ai && !poolIds.has(id)) delete store.players[id];
+  }
   let created = 0;
   for (const def of AI_RESIDENTS) {
     const id = def.id || aiResidentId(def.name);
@@ -1891,4 +2150,4 @@ function aiWorldTick(store, rand = Math.random, opts = {}) {
   const match = rand() < 0.65 ? aiSimulateMatch(store, rand) : null;
   return { changed: created > 0 || rotated || !!match, created, match };
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, STATS_SESSIONS_MAX, STATS_GAMES_MAX, STATS_SESSION_GAP_MS, STATS_EVENTS_MAX, FUNNEL_KINDS, statsTouchSession, statsPatchSession, statsOpenSession, statsNoteConnEvent, statsNoteEvent, statsRecordGameEntry, statsMarkRematch, statsAggregates, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, emptyAiStats, ensureAiStats, resetAiResidentProgress, AI_XP_RATE, aiTempoFactor, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick, berlinHour, aiTargetBand, aiTargetCount, aiDayType, aiPreferredTypes, AI_SESSION_MS, aiSessionEnd };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, STATS_SESSIONS_MAX, STATS_GAMES_MAX, STATS_SESSION_GAP_MS, STATS_EVENTS_MAX, FUNNEL_KINDS, statsTouchSession, statsPatchSession, statsOpenSession, statsNoteConnEvent, statsNoteEvent, statsRecordGameEntry, statsMarkRematch, statsAggregates, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, WEEKLY_REWARDS, berlinWeekKey, weeklyRewardFor, recordWeekly, weeklyStatus, LOGIN_CHALLENGE_TARGET, LOGIN_CHALLENGE_TITLE, LOGIN_CHALLENGE_UNLOCK_ID, loginChallengeStatus, recordLoginChallenge, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, emptyAiStats, ensureAiStats, resetAiResidentProgress, AI_XP_RATE, aiTempoFactor, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick, berlinHour, aiTargetBand, aiTargetCount, aiDayType, aiPreferredTypes, AI_SESSION_MS, aiSessionEnd };

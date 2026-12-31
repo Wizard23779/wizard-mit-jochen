@@ -403,15 +403,22 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   console.log('OK Statistik: Revanche-Vermerk + Revanche-Partie');
 
   // Partie abgebrochen: einziger Mensch verlässt das laufende Spiel.
+  // Dennis-Korrektur zu v129: KEIN Away-Platz mehr – der Tisch des
+  // einzigen Menschen löst sich beim Verlassen auf und die Partie
+  // wird sofort als Abbruch vermerkt (Grund „aufgeloest“), mit dem
+  // Stand und dem Aussteiger-Vermerk aus dem Verlassen-Moment.
   const host2 = await post('/api/tables', { name: 'StatGast', playerCount: 3, rounds: 5, mode: 'basis' });
   await post(`/api/tables/${host2.data.tableId}/action`, { token: host2.data.token, type: 'start' });
   const left = await post(`/api/tables/${host2.data.tableId}/action`, { token: host2.data.token, type: 'leave' });
-  assert.strictEqual(left.data.dissolved, true, 'Tisch nach Verlassen aufgelöst');
+  assert.strictEqual(left.data.left, true, 'Verlassen muss klappen');
+  assert.ok(!left.data.away, 'Verlassen ergibt KEINEN Away-Platz mehr (kein Wiedereinstieg)');
+  assert.strictEqual(left.data.dissolved, true, 'Tisch des einzigen Menschen löst sich auf');
+  assert.ok(!tables.get(host2.data.tableId), 'Tisch ist nach dem Verlassen weg');
   games = server._ranking().statsGames;
   const ab2 = games.find(g => g.tableId === host2.data.tableId);
   assert.ok(ab2, 'abgebrochene Partie eingetragen');
   assert.strictEqual(ab2.outcome, 'aborted', 'Partie als abgebrochen vermerkt');
-  assert.strictEqual(ab2.abortReason, 'aufgeloest', 'Abbruchgrund: Tisch aufgelöst');
+  assert.strictEqual(ab2.abortReason, 'aufgeloest', 'Abbruchgrund: Tisch beim Verlassen aufgelöst');
   assert.deepStrictEqual(ab2.humans, ['StatGast'], 'Abbruch trägt die echten Spieler');
   assert.ok(ab2.roundsPlayed < ab2.totalRounds, 'Abbruch vor der letzten Runde');
   // Vertiefte Abbruch-Daten: Stand im Moment + Aussteiger-Vermerk.
@@ -456,7 +463,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   assert.ok((t3.history || []).length >= 1, 'Runde 1 wurde echt gespielt');
   assert.strictEqual(t3.round, 2, 'Runde 2 erreicht');
   const left3 = await post(`/api/tables/${host3.data.tableId}/action`, { token: host3.data.token, type: 'leave' });
-  assert.strictEqual(left3.data.dissolved, true, 'Verlaufs-Tisch nach Verlassen aufgelöst');
+  assert.strictEqual(left3.data.left, true, 'Verlaufs-Tisch: Verlassen muss klappen');
+  assert.ok(!left3.data.away, 'Verlaufs-Tisch: KEIN Away-Platz mehr (kein Wiedereinstieg)');
+  assert.strictEqual(left3.data.dissolved, true, 'Verlaufs-Tisch löst sich beim Verlassen auf');
+  assert.ok(!tables.get(host3.data.tableId), 'Verlaufs-Tisch ist nach dem Verlassen weg');
   games = server._ranking().statsGames;
   const ab3 = games.find(g => g.tableId === host3.data.tableId);
   assert.ok(ab3, 'Verlaufs-Partie eingetragen');

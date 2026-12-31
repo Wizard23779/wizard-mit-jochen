@@ -1,10 +1,10 @@
 // SHADOWTRICK Service Worker
 // Strategie: HTML/JS/CSS/JSON network-first (immer frisch, Cache nur offline),
 // Kartenbilder/Icons cache-first (Dateinamen sind versioniert), API nie cachen.
-const CACHE = 'shadowtrick-v127';
-const CORE = ['/', '/index.html', '/app.js?v=127', '/style.css?v=127', '/cards.json',
+const CACHE = 'shadowtrick-v129';
+const CORE = ['/', '/index.html', '/app.js?v=129', '/style.css?v=129', '/cards.json',
   '/anleitung.html', '/manifest.webmanifest', '/icon-192-shadowtrick.png',
-  '/icon-512-shadowtrick.png', '/cards/rueckseite-shadowtrick.webp', '/cards/rueck-urwyrm-v2.webp', '/cards/rueck-irrlicht-v2.webp', '/cards/rueck-mondbestie-v2.webp', '/cards/rueck-bannkreis-v2.webp', '/cards/rueck-feuerberge-v2.webp', '/cards/rueck-tiefsee-v2.webp', '/cards/rueck-waldgeist-v2.webp', '/cards/rueck-sphinx-v2.webp', '/menu-bg.webp', '/portal-start.webp', '/avatar-bg-feuerberge.webp',
+  '/icon-512-shadowtrick.png', '/cards/rueckseite-shadowtrick.webp', '/cards/rueck-urwyrm-v2.webp', '/cards/rueck-irrlicht-v2.webp', '/cards/rueck-mondbestie-v2.webp', '/cards/rueck-bannkreis-v2.webp', '/cards/rueck-feuerberge-v2.webp', '/cards/rueck-tiefsee-v2.webp', '/cards/rueck-waldgeist-v2.webp', '/cards/rueck-sphinx-v2.webp', '/cards/rueck-mondphasen.webp', '/cards/rueck-sternenrunen.webp', '/cards/rueck-drachenauge.webp', '/menu-bg.webp', '/portal-start.webp', '/avatar-bg-feuerberge.webp',
   '/musik-dunkel.ogg', '/musik-intro-v2.ogg', '/jsqr.js'];
 
 self.addEventListener('install', e => {

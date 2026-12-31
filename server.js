@@ -53,6 +53,63 @@ function seatInOtherGame(prof, excludeId) {
   }
   return null;
 }
+// Neuanlage ersetzt altes Spiel (Dennis, v129): Wer ein neues Spiel
+// erstellt, während sein altes noch offen ist, gibt das alte auf –
+// Solo-/Bot-Tisch oder eigene Lobby wird gelöscht; sitzen noch
+// andere Menschen am alten Tisch, steigt er dort nur aus (Bot
+// übernimmt seinen Platz, die Partie läuft für die anderen weiter).
+function replaceExistingGame(t, prof) {
+  const seat = t.players.findIndex(p => p.claimed && !p.isBot && samePerson(p, prof));
+  if (seat < 0) return;
+  if (t.phase === 'lobby') {
+    E.leaveTable(t, seat);
+    const humansLeft = t.players.some(p => p.claimed && !p.isBot);
+    if (!humansLeft && !t.aiHost) {
+      clearTimeout(t._timer); t._timer = null; t._timerKind = null;
+      tables.delete(t.id); saveSoon();
+    } else { restartStartCountdown(t); touch(t); }
+    return;
+  }
+  noteStatsLeave(t, seat, 'leave');
+  E.leaveTable(t, seat); // ohne Away: er startet bewusst ein neues Spiel
+  const humansLeft = t.players.some(p => p.claimed && !p.isBot);
+  if (!humansLeft) {
+    finalizeStatsGame(t, 'aborted', 'aufgeloest');
+    clearTimeout(t._timer); t._timer = null; t._timerKind = null;
+    tables.delete(t.id); saveSoon();
+  } else { touch(t); schedule(t); }
+}
+// Spieler-Status für Freunde-/Alle-Spieler-Listen (v129, Dennis):
+// Wer an einem Tisch in der Lobby-Phase sitzt → 'lobby' („Spiel
+// offen“), wer in einer laufenden Partie sitzt → 'playing'
+// („Im Spiel“). Berechnet aus der Tische-Map; simulierte Partien
+// der KI-Bewohner laufen nicht über Tische und zählen darum nicht.
+function activityByProfile() {
+  const map = new Map();
+  for (const t of tables.values()) {
+    if (!t || t.dev || t.phase === 'gameEnd') continue;
+    const act = t.phase === 'lobby' ? 'lobby' : 'playing';
+    for (const p of t.players || []) {
+      if (p.claimed && p.profileId) {
+        if (act === 'playing' || !map.has(p.profileId)) map.set(p.profileId, act);
+      }
+    }
+  }
+  return map;
+}
+// Freunde-Antworten (friendsData) mit dem Spieler-Status anreichern:
+// Freunde, Kandidaten und offene Anfragen bekommen ihr activity-Feld.
+function enrichFriendsActivity(data) {
+  if (!data) return data;
+  const activity = activityByProfile();
+  for (const listName of ['friends', 'candidates', 'requestsIn']) {
+    for (const p of data[listName] || []) {
+      const a = activity.get(p.id);
+      if (a) p.activity = a;
+    }
+  }
+  return data;
+}
 // --- Geister-Tische (Dennis-Befund 31.12.): „Zurück ins Spiel“ zeigte
 // ein Spiel, das es gar nicht mehr geben dürfte – beitreten ging
 // nicht, verlassen ging nicht, nach dem lokalen Löschen tauchte es
@@ -571,6 +628,10 @@ async function noteProfileVisit(req, prof) {
     // Heartbeat könnte den Eintrag schon gesetzt haben.
     if (R.hasProfileVisitOn(ranking, prof.profileId, day)) return false;
     R.recordVisit(ranking, { profileId: prof.profileId, name: prof.name, region });
+    // Login-Challenge (v129): Der erste Profil-Besuch des Tages ist
+    // der tägliche Login – Serie/Freischaltung im Profil fortschreiben
+    // (idempotent, falls der Besuchseintrag schon weggeräumt war).
+    R.recordLoginChallenge(ranking, prof.profileId, day);
     saveRanking();
     return true;
   } catch { return false; }
@@ -675,6 +736,17 @@ function lobbyPayload(profileId = '', opts = {}) {
       && now - (t.lastSeen || 0) < GAME_ONLINE_TTL_MS
       && (t.players || []).some(p => p.claimed && !p.isBot));
   const data = R.lobbyData(ranking, profileId, now);
+  // Spieler-Status (v129): „Spiel offen“ (Lobby-Phase) / „Im Spiel“
+  // (laufende Partie) aus der Tische-Map anreichern – die Ranglisten-
+  // Daten kennen die Tische nicht. Offline → kein Status-Feld
+  // (Client zeigt dann nichts). Bewohner zählen mit: eigene offene
+  // Lobby = „Spiel offen“; ihre simulierten Partien laufen nicht
+  // über Tische und zählen darum NICHT als „Im Spiel“.
+  const activity = activityByProfile();
+  for (const p of data.profiles) {
+    const a = activity.get(p.id);
+    if (a) p.activity = a;
+  }
   const onlineProfileIds = new Set(presence.identities.map(x => x.profileId).filter(Boolean));
   // KI-Bewohner (lebendige Welt) haben keine Presence-Session – ihr
   // Online-Status kommt aus der Simulation (store.aiOnline).
@@ -684,7 +756,8 @@ function lobbyPayload(profileId = '', opts = {}) {
     if (x.profileId) {
       const p = data.profiles.find(y => y.id === x.profileId);
       return p ? { id:p.id, name:p.name, title:p.title, level:p.level, avatar:p.avatar,
-        avatarImg:p.avatarImg, color:p.color, own:p.own, guest:false, online:true }
+        avatarImg:p.avatarImg, color:p.color, own:p.own, guest:false, online:true,
+        activity: p.activity || null }
         : { id:x.profileId, name:'Spieler', guest:false, online:true };
     }
     guestNo++;
@@ -695,7 +768,8 @@ function lobbyPayload(profileId = '', opts = {}) {
   for (const p of data.profiles) {
     if (p.ai && p.online && !onlinePeople.some(x => x.id === p.id))
       onlinePeople.push({ id:p.id, name:p.name, title:p.title, level:p.level, avatar:p.avatar,
-        avatarImg:p.avatarImg, color:p.color, own:false, guest:false, online:true, ai:true });
+        avatarImg:p.avatarImg, color:p.color, own:false, guest:false, online:true, ai:true,
+        activity: p.activity || null });
   }
   const payload = {
     ...data,
@@ -1593,19 +1667,6 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         const creatorProf = E.normalizeProfile(b.profile, (b.name || 'Spieler 1'));
         let existingGame = seatInOtherGame(creatorProf, null);
-        if (existingGame && existingGame.phase !== 'lobby'
-            && Date.now() - humanContactAt(existingGame) > ZOMBIE_PLAYING_MS) {
-          // Geister-Tisch (Dennis-Befund): Das alte „Spiel“ hat seit
-          // über einer Stunde keinen Menschen mehr gesehen – es wird
-          // verworfen (Platz frei, Tisch gelöscht) und stattdessen
-          // frisch erstellt, statt den Spieler für immer auf einen
-          // Wiedereinstieg in ein totes Spiel zu verweisen.
-          finalizeStatsGame(existingGame, 'aborted', 'verwaist');
-          clearTimeout(existingGame._timer); existingGame._timer = null; existingGame._timerKind = null;
-          tables.delete(existingGame.id); saveSoon();
-          console.log(`Shadowtrick: Geister-Tisch ${existingGame.id} beim Erstellen verworfen`);
-          existingGame = null;
-        }
         if (existingGame) {
           // Wartet die eigene Lobby noch, ist das kein Fehler, sondern
           // ein Wiedereinstieg: Die Setup-Ansicht fragt mit rejoinLobby
@@ -1616,15 +1677,21 @@ const server = http.createServer(async (req, res) => {
           // gegangen und kam nicht weiter).
           if (existingGame.phase === 'lobby' && b.rejoinLobby === true)
             return json(res, 200, { tableId: existingGame.id, existing: true, phase: 'lobby' });
-          return json(res, 400, { error: existingGame.phase === 'lobby'
-            ? 'Deine Lobby wartet noch auf dich. Über „Zurück ins Spiel“ kommst du wieder hinein – oder verlasse sie dort über das rote ✕, dann kannst du ein neues Spiel starten.'
-            : 'Du bist schon in einem laufenden Spiel. Über „Zurück ins Spiel“ kommst du wieder hinein – oder verlasse es dort über das rote ✕, dann kannst du ein neues starten.' });
+          // Neuanlage ersetzt altes Spiel (Dennis, v129): Kein
+          // Blockieren mehr – das alte Spiel wird aufgegeben
+          // (Solo-Tisch/Lobby gelöscht, bei Mitspielern steigt er
+          // aus und ein Bot übernimmt), dann wird frisch erstellt.
+          replaceExistingGame(existingGame, creatorProf);
+          existingGame = null;
         }
         const hostToken = token();
         const dailyDate = berlinDateKey();
         // Tages-Challenge: Die Variante des Tages (deterministisch aus
         // dem Datum) bestimmt Paket, Spielerzahl, Runden, Bot-Stärke
-        // und Twists – für alle Spieler am selben Tag gleich.
+        // und Twists – für alle Spieler am selben Tag gleich. Die
+        // Kartenfolge ist dagegen für jeden Spieler und jeden Versuch
+        // zufällig (Dennis, 31.12.2026) – Daily-Tische bekommen deshalb
+        // bewusst KEINEN Datums-Seed (seed: null).
         const dv = b.daily ? E.dailyVariant(dailyDate) : null;
         const t = E.createTable({ hostName: (b.name||'Spieler 1').slice(0,20), hostToken,
           profile: b.profile, playerCount: b.daily ? dv.playerCount : b.playerCount, rounds: b.rounds, mode: b.daily ? dv.mode : b.mode, specials: b.daily ? dv.specials : b.specials,
@@ -1633,7 +1700,7 @@ const server = http.createServer(async (req, res) => {
           trumpFirstRound: b.daily ? dv.trumpFirstRound : b.trumpFirstRound === true,
           difficulty: b.daily ? dv.difficulty : b.difficulty, tempo: b.tempo, announce: b.announce, tutorial: b.tutorial === true,
           tutorialSpecial: b.tutorialSpecial === true,
-          daily: b.daily === true, dailyDate, dailySpec: dv, seed: b.daily ? 'shadowtrick-daily-' + dailyDate : null,
+          daily: b.daily === true, dailyDate, dailySpec: dv, seed: null,
           seriesGames: b.seriesGames });
         tables.set(t.id, t); noteHumanContact(t); touch(t);
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
@@ -1750,7 +1817,16 @@ const server = http.createServer(async (req, res) => {
         const board = R.dailyLeaderboard(ranking, date);
         const status = R.dailyStatus(ranking, date, url.searchParams.get('profileId') || '');
         const dv = E.dailyVariant(date);
+        // Wochen-Challenge (v129): Belohnung der Woche, eigener
+        // Fortschritt und die Wochen-Rangliste der laufenden Woche.
+        const weekly = R.weeklyStatus(ranking, url.searchParams.get('profileId') || '');
+        // Login-Challenge (v129): Fortschritt + Belohnung für den
+        // kompakten Block unter der Wochen-Challenge (Gäste bekommen
+        // den Null-Stand mit guest-Kennzeichen, gezählt wird nur mit
+        // Profil über den Presence-Heartbeat).
+        const loginChallenge = R.loginChallengeStatus(ranking, url.searchParams.get('profileId') || '');
         return json(res, 200, { ...board, open: status.open, doneToday: status.done, myScore: status.score, myGames: status.games,
+          weekly, loginChallenge,
           variant: { key: dv.key, title: dv.title, description: dv.description, twists: dv.twists,
             playerCount: dv.playerCount, totalRounds: dv.totalRounds, mode: dv.mode, modeLabel: dv.modeLabel,
             difficulty: dv.difficulty, difficultyLabel: dv.difficultyLabel, bidMode: dv.bidMode, bidModeLabel: dv.bidModeLabel } });
@@ -1944,6 +2020,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && parts[1] === 'friends' && parts.length === 2) {
         prunePresenceSessions();
         const data = R.friendsData(ranking, url.searchParams.get('profileId') || '', url.searchParams.get('q') || '');
+        enrichFriendsActivity(data);
         data.openGames = openGamesList();
         return json(res, 200, data);
       }
@@ -1975,6 +2052,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 400, { error:'Freund nicht gefunden.' });
         saveRanking();
         const data = R.friendsData(ranking, prof.profileId, '');
+        enrichFriendsActivity(data);
         data.openGames = openGamesList();
         return json(res, 200, data);
       }
@@ -1991,7 +2069,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'GET' && parts.length === 3) {
         const tok = url.searchParams.get('token');
-        const seat = seatOf(t, tok);
+        let seat = seatOf(t, tok);
         // Sondieren (probe=1, Wiedereinstiegs-Suche im Menü) ist KEINE
         // Anwesenheit: Es frischt weder lastSeen noch die Sitz-
         // Anwesenheit auf und startet keinen Bot-Takt – sonst hält
@@ -2089,11 +2167,16 @@ const server = http.createServer(async (req, res) => {
           t.kickVote = null; t._turnKey = null; t._turnSince = Date.now(); t.version++;
         }
         if (b.type === 'leave') {
-          // Bewusstes Verlassen (Lobby-✕, Beenden, Hauptmenü-✕): Platz
-          // wird echt freigegeben – Lobby: Platz frei + Führungs-
-          // Nachfolge nach Beitrittsreihenfolge; laufendes Spiel: Bot
-          // übernimmt. Ist danach kein Mensch mehr am Tisch, wird der
-          // Tisch aufgelöst.
+          // Bewusstes Verlassen (Lobby-✕, Beenden, Hauptmenü-✕).
+          // Lobby: Platz wird echt freigegeben (+ Führungs-Nachfolge
+          // nach Beitrittsreihenfolge); ist danach kein Mensch mehr
+          // da, wird der Tisch aufgelöst. LAUFENDE Partie („Wer geht,
+          // wird ersetzt“): Ein Bot übernimmt den Platz und die
+          // Partie läuft für die anderen weiter – der Aussteiger ist
+          // aber endgültig raus, KEIN Wiedereinstieg (Dennis-
+          // Korrektur zu v129; Wiedereinstieg bleibt nur bei
+          // Verbindungsverlust/App-Schließen ohne Beenden). War er
+          // der einzige Mensch, wird der Tisch wie bisher aufgelöst.
           noteStatsLeave(t, seat, 'leave'); // Statistik: Aussteiger-Vermerk (vor der Bot-Übernahme)
           E.leaveTable(t, seat);
           const humansLeft = t.players.some(p => p.claimed && !p.isBot);
