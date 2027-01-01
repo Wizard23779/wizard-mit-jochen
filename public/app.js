@@ -2217,7 +2217,11 @@ function playCardFx(cardId, play, s, prevTrump) {
         // die Szene, mitgerissen von dichten Staub-/Lichtströmen:
         // eine zerberstende Welt. Der Drachen-Schatten bleibt nur
         // noch als schwacher, einmaliger Vorbeizug.
-        const cine = fxEl('fx-cine', innerWidth / 2, innerHeight / 2);
+        // fx-cine deckt per CSS (inset: 0) den GANZEN Bildschirm ab –
+        // die Verankerung muss 0,0 sein: Eine Inline-Position in der
+        // Bildmitte würde das inset schlagen und die Abdunklung nur
+        // ins untere rechte Viertel legen (schwarzer Kasten, v130).
+        const cine = fxEl('fx-cine', 0, 0);
         fxLater(() => cine.remove(), 2100);
         const d = fxEl('fx-shadow-dragon', 0, 0);
         d.innerHTML = `<img src="${cardImg('sonder-drache')}" alt="">`;
@@ -3247,7 +3251,7 @@ function friendRequestsHtml(data) {
   if (!reqs.length) return '';
   return `<div class="friend-request-box"><h3 class="menu-subheading">📩 Freundschaftsanfragen (${reqs.length})</h3>`
     + reqs.map(p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
-      <span class="friend-name">${nameSpanHtml(displayName(p))}<small>möchte dein Freund sein</small></span>
+      <span class="friend-name">${nameSpanHtml(displayName(p))}<small>${playerStatusText(p)} · möchte dein Freund sein</small></span>
       ${friendButtons({ ...p, friendState:'incoming' })}</div>`).join('') + '</div>';
 }
 function bindFriendButtons(refresh) {
@@ -3860,6 +3864,10 @@ const UPDATE_NOTES = {
   ] },
   127: { date: '2026-12-31', items: [
     'Fehler bei Sonderkarte Bannkreis wurde behoben',
+  ] },
+  130: { date: '2027-01-01', items: [
+    'Die Turnierserie ist raus – jedes Spiel zählt jetzt für sich als Einzelspiel.',
+    'Optionen aufgeräumt: Die eigene Spielernamen-Zeile ist dort entfernt.',
   ] },
   129: { date: '2026-12-31', title: 'Neujahrs-Update 1.1', items: [
     'Neu: „Schnelles Spiel“ im Hauptmenü – ein Tipp und die Partie startet mit zufälligen Einstellungen.',
@@ -4631,7 +4639,6 @@ function optionsMenu() {
     <div class="panel menu-panel">
       <h2 class="menu-heading">⚙ Optionen</h2>
       <button class="btn" id="opt-rules">${ICONS.book} Regeln & Anleitung</button>
-      ${identityFieldHtml()}
       <label>Standard-Schwierigkeit der Bots</label>
       <select id="opt-difficulty">
         <option value="lehrling" ${o.difficulty==='lehrling'?'selected':''}>Lehrling</option>
@@ -4667,7 +4674,8 @@ function optionsMenu() {
     </div>
     <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
   const saved = () => { const el = $('#opt-saved'); if (el) el.textContent = '✓ Gespeichert.'; };
-  bindIdentityField();
+  // Keine eigene Spielernamen-Zeile mehr in den Optionen (Dennis,
+  // v130): Name/Level stehen im Profil – hier kein identityFieldHtml.
   $('#opt-rules').onclick = showRules; // Regeln wohnen jetzt in den Optionen (Dennis)
   $('#opt-difficulty').onchange = e => { localStorage.setItem('wiz-difficulty', e.target.value); saved(); };
   $('#opt-tempo').onchange = e => { localStorage.setItem('wiz-tempo', e.target.value); saved(); };
@@ -4747,11 +4755,6 @@ function setupMenu() {
         <option value="schatten" ${difficulty==='schatten'?'selected':''}>Aufsteiger</option>
         <option value="bannkreis" ${difficulty==='bannkreis'?'selected':''}>Bannkreis-Meister</option>
         <option value="erzmagier" ${difficulty==='erzmagier'?'selected':''}>Erzmagier</option>
-      </select>
-      <label>Turnierserie (mehrere Spiele, Punkte zählen zusammen)</label>
-      <select id="series-games">
-        <option value="1">Einzelspiel</option><option value="2">Turnier: 2 Spiele</option>
-        <option value="3">Turnier: 3 Spiele</option><option value="5">Turnier: 5 Spiele</option>
       </select>
       <label>Ansage-Modus</label>
       <select id="bidmode">
@@ -4853,7 +4856,7 @@ function setupMenu() {
     const specials = mode === 'custom'
       ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
     return { playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
-      einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, trumpFirstRound: $('#trump-r1').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce, seriesGames:+$('#series-games').value };
+      einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, trumpFirstRound: $('#trump-r1').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce };
   };
   // Formular auf die Einstellungen der BESTEHENDEN Lobby stellen
   // (nicht auf alte lokale Werte), damit der Gastgeber genau das
@@ -4873,7 +4876,6 @@ function setupMenu() {
     localStorage.setItem('wiz-rounds', s.tournament ? 'turnier'
       : (s.totalRounds === standard ? '0' : ([5,8].includes(s.totalRounds) ? String(s.totalRounds) : '0')));
     if (s.difficulty) { difficulty = s.difficulty; $('#difficulty').value = difficulty; localStorage.setItem('wiz-difficulty', difficulty); }
-    $('#series-games').value = s.series ? String(s.series.games) : '1';
     plusMinus = !!s.plusMinus; localStorage.setItem('wiz-plusminus', plusMinus ? '1' : '0');
     $('#einfarbig').checked = !!s.einfarbig; localStorage.setItem('wiz-einfarbig', s.einfarbig ? '1' : '0');
     $('#grossmagier').checked = !!s.grossmagier; localStorage.setItem('wiz-grossmagier', s.grossmagier ? '1' : '0');
@@ -6259,12 +6261,18 @@ function renderGame() {
     const rel = (p.seat - state.mySeat + n) % n;
     const [x, y, side] = SEATS[n][rel];
     const play = trickSucked ? null : playOf(p.seat); // abgeräumter Stich bleibt vom Tisch
-    // 6 Spieler, untere Reihe: Das Karten-Label steht ÜBER der Karte
-    // (zur Tischmitte hin, wie bei der eigenen Karte) – unter der
-    // Karte würde es auf kurzen Tischen mit der Box darunter
-    // kollidieren. So sitzt jedes Label in der eigenen Spalte
-    // mittig bei seiner Karte (Mockup-Anordnung).
-    const lowerCls = n===6 && side==='bottom' && rel!==0 ? ' lower-card' : '';
+    // Karten-Label-Position für ALLE Spielerzahlen und ALLE Karten
+    // (Sonderkarten, Magier, Gaukler, Doppelgänger-Ansage – alles
+    // läuft über dasselbe choice-tag in diesem Render-Pfad):
+    // Regel (Dennis, 01.01.2027, v130): Karten der oberen Reihe →
+    // Label UNTER der Karte, Karten der unteren Reihe → Label ÜBER
+    // der Karte (zur Tischmitte hin). Maßgeblich ist die Ring-Reihe
+    // der Karte (RING-y > 50 = untere Reihe), nicht die Spielerzahl
+    // – die alte Fassung galt nur für 6 Spieler, dadurch stand z. B.
+    // ein Doppelgänger als Magier am unteren Sitz bei 3–5 Spielern
+    // falsch UNTER der Karte. Die eigene Karte (rel 0) trägt schon
+    // per own-card dieselbe Über-der-Karte-Regel.
+    const lowerCls = RING[n][rel][1] > 50 && rel!==0 ? ' lower-card' : '';
     html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}</div>`;
     if (!play && forehead && p.seat !== state.mySeat && p.hand.length) {
       // Verdeckte Karte (Runde 1) liegt wie eine gespielte Karte auf
@@ -6319,7 +6327,6 @@ function renderGame() {
   } else if (state.phase==='roundEnd') {
     html += `<button class="btn slim" id="next">Nächste Runde</button>`;
   } else if (state.phase==='gameEnd') {
-    const seriesNext = state.series && !state.series.finished;
     const vote = state.rematchVote;
     if (vote) {
       // Revanche-Abstimmung läuft: Stand für alle sichtbar, wer noch
@@ -6340,7 +6347,6 @@ function renderGame() {
         <button class="btn slim secondary" id="again">Neues Spiel</button></div>`;
     } else {
       html += `<div class="end-actions">
-        ${seriesNext ? '<button class="btn slim primary" id="next-series">🏟️ Nächstes Turnierspiel</button>' : ''}
         ${state.rematchId ? '<button class="btn slim primary" id="join-rematch">🔁 Revanche beitreten</button>'
           : '<button class="btn slim primary" id="rematch">🔁 Revanche</button>'}
         <button class="btn slim secondary" id="again">Neues Spiel</button></div>`;
@@ -6420,11 +6426,8 @@ function scoreTable() {
         `<div class="hint">🎁 Wochen-Challenge geschafft! Neuer Kartenrücken „${esc(a.weeklyUnlock.backLabel)}“ + Titel „${esc(a.weeklyUnlock.title)}“ freigeschaltet.</div>`).join('') : '';
   const achAward = state.phase === 'gameEnd' && state.achievementAward && state.achievementAward.length
     ? `<div class="hint award-box">✨ Neuer Erfolg: ${state.achievementAward.map(a=>`${esc(displayName(state.players[a.seat]))}: ${esc((a.unlockedNames || a.unlocked).join(', '))} (+${a.xpGain || 0} EP)`).join(' · ')}</div>` : '';
-  const seriesBox = state.series ? `<div class="hint">🏟️ Turnier Spiel ${state.series.current}/${state.series.games}: ${
-    Object.entries(state.series.scores||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${esc(state.series.names[k]||k)} ${v}`).join(' · ') || 'noch keine Punkte'
-    }${state.series.finished && state.series.winnerName ? `<br><b>Turniersieger: ${esc(state.series.winnerName)} 👑</b>` : ''}</div>` : '';
   const title = state.phase === 'gameEnd' ? 'Spiel vorbei – Punkte' : `Runde ${state.round} fertig – Punkte`;
-  return `<div class="panel score-panel"><h3>${title}</h3>${award}${xpAward}${ladderAward}${dailyAward}${weeklyAward}${achAward}${seriesBox}
+  return `<div class="panel score-panel"><h3>${title}</h3>${award}${xpAward}${ladderAward}${dailyAward}${weeklyAward}${achAward}
     <div class="score-scroll"><table class="scores score-table">
     <colgroup><col class="col-player"><col class="col-num"><col class="col-num"><col class="col-num"><col class="col-total"></colgroup>
     <thead><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Runde</th><th>Gesamt</th></tr></thead>
@@ -6461,7 +6464,6 @@ function bindGame() {
   const histBtn=$('#history'); if(histBtn) histBtn.onclick=showHistory;
   const emBtn=$('#emotes'); if(emBtn) emBtn.onclick=showEmotes;
   const rem=$('#rematch'); if(rem) rem.onclick=()=>requestRematch('rematch');
-  const ns=$('#next-series'); if(ns) ns.onclick=()=>requestRematch('nextSeries');
   const jr=$('#join-rematch'); if(jr) jr.onclick=()=>joinTableById(state.rematchId);
   const vy=$('#vote-yes'); if(vy) vy.onclick=()=>act({type:'rematchVote',accept:true});
   const vn=$('#vote-no'); if(vn) vn.onclick=()=>act({type:'rematchVote',accept:false});

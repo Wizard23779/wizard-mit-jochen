@@ -289,18 +289,61 @@ const R = require('../ranking');
   assert.strictEqual(R.heartbeat(store,{id:'p2',name:'Sophia'}).invites[0].tableId, 't123');
 }
 
-// Turnierserie-Struktur
+// Turnierserie entfernt (Dennis, 01.01.2027, v130): Spiele sind
+// immer Einzelspiele – auch mit seriesGames-Wunsch entsteht keine
+// Serie, die Ansicht zeigt series: null.
 {
   const t = E.createTable({ seriesGames:3, profile:{id:'p1',name:'Dennis'} });
-  assert.deepStrictEqual([t.series.games,t.series.current], [3,1]);
-  assert.strictEqual(E.viewFor(t,0).series.games, 3);
+  assert.strictEqual(t.series, null, 'Turnierserie entfernt: createTable darf keine Serie anlegen');
+  assert.strictEqual(E.viewFor(t,0).series, null, 'Turnierserie entfernt: view.series muss null sein');
+}
+
+// Profil-Bereinigung v130 (Dennis): Die zwei Alt-Profile werden beim
+// Store-Laden restlos entfernt (inkl. Freundes-Verweisen), Haupt-
+// profil/Ka05/Luna bleiben unberührt; die Bereinigung läuft einmalig.
+{
+  const store = R.emptyStore();
+  const mk = (id, name) => ({ id, name, avatar: null, title: '', color: '', categories: {} });
+  store.players['p-my9afk82-820bw3v3'] = mk('p-my9afk82-820bw3v3', 'Stichjäger Dennis');
+  store.players['p-my9903ks-h148m15p'] = mk('p-my9903ks-h148m15p', 'Testprofil Jochen');
+  store.players['p-my9ow5l2-7tr4h195'] = mk('p-my9ow5l2-7tr4h195', 'Dennis');
+  store.players['p-mya2meg0-zarjoute'] = mk('p-mya2meg0-zarjoute', 'Ka05');
+  store.players['p-myac3pwy-ceydvyty'] = mk('p-myac3pwy-ceydvyty', 'Luna');
+  store.friends['p-my9ow5l2-7tr4h195'] = ['p-my9afk82-820bw3v3', 'p-mya2meg0-zarjoute'];
+  store.friendRequests.push({ from: 'p-my9903ks-h148m15p', to: 'p-my9ow5l2-7tr4h195', at: 1 });
+  R.ensureStore(store);
+  assert.ok(!store.players['p-my9afk82-820bw3v3'], 'Purge v130: Alt-Profil Stichjäger Dennis nicht entfernt');
+  assert.ok(!store.players['p-my9903ks-h148m15p'], 'Purge v130: Testprofil Jochen nicht entfernt');
+  for (const keep of ['p-my9ow5l2-7tr4h195', 'p-mya2meg0-zarjoute', 'p-myac3pwy-ceydvyty'])
+    assert.ok(store.players[keep], 'Purge v130: geschütztes Profil fehlt: ' + keep);
+  assert.deepStrictEqual(store.friends['p-my9ow5l2-7tr4h195'], ['p-mya2meg0-zarjoute'],
+    'Purge v130: Freundes-Verweis auf Alt-Profil nicht bereinigt');
+  assert.strictEqual(store.friendRequests.length, 0, 'Purge v130: Anfrage des Testprofils nicht bereinigt');
+  assert.strictEqual(store.profilePurgeV130, true, 'Purge v130: Einmal-Flag fehlt');
+}
+
+// Bewohner-Titel (Dennis, v130): Jeder der 27 Bewohner trägt einen
+// Titel aus dem Katalog, deterministisch pro ID zugeordnet.
+{
+  const store = R.emptyStore();
+  R.seedAiResidents(store);
+  const residents = R.aiProfiles(store);
+  assert.strictEqual(residents.length, 27, 'Bewohner-Pool muss 27 sein');
+  for (const p of residents) {
+    assert.ok(p.title && R.AI_RESIDENT_TITLES.includes(p.title),
+      'Bewohner ohne Katalog-Titel: ' + p.id);
+    assert.strictEqual(p.title, R.aiResidentTitle(p.id),
+      'Bewohner-Titel nicht deterministisch: ' + p.id);
+  }
 }
 
 // Client-Marker
 {
   const app = fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
-  for (const marker of ['menu-daily','prof-achievements','menu-friends','showEmotes','showHistory','requestRematch','next-series','series-games','cardback-grid'])
+  for (const marker of ['menu-daily','prof-achievements','menu-friends','showEmotes','showHistory','requestRematch','cardback-grid'])
     assert.ok(app.includes(marker), 'Client-Marker fehlt: '+marker);
+  for (const gone of ['next-series', 'series-games', 'Turnierserie (mehrere Spiele'])
+    assert.ok(!app.includes(gone), 'Turnierserie-Überrest im Client: '+gone);
   assert.ok(!app.includes('Ansagen. Stiche. Sonderkarten.'), 'Banner-Satz muss raus sein');
 }
 console.log('features.test.js OK');

@@ -794,6 +794,9 @@ function berlinDateKey(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone:'Europe/Berlin', year:'numeric', month:'2-digit', day:'2-digit' }).format(now);
 }
 function recordSeries(t) {
+  // Turnierserie entfernt (v130): t.series ist immer null, diese
+  // Alt-Wertung läuft damit nie mehr – sie bleibt nur als wirkungs-
+  // lose Absicherung für etwaige Alt-Tische im Speicher stehen.
   if (!t.series || t.phase !== 'gameEnd' || t.seriesRecorded) return;
   t.seriesRecorded = true;
   for (const p of t.players) {
@@ -967,10 +970,11 @@ const staleClientEpoch = b => !!b && b.storeEpoch !== null && b.storeEpoch !== u
 const profileKnown = id => !!(id && ranking.players[id]);
 const resetSignal = extra => ({ ok: true, reset: true, storeEpoch: R.STORE_EPOCH, ...(extra || {}) });
 function cloneForRematch(old, requesterSeat, nextSeries) {
+  // Turnierserie entfernt (v130): Eine Revanche ist immer ein neues
+  // Einzelspiel – es wird keine Serie fortgesetzt oder neu gestartet
+  // (nextSeries läuft serverseitig ohnehin ins Leere, weil t.series
+  // immer null ist und die Aktion vorher abgewiesen wird).
   const host = old.players[requesterSeat];
-  const series = nextSeries && old.series && !old.series.finished
-    ? { ...old.series, current: old.series.current + 1, scores:{...old.series.scores}, names:{...old.series.names} }
-    : (old.series ? { games:old.series.games, current:1, scores:{}, names:{}, finished:false, winner:null } : null);
   const hostToken = token();
   const t = E.createTable({
     hostName: host.name, hostToken,
@@ -979,7 +983,7 @@ function cloneForRematch(old, requesterSeat, nextSeries) {
     rounds: old.tournament ? 'turnier' : undefined,
     mode: old.mode, specials: old.specials, bidMode: old.bidMode, plusMinus: old.plusMinus,
     einfarbig: old.einfarbig, grossmagier: old.grossmagier, trumpFirstRound: old.trumpFirstRound, difficulty: old.difficulty,
-    tempo: old.tempo, announce: old.announce, series,
+    tempo: old.tempo, announce: old.announce,
   });
   tables.set(t.id, t); touch(t);
   // Spiel-Statistik: Revanche am alten Eintrag vermerken, neuen
@@ -994,9 +998,8 @@ function cloneForRematch(old, requesterSeat, nextSeries) {
 // startet SOFORT, ohne Menü und ohne Lobby-Warterei.
 function createRematchTableMulti(old, yesSeats, nextSeries) {
   const profOf = p => ({ id:p.profileId, guest:!!p.isGuest, name:p.name, avatar:p.avatar, avatarImg:p.avatarImg, title:p.title, color:p.color, cardBack:p.cardBack });
-  const series = nextSeries && old.series && !old.series.finished
-    ? { ...old.series, current: old.series.current + 1, scores:{...old.series.scores}, names:{...old.series.names} }
-    : (old.series ? { games:old.series.games, current:1, scores:{}, names:{}, finished:false, winner:null } : null);
+  // Turnierserie entfernt (v130): auch die Mehrspieler-Revanche ist
+  // immer ein Einzelspiel, keine Serie (siehe cloneForRematch).
   const host = old.players[yesSeats[0]];
   const hostToken = token();
   const t = E.createTable({
@@ -1005,7 +1008,7 @@ function createRematchTableMulti(old, yesSeats, nextSeries) {
     rounds: old.tournament ? 'turnier' : undefined,
     mode: old.mode, specials: old.specials, bidMode: old.bidMode, plusMinus: old.plusMinus,
     einfarbig: old.einfarbig, grossmagier: old.grossmagier, trumpFirstRound: old.trumpFirstRound, difficulty: old.difficulty,
-    tempo: old.tempo, announce: old.announce, series,
+    tempo: old.tempo, announce: old.announce,
   });
   tables.set(t.id, t);
   const seats = { [yesSeats[0]]: { token: hostToken, seat: 0 } };
@@ -1700,8 +1703,7 @@ const server = http.createServer(async (req, res) => {
           trumpFirstRound: b.daily ? dv.trumpFirstRound : b.trumpFirstRound === true,
           difficulty: b.daily ? dv.difficulty : b.difficulty, tempo: b.tempo, announce: b.announce, tutorial: b.tutorial === true,
           tutorialSpecial: b.tutorialSpecial === true,
-          daily: b.daily === true, dailyDate, dailySpec: dv, seed: null,
-          seriesGames: b.seriesGames });
+          daily: b.daily === true, dailyDate, dailySpec: dv, seed: null });
         tables.set(t.id, t); noteHumanContact(t); touch(t);
         return json(res, 200, { tableId: t.id, token: hostToken, seat: 0 });
       }
@@ -2125,7 +2127,7 @@ const server = http.createServer(async (req, res) => {
         E.updateLobbySettings(t, { playerCount: b.playerCount, rounds: b.rounds, mode: b.mode, specials: b.specials,
           bidMode: b.bidMode, plusMinus: b.plusMinus, einfarbig: b.einfarbig, grossmagier: b.grossmagier,
           trumpFirstRound: b.trumpFirstRound === true, difficulty: b.difficulty, tempo: b.tempo,
-          announce: b.announce, seriesGames: b.seriesGames });
+          announce: b.announce });
         refreshStartCountdown(t); // Einstellungen setzen „Bereit“ zurück → Countdown ggf. abbrechen
         touch(t);
         return json(res, 200, view(t, seat));

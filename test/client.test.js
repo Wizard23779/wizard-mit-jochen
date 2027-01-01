@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v129'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=129') && swJs.includes('/style.css?v=129'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v130'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=130') && swJs.includes('/style.css?v=130'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -1214,8 +1214,11 @@ console.log('OK Client: Rangliste & Liga gemeinsam: Stand, Reiter, Stufen, Aufst
     'Regeln-Button kommt in den Optionen nicht genau einmal vor');
   assert.ok(optSrc.indexOf('id="opt-rules"') < optSrc.indexOf('id="opt-difficulty"'),
     'Regeln-Button steht nicht oben am Anfang der Optionen');
-  assert.ok(optSrc.indexOf('id="opt-rules"') < optSrc.indexOf('identityFieldHtml()'),
-    'Regeln-Button steht nicht vor dem Identitäts-Feld der Optionen');
+  // Eigene Spielernamen-Zeile in den Optionen entfernt (Dennis,
+  // v130): Das Identitäts-Feld kommt im Optionen-Abschnitt NICHT
+  // mehr vor (im Setup und anderswo bleibt es bestehen).
+  assert.ok(!optSrc.includes('identityFieldHtml()'),
+    'Optionen dürfen KEIN Identitäts-Feld (eigene Spielernamen-Zeile) mehr enthalten');
   console.log('OK Client: Schlankes Hauptmenü – Rangliste als Leisten-Symbol, Regeln in den Optionen oben');
 }
 
@@ -2437,6 +2440,46 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   console.log('OK Client: Update-Infos – nur der Eintrag der neuesten Version, Overlay nur bei Updates von heute, roter Punkt bis zum Öffnen, Gesehen erst beim Wegklicken');
 }
 {
+  // v130 (Dennis, 01.01.2027, 20-Uhr-Paket direkt auf die Hauptapp):
+  // Update-Eintrag mit GENAU den zwei erlaubten sichtbaren Punkten
+  // (Turnierserie entfernt, Spielernamen-Zeile in den Optionen
+  // entfernt) – keine internen Punkte (Profil-Löschung, Bewohner-
+  // Titel, Riss/Bluttrinker/Bannkreis, fx-cine, Label-Positionen,
+  // Freundes-Status) und nirgends „echte Spieler“.
+  const blockAt = appJs.indexOf('const UPDATE_NOTES');
+  const blockEnd = appJs.indexOf('// Ende der reinen Update-News-Logik', blockAt);
+  const store = {};
+  const nctx = { localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } } };
+  vm.runInNewContext(appJs.slice(blockAt, blockEnd)
+    + '; this.latest = latestUpdateEntry; this.unseenFlag = hasUnseenUpdateNews; this.auto = shouldAutoShowUpdateNews;', nctx);
+  assert.ok(appJs.includes("  130: { date: '2027-01-01'"), 'UPDATE_NOTES: Eintrag 130 fehlt');
+  const entry = nctx.latest(130);
+  assert.strictEqual(entry.version, 130, 'v130-Client: neuester Eintrag ist v130');
+  assert.strictEqual(entry.date, '2027-01-01', 'v130-Eintrag trägt das Datum 2027-01-01');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(entry.items)), [
+    'Die Turnierserie ist raus – jedes Spiel zählt jetzt für sich als Einzelspiel.',
+    'Optionen aufgeräumt: Die eigene Spielernamen-Zeile ist dort entfernt.',
+  ], 'v130: genau die zwei erlaubten Stichpunkte');
+  assert.ok(!entry.items.join(' ').includes('echte Spieler'), 'v130: „echte Spieler“ ist verboten (nur „Spieler“)');
+  assert.strictEqual(nctx.unseenFlag(129, 130), true, 'v130 ungesehen: roter Punkt an');
+  assert.strictEqual(nctx.auto(129, 130, '2027-01-01'), true, 'v130 von heute: Overlay poppt auf');
+  // fx-cine-Verankerung (v130): Die Kino-Abdunklung des Welten-
+  // fresser-Effekts hängt an 0,0 (CSS inset: 0 = ganzer Bildschirm),
+  // NICHT mehr an der Bildmitte (schwarzer Kasten unten rechts).
+  assert.ok(appJs.includes("fxEl('fx-cine', 0, 0)"), 'fx-cine muss an 0,0 verankert sein');
+  assert.ok(!appJs.includes("fxEl('fx-cine', innerWidth / 2, innerHeight / 2)"),
+    'fx-cine darf nicht mehr in der Bildmitte verankert sein');
+  // Spieler-Status auch in der Anfragen-Box der Freundeslisten
+  // (v130-Verifikation: alle anderen Freundes-Ansichten hatten ihn
+  // schon – Freunde-Bildschirm, Sozialmenü, Lobby-Einladung,
+  // Freunde-online; nur die Anfragen-Box zeigte ihn noch nicht).
+  assert.ok(appJs.includes('${playerStatusText(p)} · möchte dein Freund sein'),
+    'Anfragen-Box muss den Spieler-Status zeigen');
+  assert.ok((appJs.match(/playerStatusText\(p\)/g) || []).length >= 6,
+    'playerStatusText muss in allen Spieler-/Freundes-Listen genutzt werden');
+  console.log('OK Client: v130 – Update-Eintrag (2 Punkte), fx-cine an 0,0, Status in der Anfragen-Box');
+}
+{
   // --- Fix-Paket zur v129 (Dennis-Befunde aus der Test-App):
   // (1) „Schnelles Spiel“ startete keine Partie: quickPlay nutzte
   //     den rohen api()-Weg, übernahm tableId/token NIE in die
@@ -2536,10 +2579,10 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   //     Maximalhöhe + eigenem Scrollen inkl. Touch.
   assert.ok(css.includes('max-height:calc(100dvh - 96px);overflow-y:auto;-webkit-overflow-scrolling:touch'),
     'Update-Infos-Karte muss scrollbar sein (max-height + overflow-y:auto + Touch)');
-  // (5) Version bleibt 129 (Dennis): kein v130-Hochzählen.
-  assert.ok(swJs.includes("shadowtrick-v129"), 'SW-Cache muss shadowtrick-v129 bleiben');
-  assert.ok(!swJs.includes('v130'), 'SW-Cache darf nicht auf v130 hochgezählt sein');
-  console.log('OK Client: Wochen-Vorschau, scrollbares Update-Overlay, Version 129');
+  // (5) Dieser Block prüfte in v129 „Version bleibt 129“ – mit dem
+  //     v130-Paket (Dennis, 01.01.2027) ist die Version regulär 130.
+  assert.ok(swJs.includes("shadowtrick-v130"), 'SW-Cache muss shadowtrick-v130 sein');
+  console.log('OK Client: Wochen-Vorschau, scrollbares Update-Overlay, Version 130');
 }
 {
   // Anleitung komplett neu verfasst (Dennis): eigene Formulierungen,

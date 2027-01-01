@@ -194,6 +194,36 @@ function ensureStore(store) {
       if (prof && prof.ai) resetAiResidentProgress(prof);
     store.aiProgressResetV1 = true;
   }
+  if (!store.profilePurgeV130) {
+    // Einmalige Profil-Bereinigung (Dennis, 01.01.2027, v130): Die
+    // Alt-Profile „Stichjäger Dennis“ und „Testprofil Jochen“ werden
+    // restlos vom Server entfernt – Profil selbst plus alle
+    // Verweise (Freundeslisten/-anfragen, Einladungen, Anwesenheit,
+    // Nachrichten-Verläufe/-Lesestände). Das Flag sorgt dafür, dass
+    // die Bereinigung genau EINMAL läuft. Dennis' Hauptprofil,
+    // Ka05 und die echte Luna stehen NICHT auf dieser Liste und
+    // bleiben zu 100 % unberührt.
+    const PURGE_IDS = ['p-my9afk82-820bw3v3', 'p-my9903ks-h148m15p'];
+    for (const id of PURGE_IDS) {
+      delete store.players[id];
+      if (store.friends) delete store.friends[id];
+      for (const [a, list] of Object.entries(store.friends || {}))
+        if (Array.isArray(list)) store.friends[a] = list.filter(x => x !== id);
+      store.friendRequests = (store.friendRequests || [])
+        .filter(r => r && r.from !== id && r.to !== id);
+      store.invites = (store.invites || [])
+        .filter(i => i && i.from !== id && i.to !== id);
+      if (store.presence) delete store.presence[id];
+      if (store.aiOnline) delete store.aiOnline[id];
+      if (store.aiOnlineUntil) delete store.aiOnlineUntil[id];
+      for (const key of Object.keys(store.dms || {}))
+        if (key.split('|').includes(id)) delete store.dms[key];
+      delete (store.dmRead || {})[id];
+      for (const other of Object.keys(store.dmRead || {}))
+        if (store.dmRead[other]) delete store.dmRead[other][id];
+    }
+    store.profilePurgeV130 = true;
+  }
   store.daily = store.daily || {}; store.friends = store.friends || {};
   store.weekly = store.weekly && typeof store.weekly === 'object' ? store.weekly : {};
   store.friendRequests = Array.isArray(store.friendRequests) ? store.friendRequests : [];
@@ -1860,6 +1890,23 @@ function aiResidentId(name) {
   return 'ai-' + String(name || '').toLowerCase()
     .replace(/[^a-zäöü]+/g, '-').replace(/^-+|-+$/g, '');
 }
+// Bewohner-Titel (Dennis, 01.01.2027, v130): Jeder KI-Bewohner trägt
+// einen Titel aus dem vorhandenen Titel-Katalog (Basis-Titel wie im
+// Profil wählbar plus bekannte Erfolgs-Titel), damit die Bewohner in
+// Rangliste und Spielerlisten exakt wie andere Spieler als „Titel +
+// Name“ erscheinen. Die Zuordnung ist deterministisch pro
+// Bewohner-ID (stabiler Hash wie beim Bewohner-Tempo) – kein
+// Neu-Würfeln bei jedem Start, der Titel bleibt dem Bewohner fest
+// zugeordnet. Reine Anzeige: keine Nachrichten/Freundschaften, keine
+// Teilnahme an der Menschen-Rangliste „Online gegen Spieler“.
+const AI_RESIDENT_TITLES = ['Schattenwanderer', 'Bannkreis-Novize', 'Stichjäger', 'Nebelkind',
+  'Trumpfflüsterer', 'Gauklerfreund', 'Magierjäger', 'Nachteule', 'Kartenhexe', 'Dunkler Recke',
+  'Rissmeister', 'Erster Sieger', 'Tagesheld', 'Feuerlauf', 'Stammgast', 'Pechvogel'];
+function aiResidentTitle(id) {
+  let h = 0; const s = String(id || '');
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return AI_RESIDENT_TITLES[h % AI_RESIDENT_TITLES.length];
+}
 function emptyAiStats() {
   return { games: 0, wins: 0, points: 0, streak: 0, bestStreak: 0, lossStreak: 0, bestLossStreak: 0 };
 }
@@ -1925,12 +1972,16 @@ function seedAiResidents(store) {
   for (const def of AI_RESIDENTS) {
     const id = def.id || aiResidentId(def.name);
     if (!store.players[id]) {
-      store.players[id] = { id, name: def.name, avatar: def.avatar, title: '',
+      store.players[id] = { id, name: def.name, avatar: def.avatar, title: aiResidentTitle(id),
         color: def.color, categories: {}, ai: true };
       created++;
     }
     const p = store.players[id];
     p.ai = true;
+    // Bewohner-Titel (v130): Wer noch keinen Titel trägt, bekommt
+    // seinen fest zugeordneten Katalog-Titel; ein vorhandener Titel
+    // bleibt unverändert stehen.
+    if (!p.title) p.title = aiResidentTitle(id);
     // Name wird über die stabile ID mit der Liste abgeglichen und bei
     // Abweichung umbenannt (Bestand zieht bei jeder Namensgeneration
     // per ID mit, z. B. „Leon“ → … → aktueller Gamer-Tag);
@@ -2150,4 +2201,4 @@ function aiWorldTick(store, rand = Math.random, opts = {}) {
   const match = rand() < 0.65 ? aiSimulateMatch(store, rand) : null;
   return { changed: created > 0 || rotated || !!match, created, match };
 }
-module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, STATS_SESSIONS_MAX, STATS_GAMES_MAX, STATS_SESSION_GAP_MS, STATS_EVENTS_MAX, FUNNEL_KINDS, statsTouchSession, statsPatchSession, statsOpenSession, statsNoteConnEvent, statsNoteEvent, statsRecordGameEntry, statsMarkRematch, statsAggregates, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, WEEKLY_REWARDS, berlinWeekKey, weeklyRewardFor, recordWeekly, weeklyStatus, LOGIN_CHALLENGE_TARGET, LOGIN_CHALLENGE_TITLE, LOGIN_CHALLENGE_UNLOCK_ID, loginChallengeStatus, recordLoginChallenge, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, emptyAiStats, ensureAiStats, resetAiResidentProgress, AI_XP_RATE, aiTempoFactor, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick, berlinHour, aiTargetBand, aiTargetCount, aiDayType, aiPreferredTypes, AI_SESSION_MS, aiSessionEnd };
+module.exports = { CATEGORIES, DIFFICULTY_BONUS, ACHIEVEMENTS, ACHIEVEMENT_XP, LADDER_START, LADDER_VERSION, STORE_EPOCH, LADDER_DELTAS, LEAGUES, LEAGUE_WIDTHS, LEAGUE_BOUNDS, convertLadderPoints, convertLadderPointsFromVersion, leagueForPoints, leagueTable, xpForLevel, levelFromXp, progressForXp, placements, ladderDelta, gameXp, profileSummary, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, CHAT_MIN_INTERVAL_MS, PRESENCE_TTL_MS, VISITS_MAX, recordVisit, hasProfileVisitOn, STATS_SESSIONS_MAX, STATS_GAMES_MAX, STATS_SESSION_GAP_MS, STATS_EVENTS_MAX, FUNNEL_KINDS, statsTouchSession, statsPatchSession, statsOpenSession, statsNoteConnEvent, statsNoteEvent, statsRecordGameEntry, statsMarkRematch, statsAggregates, emptyStore, ensureStore, categoryOf, winPoints, upsertProfile, recordGame, leaderboard, recordDaily, dailyLeaderboard, dailyStatus, pruneDaily, berlinDateKey, WEEKLY_REWARDS, berlinWeekKey, weeklyRewardFor, recordWeekly, weeklyStatus, LOGIN_CHALLENGE_TARGET, LOGIN_CHALLENGE_TITLE, LOGIN_CHALLENGE_UNLOCK_ID, loginChallengeStatus, recordLoginChallenge, achievementsFor, newUnlocksFor, markUnlocksSeen, evaluateAchievements, prunePresence, heartbeat, friendsData, setFriend, friendState, requestFriend, respondFriendRequest, removeFriendship, addInvite, lobbyData, addChatMessage, progressSnapshotOf, mergeProgressSnapshot, normalizeEmail, linkEmail, findProfileByEmail, publicProfile, dmThread, sendDm, areFriends, unreadDm, DM_MAX_MESSAGES, AI_RESIDENTS, aiResidentId, AI_RESIDENT_TITLES, aiResidentTitle, emptyAiStats, ensureAiStats, resetAiResidentProgress, AI_XP_RATE, aiTempoFactor, seedAiResidents, aiProfiles, aiOnlineIds, aiIsOnline, aiRotateOnline, aiSimulateMatch, aiWorldTick, berlinHour, aiTargetBand, aiTargetCount, aiDayType, aiPreferredTypes, AI_SESSION_MS, aiSessionEnd };

@@ -258,8 +258,8 @@ console.log('OK Layout: gerades Raster – Spalten bündig, Reihen auf einer Ebe
     if (SEATS[6][rel][2] === 'top') assert.ok(RING[6][rel][1] < 50, `6 Spieler rel${rel}: Karte der oberen Reihe nicht unter der Box`);
     if (SEATS[6][rel][2] === 'bottom') assert.ok(RING[6][rel][1] > 50, `6 Spieler rel${rel}: Karte der unteren Reihe nicht über der Box`);
   }
-  assert.ok(appJs.includes("const lowerCls = n===6 && side==='bottom' && rel!==0 ? ' lower-card' : '';"),
-    '6 Spieler: lower-card-Klasse für die untere Reihe fehlt in renderGame');
+  assert.ok(appJs.includes("const lowerCls = RING[n][rel][1] > 50 && rel!==0 ? ' lower-card' : '';"),
+    'Label-Regel (v130): lower-card muss aus der Ring-Reihe kommen (alle Spielerzahlen, untere Reihe → Label über der Karte)');
   assert.ok(appJs.includes("${rel===0?'own-card':''}${lowerCls}"), '6 Spieler: lower-card wird an den Karten nicht gesetzt');
   assert.ok(css.includes('.table-card.lower-card .choice-tag{top:auto;bottom:100%'),
     '6 Spieler: Label-Spiegelung für die untere Reihe fehlt im CSS');
@@ -268,6 +268,25 @@ console.log('OK Layout: gerades Raster – Spalten bündig, Reihen auf einer Ebe
     assert.ok(['top', 'bottom'].includes(SEATS[6][rel][2]), `6 Spieler rel${rel}: noch ein Mittel-Sitz (${SEATS[6][rel][2]})`);
 }
 console.log('OK Layout: 6 Spieler Mockup-Anordnung – Karten exakt in der Box-Spalte, oben→darunter, unten→darüber, Label in eigener Spalte');
+
+// Label-Regel für ALLE Spielerzahlen (Dennis, v130): obere Karten-
+// Reihe → Label UNTER der Karte (Grundregel im CSS), untere Reihe →
+// Label ÜBER der Karte (lower-card). Jede Ring-Position liegt klar
+// in einer der beiden Reihen, und ALLE Tisch-Labels (Sonderkarten,
+// Magier/Gaukler, Doppelgänger-Ansage) laufen in renderGame über
+// denselben choice-tag-Pfad mit derselben lowerCls-Klasse – es gibt
+// keinen zweiten Label-Renderpfad am Tisch.
+{
+  for (const n of [3, 4, 5, 6])
+    for (let rel = 0; rel < n; rel++)
+      assert.ok(RING[n][rel][1] < 50 || RING[n][rel][1] > 50,
+        `${n} Spieler rel${rel}: Ring-Reihe nicht eindeutig oben/unten`);
+  const tagCount = (appJs.match(/class="choice-tag"/g) || []).length;
+  assert.strictEqual(tagCount, 2, 'Tisch-Labels müssen alle über den einen choice-tag-Pfad laufen (verdeckt + gespielt)');
+  assert.ok(appJs.includes("if (play.choice==='zauberer') label += ' als Magier';"),
+    'Doppelgänger-Ansage muss im selben tableLabel-Pfad entstehen');
+}
+console.log('OK Layout: Label-Regel oben→unter der Karte / unten→über der Karte für alle Spielerzahlen und Label-Arten');
 
 // Alle Spielerboxen gleich groß (Dennis): Das CSS kennt pro
 // Spielerzahl nur EINE Box-Breite – keine schmaleren Einzel-Boxen.

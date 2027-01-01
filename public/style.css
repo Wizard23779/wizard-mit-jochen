@@ -208,10 +208,12 @@ img.gray-card{filter:grayscale(1) brightness(.92) contrast(1.03)}
 .table.players-6 .table-card img{width:70px}
 .table-card .choice-tag{position:absolute;top:100%;left:50%;transform:translateX(-50%);white-space:nowrap;margin-top:2px}
 .table-card.own-card .choice-tag{top:auto;bottom:100%;margin-top:0;margin-bottom:2px}
-/* 6 Spieler, untere Reihe (Klasse aus renderGame): Label ÜBER der
-   Karte zur Tischmitte hin – wie bei der eigenen Karte –, damit es
-   in der eigenen Spalte bleibt und nie mit der Box darunter
-   kollidiert. */
+/* Untere Karten-Reihe bei ALLEN Spielerzahlen (Klasse lower-card
+   aus renderGame, v130): Label ÜBER der Karte zur Tischmitte hin –
+   wie bei der eigenen Karte –, damit es in der eigenen Spalte
+   bleibt und nie mit der Box darunter kollidiert. Obere Reihe:
+   Label steht per Grundregel oben (.choice-tag top:100%) UNTER
+   der Karte. */
 .table-card.lower-card .choice-tag{top:auto;bottom:100%;margin-top:0;margin-bottom:2px}
 .seat-card.winner img{border-color:#f2c531;box-shadow:0 0 14px #c9a44e}
 .choice-tag{font-size:11px;color:#e6c877;margin-top:1px;max-width:110px}

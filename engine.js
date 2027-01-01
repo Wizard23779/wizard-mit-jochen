@@ -321,8 +321,10 @@ function createTable(opts = {}) {
     lastTrick:null, events:[], eventSeq:0, history:[], trickHistory:[], emotes:[], emoteSeq:0,
     daily, dailyDate: daily ? String(opts.dailyDate || '') : null, seed: opts.seed ? String(opts.seed) : null, rngState: opts.seed ? seedFromString(opts.seed) : null,
     dealRngState: opts.seed ? (seedFromString(String(opts.seed) + '|karten') || 1) : null,
-    rematchId:null, series: opts.series && typeof opts.series === 'object' ? opts.series
-      : (opts.seriesGames > 1 ? { games: Math.min(5, Math.max(2, opts.seriesGames|0)), current:1, scores:{}, names:{}, finished:false, winner:null } : null),
+    // Turnierserie entfernt (Dennis, 01.01.2027, v130): Spiele sind
+    // immer Einzelspiele – series bleibt dauerhaft null, auch wenn
+    // ein alter Client noch seriesGames mitschickt.
+    rematchId:null, series: null,
     pending:null, version:0, paused:false, pausedBy:null, potWolke:false,
     // Lobby-Führung: hostSeat = Sitz des Gastgebers (Start-Recht +
     // Kennzeichnung). Wandert bei Verlassen nach Beitrittsreihenfolge
@@ -392,9 +394,7 @@ function updateLobbySettings(t, opts = {}) {
     totalRounds, tournament, tournamentStart,
     einfarbig: opts.einfarbig === true, grossmagier: opts.grossmagier === true,
     trumpFirstRound: opts.trumpFirstRound === true });
-  t.series = opts.seriesGames > 1
-    ? { games: Math.min(5, Math.max(2, opts.seriesGames|0)), current: 1, scores: {}, names: {}, finished: false, winner: null }
-    : null;
+  t.series = null; // Turnierserie entfernt (v130): immer Einzelspiel
   // Bereit-System (Dennis): Ändert der Gastgeber die Einstellungen,
   // müssen die Gäste erneut „Bereit“ drücken – alle Status zurück.
   for (const p of t.players)
