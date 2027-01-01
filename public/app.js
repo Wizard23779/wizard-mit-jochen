@@ -3846,6 +3846,17 @@ async function checkUnlockNews() {
 // – dieselbe Versionsführung wie SW-Cache und Cache-Busting, keine
 // zweite Versions-Wahrheit.
 const UPDATE_NOTES = {
+  131: { date: '2027-01-01', title: 'Neujahrs-Update 1.1', items: [
+    'Neu: „Schnelles Spiel“ im Hauptmenü – ein Tipp und die Partie startet mit zufälligen Einstellungen.',
+    'Neu: Wochen-Challenge – schaffst du alle 7 Tages-Challenges einer Woche, schaltest du einen exklusiven Kartenrücken und einen Titel frei. Was diese Woche zu holen ist, steht bei der Tages-Challenge – dazu gibt es eine Wochen-Rangliste.',
+    'Rangliste neu sortiert: alle Spieler mit Punkten und Liga-Symbol in einer Liste. Die Bot-Statistiken findest du jetzt in deinem Profil.',
+    'Neu: Bei Freunden und allen Spielern steht jetzt kurz dabei: „Spiel offen“, „Online“ oder „Im Spiel“.',
+    'Wer eine laufende Partie verlässt, wird durch einen Bot ersetzt – die Partie läuft für die anderen weiter.',
+    'Bluttrinker wirkt jetzt nur, wenn der Stich-Gewinner schon einen Stich hat.',
+    'Fehler behoben: Ausgelöschte Sonderkarten zeigen keine Wirkung mehr.',
+    'Die Turnierserie ist raus – jedes Spiel zählt jetzt für sich als Einzelspiel.',
+    'Optionen aufgeräumt: Die eigene Spielernamen-Zeile ist dort entfernt.',
+  ] },
   121: { date: '2026-12-31', items: [
     'Tisch bei 6 Spielern komplett neu angeordnet: alle Namen gut lesbar, jede Karte klar an ihrem Platz',
     'Keine schwarze Leerfläche mehr unter dem Tisch',

@@ -230,8 +230,8 @@ for (const f of ['musik-intro-v2.ogg', 'musik-intro-v2.mp3']) {
   assert.ok(st.size > 50000 && st.size < 1024 * 1024, `${f} Größe unplausibel: ${st.size}`);
 }
 assert.ok(swJs.includes('/musik-intro-v2.ogg'), 'Intro-Musik nicht im SW-Cache');
-assert.ok(swJs.includes('shadowtrick-v130'), 'SW-Cache-Version nicht erhöht');
-assert.ok(swJs.includes('/app.js?v=130') && swJs.includes('/style.css?v=130'), 'Asset-Cache-Busting nicht erhöht');
+assert.ok(swJs.includes('shadowtrick-v131'), 'SW-Cache-Version nicht erhöht');
+assert.ok(swJs.includes('/app.js?v=131') && swJs.includes('/style.css?v=131'), 'Asset-Cache-Busting nicht erhöht');
 for (const marker of ["center 74%/auto 118%", 'brightness(1.28) contrast(1.08)',
   'rgba(5,3,1,.10) 0%', 'rgba(5,3,1,.02) 30%'])
   assert.ok(css.includes(marker), `Hauptmenü-Hintergrund nicht nach oben/heller: ${marker}`);
@@ -2480,6 +2480,42 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   console.log('OK Client: v130 – Update-Eintrag (2 Punkte), fx-cine an 0,0, Status in der Anfragen-Box');
 }
 {
+  // v131 (Dennis, 01.01.2027, News-Lauf): Die Update-News zeigen das
+  // komplette Neujahrs-Update als EINEN Eintrag vom 01.01.2027 –
+  // alle sieben Punkte des v129-Eintrags („Neujahrs-Update 1.1“)
+  // wörtlich, danach die zwei Punkte des v130-Eintrags wörtlich
+  // angehängt. Keine weiteren Punkte, nirgends „echte Spieler“.
+  // Die alten Einträge 129/130 bleiben in der Tabelle stehen.
+  const blockAt = appJs.indexOf('const UPDATE_NOTES');
+  const blockEnd = appJs.indexOf('// Ende der reinen Update-News-Logik', blockAt);
+  const store = {};
+  const nctx = { localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } } };
+  vm.runInNewContext(appJs.slice(blockAt, blockEnd)
+    + '; this.latest = latestUpdateEntry; this.unseenFlag = hasUnseenUpdateNews; this.auto = shouldAutoShowUpdateNews;', nctx);
+  assert.ok(appJs.includes("  131: { date: '2027-01-01', title: 'Neujahrs-Update 1.1'"), 'UPDATE_NOTES: Eintrag 131 fehlt');
+  const entry = nctx.latest(131);
+  assert.strictEqual(entry.version, 131, 'v131-Client: neuester Eintrag ist v131');
+  assert.strictEqual(entry.date, '2027-01-01', 'v131-Eintrag trägt das Datum 2027-01-01');
+  assert.strictEqual(entry.title, 'Neujahrs-Update 1.1', 'v131-Eintrag trägt den Titel „Neujahrs-Update 1.1“');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(entry.items)), [
+    'Neu: „Schnelles Spiel“ im Hauptmenü – ein Tipp und die Partie startet mit zufälligen Einstellungen.',
+    'Neu: Wochen-Challenge – schaffst du alle 7 Tages-Challenges einer Woche, schaltest du einen exklusiven Kartenrücken und einen Titel frei. Was diese Woche zu holen ist, steht bei der Tages-Challenge – dazu gibt es eine Wochen-Rangliste.',
+    'Rangliste neu sortiert: alle Spieler mit Punkten und Liga-Symbol in einer Liste. Die Bot-Statistiken findest du jetzt in deinem Profil.',
+    'Neu: Bei Freunden und allen Spielern steht jetzt kurz dabei: „Spiel offen“, „Online“ oder „Im Spiel“.',
+    'Wer eine laufende Partie verlässt, wird durch einen Bot ersetzt – die Partie läuft für die anderen weiter.',
+    'Bluttrinker wirkt jetzt nur, wenn der Stich-Gewinner schon einen Stich hat.',
+    'Fehler behoben: Ausgelöschte Sonderkarten zeigen keine Wirkung mehr.',
+    'Die Turnierserie ist raus – jedes Spiel zählt jetzt für sich als Einzelspiel.',
+    'Optionen aufgeräumt: Die eigene Spielernamen-Zeile ist dort entfernt.',
+  ], 'v131: genau die 7 Punkte aus v129 + die 2 Punkte aus v130, wörtlich');
+  assert.ok(!entry.items.join(' ').includes('echte Spieler'), 'v131: „echte Spieler“ ist verboten (nur „Spieler“)');
+  assert.strictEqual(nctx.latest(130).items.length, 2, 'v130-Eintrag bleibt unverändert in der Tabelle');
+  assert.strictEqual(nctx.latest(129).items.length, 7, 'v129-Eintrag bleibt unverändert in der Tabelle');
+  assert.strictEqual(nctx.unseenFlag(130, 131), true, 'v131 ungesehen: roter Punkt an');
+  assert.strictEqual(nctx.auto(130, 131, '2027-01-01'), true, 'v131 von heute: Overlay poppt auf');
+  console.log('OK Client: v131 – Neujahrs-Update 1.1 als ein Eintrag vom 01.01.2027 (9 Punkte: 7 aus v129 + 2 aus v130)');
+}
+{
   // --- Fix-Paket zur v129 (Dennis-Befunde aus der Test-App):
   // (1) „Schnelles Spiel“ startete keine Partie: quickPlay nutzte
   //     den rohen api()-Weg, übernahm tableId/token NIE in die
@@ -2579,10 +2615,10 @@ for (const marker of ['.hcard.give-selected{', '.suit-dot.suit-rot{', '.dm-badge
   //     Maximalhöhe + eigenem Scrollen inkl. Touch.
   assert.ok(css.includes('max-height:calc(100dvh - 96px);overflow-y:auto;-webkit-overflow-scrolling:touch'),
     'Update-Infos-Karte muss scrollbar sein (max-height + overflow-y:auto + Touch)');
-  // (5) Dieser Block prüfte in v129 „Version bleibt 129“ – mit dem
-  //     v130-Paket (Dennis, 01.01.2027) ist die Version regulär 130.
-  assert.ok(swJs.includes("shadowtrick-v130"), 'SW-Cache muss shadowtrick-v130 sein');
-  console.log('OK Client: Wochen-Vorschau, scrollbares Update-Overlay, Version 130');
+  // (5) Dieser Block prüfte in v130 „Version bleibt 130“ – mit dem
+  //     v131-News-Lauf (Dennis, 01.01.2027) ist die Version regulär 131.
+  assert.ok(swJs.includes("shadowtrick-v131"), 'SW-Cache muss shadowtrick-v131 sein');
+  console.log('OK Client: Wochen-Vorschau, scrollbares Update-Overlay, Version 131');
 }
 {
   // Anleitung komplett neu verfasst (Dennis): eigene Formulierungen,
