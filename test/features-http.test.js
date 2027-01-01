@@ -134,12 +134,14 @@ const server=require('../server');
  assert.ok(!lvDaily.away,'Verlassen darf KEINEN Away-Platz mehr ergeben (kein Wiedereinstieg)');
  assert.strictEqual(lvDaily.dissolved,true,'Tisch des einzigen Menschen muss sich auflösen');
  assert.ok(!server._tables.has(daily.tableId),'Aufgelöster Tisch darf nicht bestehen bleiben');
- // Turnier + Revanche: Tisch künstlich beenden
+ // Einzelspiel + Revanche (Turnierserie in v130 entfernt): Tisch
+ // künstlich beenden – auch mit mitgeschicktem seriesGames-Wunsch
+ // eines alten Clients darf KEINE Serie entstehen.
  const h=await post('/api/tables',{name:'Dennis',profile:prof,playerCount:4,rounds:5,mode:'basis',seriesGames:2});
  await post(`/api/tables/${h.tableId}/action`,{token:h.token,type:'start'});
  const t=server._tables.get(h.tableId); t.phase='gameEnd'; t.players.forEach((p,i)=>p.score=100-i*10);
  v=await get(`/api/tables/${h.tableId}?token=${h.token}`);
- assert.strictEqual(v.series.scores['p-http-1'],100);
+ assert.strictEqual(v.series,null,'Turnierserie entfernt (v130): view.series muss null sein');
  assert.strictEqual(v.rankingAward.awards[0].xpGain,80,'EP im Bot-Spiel falsch');
  assert.strictEqual(v.rankingAward.awards[0].ladder,null,'Ladder im Bot-Spiel');
  assert.strictEqual(v.achievementAward[0].xpGain,50,'Erfolgs-EP fehlt');
@@ -149,11 +151,11 @@ const server=require('../server');
  assert.strictEqual(ranking.profile.progress.level,2);
  assert.strictEqual(ranking.profile.ladder.points,20);
  assert.strictEqual(ranking.lists.ladder.length,0,'Bot-Spiel in Ladder-Liste');
- const next=await post(`/api/tables/${h.tableId}/action`,{token:h.token,type:'nextSeries'});
- assert.ok(next.rematch.tableId);
- const nv=await get(`/api/tables/${next.rematch.tableId}?token=${next.rematch.token}`);
- assert.strictEqual(nv.series.current,2); assert.strictEqual(nv.series.scores['p-http-1'],100);
- const nt=server._tables.get(next.rematch.tableId); nt.phase='lobby';
+ // nextSeries ist mit der Turnierserie tot (v130): Die Aktion wird
+ // abgewiesen (400) und legt keinen Tisch an.
+ const nextRes=await fetch(base+`/api/tables/${h.tableId}/action`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:h.token,type:'nextSeries'})});
+ assert.strictEqual(nextRes.status,400,'nextSeries muss nach Serien-Entfernung fehlschlagen');
+ const next=await nextRes.json(); assert.ok(next.error,'nextSeries-Fehler ohne Meldung');
  // Revanche aus beendetem Tisch
  const rem=await post(`/api/tables/${h.tableId}/action`,{token:h.token,type:'rematch'});
  assert.ok(rem.rematchId || rem.rematch);

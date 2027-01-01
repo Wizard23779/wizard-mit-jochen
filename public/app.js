@@ -565,7 +565,9 @@ const UNLOCK_TITLES = ['Erster Sieger','Präzisionsmagier','Rissmeister','Welten
   'Feuerlauf','Unaufhaltsamer','Schattensturm','Pechvogel','Grabwanderer','Untoter','Schattenkönig','Herr der Schatten',
   'Menschenjäger','Duellmeister','Meisterbrecher','Großmagier-Schreck','Ansage-Orakel','Schicksalsleser','Stammgast','Burgherr',
   // Wochen-Challenge-Titel (v129): nur über die Wochen-Challenge freischaltbar.
-  'Mondwächter','Sternenläufer','Drachenhüter'];
+  'Mondwächter','Sternenläufer','Drachenhüter',
+  // Login-Challenge-Titel (v129): 3 Tage in Folge mit Profil eingeloggt.
+  'Treuer Schatten'];
 const CARD_BACKS = [
   ['standard','Standard','/cards/rueckseite-shadowtrick.webp'],['drache','Weltenfresser','/cards/rueck-urwyrm-v2.webp'],
   ['fee','Irrlicht','/cards/rueck-irrlicht-v2.webp'],['werwolf','Mondbestie','/cards/rueck-mondbestie-v2.webp'],
@@ -2215,7 +2217,11 @@ function playCardFx(cardId, play, s, prevTrump) {
         // die Szene, mitgerissen von dichten Staub-/Lichtströmen:
         // eine zerberstende Welt. Der Drachen-Schatten bleibt nur
         // noch als schwacher, einmaliger Vorbeizug.
-        const cine = fxEl('fx-cine', innerWidth / 2, innerHeight / 2);
+        // fx-cine deckt per CSS (inset: 0) den GANZEN Bildschirm ab –
+        // die Verankerung muss 0,0 sein: Eine Inline-Position in der
+        // Bildmitte würde das inset schlagen und die Abdunklung nur
+        // ins untere rechte Viertel legen (schwarzer Kasten, v130).
+        const cine = fxEl('fx-cine', 0, 0);
         fxLater(() => cine.remove(), 2100);
         const d = fxEl('fx-shadow-dragon', 0, 0);
         d.innerHTML = `<img src="${cardImg('sonder-drache')}" alt="">`;
@@ -3245,7 +3251,7 @@ function friendRequestsHtml(data) {
   if (!reqs.length) return '';
   return `<div class="friend-request-box"><h3 class="menu-subheading">📩 Freundschaftsanfragen (${reqs.length})</h3>`
     + reqs.map(p => `<div class="friend-row">${avatarHtml(p.avatar,p.color,'small',p.avatarImg)}
-      <span class="friend-name">${nameSpanHtml(displayName(p))}<small>möchte dein Freund sein</small></span>
+      <span class="friend-name">${nameSpanHtml(displayName(p))}<small>${playerStatusText(p)} · möchte dein Freund sein</small></span>
       ${friendButtons({ ...p, friendState:'incoming' })}</div>`).join('') + '</div>';
 }
 function bindFriendButtons(refresh) {
@@ -3527,10 +3533,11 @@ async function quickPlay() {
 async function dailyMenu() {
   const prof = getProfile();
   menuShell('📅 Tägliche Herausforderung', `
-    <p>Jeden Tag eine andere Herausforderung für alle: Paket, Spielerzahl, Runden und Bot-Stärke wechseln täglich – von Lehrling über Aufsteiger-Bots bis zu Bannkreis-Meister und Erzmagier –, manchmal kommt ein Twist dazu. Die Kartenverteilung ist für alle gleich (Seed aus dem Datum). Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung). Es gibt jeden Tag genau eine neue Herausforderung – die vom Vortag verfällt, Nachholen geht nicht.</p>
+    <p>Jeden Tag eine andere Herausforderung für alle: Paket, Spielerzahl, Runden und Bot-Stärke wechseln täglich – von Lehrling über Aufsteiger-Bots bis zu Bannkreis-Meister und Erzmagier –, manchmal kommt ein Twist dazu. Dein bestes Ergebnis zählt in der Tages-Rangliste (nur mit Profil, als Gast spielst du ohne Wertung). Es gibt jeden Tag genau eine neue Herausforderung – die vom Vortag verfällt, Nachholen geht nicht.</p>
     <p class="daily-variant" id="daily-variant">Heutige Challenge: <span class="hint">Lade …</span></p>
     <button class="btn primary" id="daily-start">▶ Tages-Challenge spielen</button>
     <div id="weekly-box"><div class="hint">Lade Wochen-Challenge …</div></div>
+    <div id="login-box"></div>
     <h3 class="menu-subheading">🏆 Tages-Rangliste</h3><div id="daily-list"><div class="hint">Lade …</div></div>
     <div class="err" id="err"></div>`);
   enterScreen('daily');
@@ -3555,13 +3562,31 @@ async function dailyMenu() {
       const w = data.weekly;
       wbox.innerHTML = `
         <h3 class="menu-subheading">🎁 Wochen-Challenge</h3>
-        <p class="weekly-reward-line"><img class="weekly-back-preview" src="${cardBackImg(w.reward.back)}" alt=""><span>Diese Woche zu holen: <b>${esc(w.reward.backLabel)}</b> (Kartenrücken) + Titel <b>„${esc(w.reward.title)}“</b> – schaffst du alle 7 Tages-Challenges dieser Woche (Montag bis Sonntag), gehört beides dir, für immer.</span></p>
+        <p class="weekly-reward-line"><img class="weekly-back-preview" src="${cardBackImg(w.reward.back)}" alt=""><span>Diese Woche zu holen: <b>${esc(w.reward.backLabel)}</b> (Kartenrücken) + Titel <b>„${esc(w.reward.title)}“</b> – schaffst du alle 7 Tages-Challenges dieser Woche (Freitag bis Donnerstag), gehört beides dir, für immer.</span></p>
         <p>${w.unlocked ? '✅ Diese Woche schon geschafft – Belohnung ist in deinem Profil!' : `Du hast <b>${w.daysDone} von 7</b> Tagen dieser Woche geschafft.`}</p>
         <div id="weekly-list">${w.list.length ? `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Tage</th></tr>
           ${w.list.map((r,i)=>`<tr class="${r.id===prof.id?'own-row':''}"><td>${i+1}</td>
           <td class="ranking-player">${avatarHtml(r.avatar,r.color,'small',r.avatarImg)}<span>${esc(displayName(r, { own:r.id===prof.id }))}${leagueBadge(r)}</span></td>
           <td><b>${r.points}</b></td><td>${r.days} / 7</td></tr>`).join('')}</table>`
-          : '<div class="hint">Diese Woche noch keine Punkte. Die Wochen-Rangliste startet jeden Montag neu.</div>'}</div>`;
+          : '<div class="hint">Diese Woche noch keine Punkte. Die Wochen-Rangliste startet jeden Freitag neu.</div>'}</div>`;
+    }
+    // Login-Challenge (v129): kompakter Block unter der Wochen-
+    // Challenge. Gäste sehen nur den Profil-Hinweis (gezählt wird
+    // ausschließlich mit Profil über den täglichen Login).
+    const lbox = $('#login-box');
+    if (lbox) {
+      if (!hasProfile()) {
+        lbox.innerHTML = `
+        <h3 class="menu-subheading">🔑 Login-Challenge</h3>
+        <p class="hint">Die Login-Challenge braucht ein Profil – als Gast zählen deine Login-Tage nicht. Belohnung: Titel „Treuer Schatten“ für 3 Tage in Folge.</p>`;
+      } else if (data.loginChallenge) {
+        const lc = data.loginChallenge;
+        lbox.innerHTML = `
+        <h3 class="menu-subheading">🔑 Login-Challenge</h3>
+        <p>${lc.done
+          ? 'Geschafft ✓ – der Titel „Treuer Schatten“ ist in deinem Profil freigeschaltet!'
+          : `Fortschritt: <b>${lc.daysDone} von 3 Tagen</b> in Folge eingeloggt. Belohnung: Titel <b>„Treuer Schatten“</b> – ein ausgelassener Tag setzt die Serie zurück.`}</p>`;
+      }
     }
     const el=$('#daily-list'); if(!el) return;
     el.innerHTML = data.list.length ? `<table class="scores ranking-table"><tr><th>#</th><th>Spieler</th><th>Punkte</th><th>Versuche</th></tr>
@@ -3803,24 +3828,35 @@ async function checkUnlockNews() {
 }
 // ---------- Update-Infos (Dennis) ----------
 // Nach jedem Update zeigt das Hauptmenü, was sich geändert hat –
-// kurz und knackig in Spielersprache, ohne Technik-Jargon, als
-// TAGES-ZUSAMMENFASSUNG: Alle Versionen eines Tages (Kalendertag
-// Europe/Berlin) werden zu einem Eintrag „Neues vom <Datum>“
-// zusammengeführt, und gezeigt wird immer nur der JÜNGSTE Tag mit
-// Updates – dieser Eintrag bleibt stehen, bis ein Update an einem
-// anderen Tag erscheint. Die Stichpunkte stehen in UPDATE_NOTES;
-// künftige Builds tragen ihre Punkte NUR dort ein (eine Stelle, pro
-// Version ein Eintrag mit Veröffentlichungs-Datum). Automatisches
-// Aufpoppen beim ersten Start gibt es NUR, wenn der jüngste
-// Update-Tag der HEUTIGE Tag ist und seine neueste Version noch
-// ungesehen ist; bei älteren Neuigkeiten ploppt nichts auf – dann
-// weist nur der rote Punkt am Update-Symbol in der Kopfleiste
-// darauf hin, und die Infos lassen sich dort jederzeit nachlesen.
-// Der Gesehen-Stand (localStorage „wiz-news-seen“) wird erst beim
-// Wegklicken gespeichert. Die eigene Version kommt aus der
-// Asset-Version der Seite (app.js?v=…) – dieselbe Versionsführung
-// wie SW-Cache und Cache-Busting, keine zweite Versions-Wahrheit.
+// kurz und knackig in Spielersprache, ohne Technik-Jargon. Gezeigt
+// wird immer nur der Eintrag der NEUESTEN Version („Neues vom
+// <Datum>“) – ältere Einträge tauchen in der Anzeige NICHT auf,
+// auch keine vom selben Tag (Dennis, 31.12.2026: keine
+// Tages-Zusammenführung mehr). Die Stichpunkte stehen in
+// UPDATE_NOTES; künftige Builds tragen ihre Punkte NUR dort ein
+// (eine Stelle, pro Version ein Eintrag mit Veröffentlichungs-
+// Datum). Automatisches Aufpoppen beim ersten Start gibt es NUR,
+// wenn der neueste Eintrag von HEUTE ist (Kalendertag
+// Europe/Berlin) und seine Version noch ungesehen ist; bei älteren
+// Neuigkeiten ploppt nichts auf – dann weist nur der rote Punkt am
+// Update-Symbol in der Kopfleiste darauf hin, und die Infos lassen
+// sich dort jederzeit nachlesen. Der Gesehen-Stand (localStorage
+// „wiz-news-seen“) wird erst beim Wegklicken gespeichert. Die
+// eigene Version kommt aus der Asset-Version der Seite (app.js?v=…)
+// – dieselbe Versionsführung wie SW-Cache und Cache-Busting, keine
+// zweite Versions-Wahrheit.
 const UPDATE_NOTES = {
+  131: { date: '2027-01-01', title: 'Neujahrs-Update 1.1', items: [
+    'Neu: „Schnelles Spiel“ im Hauptmenü – ein Tipp und die Partie startet mit zufälligen Einstellungen.',
+    'Neu: Wochen-Challenge – schaffst du alle 7 Tages-Challenges einer Woche, schaltest du einen exklusiven Kartenrücken und einen Titel frei. Was diese Woche zu holen ist, steht bei der Tages-Challenge – dazu gibt es eine Wochen-Rangliste.',
+    'Rangliste neu sortiert: alle Spieler mit Punkten und Liga-Symbol in einer Liste. Die Bot-Statistiken findest du jetzt in deinem Profil.',
+    'Neu: Bei Freunden und allen Spielern steht jetzt kurz dabei: „Spiel offen“, „Online“ oder „Im Spiel“.',
+    'Wer eine laufende Partie verlässt, wird durch einen Bot ersetzt – die Partie läuft für die anderen weiter.',
+    'Bluttrinker wirkt jetzt nur, wenn der Stich-Gewinner schon einen Stich hat.',
+    'Fehler behoben: Ausgelöschte Sonderkarten zeigen keine Wirkung mehr.',
+    'Die Turnierserie ist raus – jedes Spiel zählt jetzt für sich als Einzelspiel.',
+    'Optionen aufgeräumt: Die eigene Spielernamen-Zeile ist dort entfernt.',
+  ] },
   121: { date: '2026-12-31', items: [
     'Tisch bei 6 Spielern komplett neu angeordnet: alle Namen gut lesbar, jede Karte klar an ihrem Platz',
     'Keine schwarze Leerfläche mehr unter dem Tisch',
@@ -3840,6 +3876,10 @@ const UPDATE_NOTES = {
   127: { date: '2026-12-31', items: [
     'Fehler bei Sonderkarte Bannkreis wurde behoben',
   ] },
+  130: { date: '2027-01-01', items: [
+    'Die Turnierserie ist raus – jedes Spiel zählt jetzt für sich als Einzelspiel.',
+    'Optionen aufgeräumt: Die eigene Spielernamen-Zeile ist dort entfernt.',
+  ] },
   129: { date: '2026-12-31', title: 'Neujahrs-Update 1.1', items: [
     'Neu: „Schnelles Spiel“ im Hauptmenü – ein Tipp und die Partie startet mit zufälligen Einstellungen.',
     'Neu: Wochen-Challenge – schaffst du alle 7 Tages-Challenges einer Woche, schaltest du einen exklusiven Kartenrücken und einen Titel frei. Was diese Woche zu holen ist, steht bei der Tages-Challenge – dazu gibt es eine Wochen-Rangliste.',
@@ -3850,30 +3890,18 @@ const UPDATE_NOTES = {
     'Fehler behoben: Ausgelöschte Sonderkarten zeigen keine Wirkung mehr.',
   ] },
 };
-// Reine Logik (testbar): Versionen nach Kalendertag gruppieren –
-// neuester Tag zuerst, innerhalb des Tages neueste Version zuerst,
-// Stichpunkte in dieser Reihenfolge zusammengeführt. Nur Versionen
-// bis zur eigenen Version zählen. (`notes` nur für Tests.)
-function updateDayGroups(currentVersion, notes) {
+// Reine Logik (testbar): Gezeigt wird NUR der Eintrag der neuesten
+// Version (bis zur eigenen Version) – keine Zusammenführung, auch
+// nicht von Versionen desselben Tages; ältere Einträge erscheinen
+// in der Anzeige nicht. (`notes` nur für Tests.)
+function latestUpdateEntry(currentVersion, notes) {
   const src = notes || UPDATE_NOTES;
-  const byDate = new Map();
-  for (const v of Object.keys(src).map(Number).filter(v => v <= currentVersion).sort((a, b) => b - a)) {
-    const entry = src[v];
-    if (!entry || !entry.date || !Array.isArray(entry.items)) continue;
-    if (!byDate.has(entry.date)) byDate.set(entry.date, { date: entry.date, versions: [], items: [], title: null });
-    const g = byDate.get(entry.date);
-    g.versions.push(v);
-    // Sichtbarer Vermerk des Tages (z. B. „Neujahrs-Update 1.1“):
-    // Es zählt der Titel der NEUESTEN Version des Tages (die
-    // Schleife läuft von neu nach alt, der erste Titel gewinnt).
-    if (!g.title && entry.title) g.title = entry.title;
-    g.items.push(...entry.items);
-  }
-  return [...byDate.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-}
-// Gezeigt wird immer nur der jüngste Tag mit Updates.
-function latestUpdateDay(currentVersion, notes) {
-  return updateDayGroups(currentVersion, notes)[0] || null;
+  const versions = Object.keys(src).map(Number)
+    .filter(v => v <= currentVersion && src[v] && src[v].date && Array.isArray(src[v].items))
+    .sort((a, b) => b - a);
+  if (!versions.length) return null;
+  const entry = src[versions[0]];
+  return { version: versions[0], date: entry.date, title: entry.title || null, items: entry.items.slice() };
 }
 // Datumsschlüssel '2026-12-31' → '31.12.2026' (reine Zeichenarbeit,
 // keine Zeitzonen-Fallen).
@@ -3888,12 +3916,12 @@ function hasUnseenUpdateNews(seenVersion, currentVersion) {
   return Object.keys(UPDATE_NOTES).map(Number)
     .some(v => v > (seenVersion || 0) && v <= currentVersion);
 }
-// Automatisches Aufpoppen NUR, wenn der jüngste Update-Tag der
-// heutige Tag ist und seine neueste Version noch ungesehen ist.
+// Automatisches Aufpoppen NUR, wenn der neueste Eintrag von heute
+// ist und seine Version noch ungesehen ist.
 function shouldAutoShowUpdateNews(seenVersion, currentVersion, todayKey, notes) {
-  const day = latestUpdateDay(currentVersion, notes);
-  if (!day || day.date !== todayKey) return false;
-  return day.versions[0] > (seenVersion || 0);
+  const entry = latestUpdateEntry(currentVersion, notes);
+  if (!entry || entry.date !== todayKey) return false;
+  return entry.version > (seenVersion || 0);
 }
 function updateNewsSeenVersion() {
   try { return parseInt(localStorage.getItem('wiz-news-seen'), 10) || 0; } catch { return 0; }
@@ -3933,31 +3961,31 @@ function maybeShowUpdateNews() {
       return;
     }
     updateNewsState = 'shown';
-    showUpdateNewsOverlay(latestUpdateDay(APP_BUILD));
+    showUpdateNewsOverlay(latestUpdateEntry(APP_BUILD));
   };
   setTimeout(attempt, 400); // dem Freischalt-Check einen Moment Vorsprung geben
 }
 // Manuelles Öffnen über das Update-Symbol in der Kopfleiste: zeigt
-// jederzeit dieselbe Ansicht (Tages-Zusammenfassung des jüngsten
-// Update-Tages) – auch wenn die Updates nicht von heute sind.
+// jederzeit dieselbe Ansicht (nur der Eintrag der neuesten
+// Version) – auch wenn das Update nicht von heute ist.
 // Öffnen zählt als gesehen wie das Wegklicken des Overlays.
 function openUpdateNews() {
   const el = $('#news-overlay');
   if (el && !el.classList.contains('hidden')) return; // schon offen
-  const day = latestUpdateDay(APP_BUILD);
-  if (!day) return;
+  const entry = latestUpdateEntry(APP_BUILD);
+  if (!entry) return;
   updateNewsState = 'shown';
-  showUpdateNewsOverlay(day);
+  showUpdateNewsOverlay(entry);
 }
-function showUpdateNewsOverlay(day) {
-  if (!day) return;
+function showUpdateNewsOverlay(entry) {
+  if (!entry) return;
   let el = $('#news-overlay');
   if (!el) { el = document.createElement('div'); el.id = 'news-overlay'; document.body.appendChild(el); }
   el.innerHTML = `<div class="news-card"><div class="news-title">SHADOWTRICK Alpha</div>`
-    + `<div class="news-date">Neues vom ${esc(formatUpdateDate(day.date))}</div>`
-    + (day.title ? `<div class="news-edition">${esc(day.title)}</div>` : '')
+    + `<div class="news-date">Neues vom ${esc(formatUpdateDate(entry.date))}</div>`
+    + (entry.title ? `<div class="news-edition">${esc(entry.title)}</div>` : '')
     + `<ul class="news-list">`
-    + day.items.map(t => `<li>${esc(t)}</li>`).join('') + `</ul>`
+    + entry.items.map(t => `<li>${esc(t)}</li>`).join('') + `</ul>`
     + `<button type="button" class="btn news-close">Alles klar</button></div>`;
   el.classList.remove('hidden');
   el.querySelector('.news-close').onclick = hideUpdateNewsOverlay;
@@ -4622,7 +4650,6 @@ function optionsMenu() {
     <div class="panel menu-panel">
       <h2 class="menu-heading">⚙ Optionen</h2>
       <button class="btn" id="opt-rules">${ICONS.book} Regeln & Anleitung</button>
-      ${identityFieldHtml()}
       <label>Standard-Schwierigkeit der Bots</label>
       <select id="opt-difficulty">
         <option value="lehrling" ${o.difficulty==='lehrling'?'selected':''}>Lehrling</option>
@@ -4658,7 +4685,8 @@ function optionsMenu() {
     </div>
     <button class="btn secondary menu-back" id="back-main">← Zurück zum Hauptmenü</button>`;
   const saved = () => { const el = $('#opt-saved'); if (el) el.textContent = '✓ Gespeichert.'; };
-  bindIdentityField();
+  // Keine eigene Spielernamen-Zeile mehr in den Optionen (Dennis,
+  // v130): Name/Level stehen im Profil – hier kein identityFieldHtml.
   $('#opt-rules').onclick = showRules; // Regeln wohnen jetzt in den Optionen (Dennis)
   $('#opt-difficulty').onchange = e => { localStorage.setItem('wiz-difficulty', e.target.value); saved(); };
   $('#opt-tempo').onchange = e => { localStorage.setItem('wiz-tempo', e.target.value); saved(); };
@@ -4738,11 +4766,6 @@ function setupMenu() {
         <option value="schatten" ${difficulty==='schatten'?'selected':''}>Aufsteiger</option>
         <option value="bannkreis" ${difficulty==='bannkreis'?'selected':''}>Bannkreis-Meister</option>
         <option value="erzmagier" ${difficulty==='erzmagier'?'selected':''}>Erzmagier</option>
-      </select>
-      <label>Turnierserie (mehrere Spiele, Punkte zählen zusammen)</label>
-      <select id="series-games">
-        <option value="1">Einzelspiel</option><option value="2">Turnier: 2 Spiele</option>
-        <option value="3">Turnier: 3 Spiele</option><option value="5">Turnier: 5 Spiele</option>
       </select>
       <label>Ansage-Modus</label>
       <select id="bidmode">
@@ -4844,7 +4867,7 @@ function setupMenu() {
     const specials = mode === 'custom'
       ? [...document.querySelectorAll('[data-special]:checked')].map(x => x.dataset.special) : undefined;
     return { playerCount:+$('#pcount').value, rounds: $('#rounds').value === 'turnier' ? 'turnier' : +$('#rounds').value, mode, specials, bidMode, plusMinus: bidMode === 'offen' && $('#plusminus').checked,
-      einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, trumpFirstRound: $('#trump-r1').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce, seriesGames:+$('#series-games').value };
+      einfarbig: $('#einfarbig').checked, grossmagier: $('#grossmagier').checked, trumpFirstRound: $('#trump-r1').checked, difficulty, tempo: getOptions().tempo, announce: getOptions().announce };
   };
   // Formular auf die Einstellungen der BESTEHENDEN Lobby stellen
   // (nicht auf alte lokale Werte), damit der Gastgeber genau das
@@ -4864,7 +4887,6 @@ function setupMenu() {
     localStorage.setItem('wiz-rounds', s.tournament ? 'turnier'
       : (s.totalRounds === standard ? '0' : ([5,8].includes(s.totalRounds) ? String(s.totalRounds) : '0')));
     if (s.difficulty) { difficulty = s.difficulty; $('#difficulty').value = difficulty; localStorage.setItem('wiz-difficulty', difficulty); }
-    $('#series-games').value = s.series ? String(s.series.games) : '1';
     plusMinus = !!s.plusMinus; localStorage.setItem('wiz-plusminus', plusMinus ? '1' : '0');
     $('#einfarbig').checked = !!s.einfarbig; localStorage.setItem('wiz-einfarbig', s.einfarbig ? '1' : '0');
     $('#grossmagier').checked = !!s.grossmagier; localStorage.setItem('wiz-grossmagier', s.grossmagier ? '1' : '0');
@@ -5743,18 +5765,19 @@ function bindShare() {
     else { await navigator.clipboard.writeText(inviteLink()); nat.textContent = 'Link kopiert!'; }
   };
 }
-function dots(p) {
-  if (p.bid === null) {
-    // Ansage geheim/verdeckt: keine Punkte-Anzeige. Im Schweigegelübde
-    // bleiben auch fremde Stichzahlen geheim (Dennis) – der Server
-    // liefert sie für Mitspieler gar nicht erst aus (tricks: null),
-    // die eigene Stichzahl läuft über den normalen Zweig unten.
+function trickFraction(p) {
+  if (!p || p.bid === null || p.bid === undefined || p.tricks === null || p.tricks === undefined) {
+    // Noch keine Ansage (oder Ansage/Stichzahl geheim): keine Anzeige.
+    // Im Schweigegelübde bleiben auch fremde Stichzahlen geheim
+    // (Dennis) – der Server liefert sie für Mitspieler gar nicht erst
+    // aus (tricks: null), die eigene Stichzahl läuft normal unten.
     return '';
   }
-  let h = '';
-  for (let i = 0; i < p.bid; i++) h += `<span class="dot ${i < p.tricks ? 'made' : ''}"></span>`;
-  for (let i = p.bid; i < p.tricks; i++) h += `<span class="dot over"></span>`;
-  return `<span class="dots">${h}</span>`;
+  // Kompakte Bruch-Anzeige statt Punkte-Reihe (Dennis): gemachte /
+  // angesagte Stiche, z. B. „0/2“. Gelb, solange die Ansage noch
+  // nicht voll ist; Grün bei genau voller Ansage; Rot bei zu vielen.
+  const cls = p.tricks < p.bid ? 'under' : p.tricks === p.bid ? 'exact' : 'over';
+  return `<span class="trick-fraction ${cls}" title="Stiche: ${p.tricks} von ${p.bid} angesagt">${p.tricks}/${p.bid}</span>`;
 }
 function isLeaderSeat(seat) {
   // Ausspieler des aktuellen Stichs; in Trumpfwahl/Ansage ist das zugleich
@@ -5790,7 +5813,7 @@ function badge(p) {
     <div class="bname ${badgeNameClass(displayName(p))}"><span class="bname-text" title="${esc(displayName(p))}">${softHyphenHtml(displayName(p))}</span></div>
     <div class="bbid"><span class="bbid-text">${p.bid!==null ? 'Ansage '+p.bid
       : p.bidDone ? (state.bidMode==='geheim' ? 'Ansage geheim' : 'Ansage ✓')
-      : 'Ansage –'}</span>${dots(p)}${identityChip}<span class="bscore" title="Punkte">${p.score} Pkt</span></div>
+      : 'Ansage –'}</span>${trickFraction(p)}${identityChip}<span class="bscore" title="Punkte">${p.score} Pkt</span></div>
     <div class="bchips">${chips}</div>
     ${latestEmote ? `<div class="emote-bubble">${latestEmote.icon} ${esc(latestEmote.text)}</div>` : ''}
   </div>`;
@@ -6249,12 +6272,18 @@ function renderGame() {
     const rel = (p.seat - state.mySeat + n) % n;
     const [x, y, side] = SEATS[n][rel];
     const play = trickSucked ? null : playOf(p.seat); // abgeräumter Stich bleibt vom Tisch
-    // 6 Spieler, untere Reihe: Das Karten-Label steht ÜBER der Karte
-    // (zur Tischmitte hin, wie bei der eigenen Karte) – unter der
-    // Karte würde es auf kurzen Tischen mit der Box darunter
-    // kollidieren. So sitzt jedes Label in der eigenen Spalte
-    // mittig bei seiner Karte (Mockup-Anordnung).
-    const lowerCls = n===6 && side==='bottom' && rel!==0 ? ' lower-card' : '';
+    // Karten-Label-Position für ALLE Spielerzahlen und ALLE Karten
+    // (Sonderkarten, Magier, Gaukler, Doppelgänger-Ansage – alles
+    // läuft über dasselbe choice-tag in diesem Render-Pfad):
+    // Regel (Dennis, 01.01.2027, v130): Karten der oberen Reihe →
+    // Label UNTER der Karte, Karten der unteren Reihe → Label ÜBER
+    // der Karte (zur Tischmitte hin). Maßgeblich ist die Ring-Reihe
+    // der Karte (RING-y > 50 = untere Reihe), nicht die Spielerzahl
+    // – die alte Fassung galt nur für 6 Spieler, dadurch stand z. B.
+    // ein Doppelgänger als Magier am unteren Sitz bei 3–5 Spielern
+    // falsch UNTER der Karte. Die eigene Karte (rel 0) trägt schon
+    // per own-card dieselbe Über-der-Karte-Regel.
+    const lowerCls = RING[n][rel][1] > 50 && rel!==0 ? ' lower-card' : '';
     html += `<div class="seat side-${side}" style="left:${x}%;top:${y}%">${badge(p)}</div>`;
     if (!play && forehead && p.seat !== state.mySeat && p.hand.length) {
       // Verdeckte Karte (Runde 1) liegt wie eine gespielte Karte auf
@@ -6309,7 +6338,6 @@ function renderGame() {
   } else if (state.phase==='roundEnd') {
     html += `<button class="btn slim" id="next">Nächste Runde</button>`;
   } else if (state.phase==='gameEnd') {
-    const seriesNext = state.series && !state.series.finished;
     const vote = state.rematchVote;
     if (vote) {
       // Revanche-Abstimmung läuft: Stand für alle sichtbar, wer noch
@@ -6330,7 +6358,6 @@ function renderGame() {
         <button class="btn slim secondary" id="again">Neues Spiel</button></div>`;
     } else {
       html += `<div class="end-actions">
-        ${seriesNext ? '<button class="btn slim primary" id="next-series">🏟️ Nächstes Turnierspiel</button>' : ''}
         ${state.rematchId ? '<button class="btn slim primary" id="join-rematch">🔁 Revanche beitreten</button>'
           : '<button class="btn slim primary" id="rematch">🔁 Revanche</button>'}
         <button class="btn slim secondary" id="again">Neues Spiel</button></div>`;
@@ -6410,11 +6437,8 @@ function scoreTable() {
         `<div class="hint">🎁 Wochen-Challenge geschafft! Neuer Kartenrücken „${esc(a.weeklyUnlock.backLabel)}“ + Titel „${esc(a.weeklyUnlock.title)}“ freigeschaltet.</div>`).join('') : '';
   const achAward = state.phase === 'gameEnd' && state.achievementAward && state.achievementAward.length
     ? `<div class="hint award-box">✨ Neuer Erfolg: ${state.achievementAward.map(a=>`${esc(displayName(state.players[a.seat]))}: ${esc((a.unlockedNames || a.unlocked).join(', '))} (+${a.xpGain || 0} EP)`).join(' · ')}</div>` : '';
-  const seriesBox = state.series ? `<div class="hint">🏟️ Turnier Spiel ${state.series.current}/${state.series.games}: ${
-    Object.entries(state.series.scores||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${esc(state.series.names[k]||k)} ${v}`).join(' · ') || 'noch keine Punkte'
-    }${state.series.finished && state.series.winnerName ? `<br><b>Turniersieger: ${esc(state.series.winnerName)} 👑</b>` : ''}</div>` : '';
   const title = state.phase === 'gameEnd' ? 'Spiel vorbei – Punkte' : `Runde ${state.round} fertig – Punkte`;
-  return `<div class="panel score-panel"><h3>${title}</h3>${award}${xpAward}${ladderAward}${dailyAward}${weeklyAward}${achAward}${seriesBox}
+  return `<div class="panel score-panel"><h3>${title}</h3>${award}${xpAward}${ladderAward}${dailyAward}${weeklyAward}${achAward}
     <div class="score-scroll"><table class="scores score-table">
     <colgroup><col class="col-player"><col class="col-num"><col class="col-num"><col class="col-num"><col class="col-total"></colgroup>
     <thead><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th><th>Runde</th><th>Gesamt</th></tr></thead>
@@ -6451,7 +6475,6 @@ function bindGame() {
   const histBtn=$('#history'); if(histBtn) histBtn.onclick=showHistory;
   const emBtn=$('#emotes'); if(emBtn) emBtn.onclick=showEmotes;
   const rem=$('#rematch'); if(rem) rem.onclick=()=>requestRematch('rematch');
-  const ns=$('#next-series'); if(ns) ns.onclick=()=>requestRematch('nextSeries');
   const jr=$('#join-rematch'); if(jr) jr.onclick=()=>joinTableById(state.rematchId);
   const vy=$('#vote-yes'); if(vy) vy.onclick=()=>act({type:'rematchVote',accept:true});
   const vn=$('#vote-no'); if(vn) vn.onclick=()=>act({type:'rematchVote',accept:false});

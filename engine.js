@@ -83,7 +83,10 @@ const PROFILE_TITLES = ['Schattenwanderer','Bannkreis-Novize','Stichjäger','Neb
   'Erster Sieger','Präzisionsmagier','Rissmeister','Weltenfressertöter','Bannbrecher','Tagesheld','Turniermeister',
   'Feuerlauf','Unaufhaltsamer','Schattensturm','Pechvogel','Grabwanderer','Untoter','Schattenkönig',
   'Herr der Schatten','Menschenjäger','Duellmeister','Meisterbrecher','Großmagier-Schreck',
-  'Ansage-Orakel','Schicksalsleser','Stammgast','Burgherr'];
+  'Ansage-Orakel','Schicksalsleser','Stammgast','Burgherr',
+  // Login-Challenge-Titel: nur über die Login-Challenge freischaltbar
+  // (3 Tage in Folge mit Profil eingeloggt, siehe ranking.js).
+  'Treuer Schatten'];
 const CARD_BACKS = ['standard','drache','fee','werwolf','bannkreis','phoenix','leviathan','baumriese','riesenadler',
   // Wochen-Challenge-Belohnungen (v129): nur über die Wochen-Challenge
   // freischaltbar (alle 7 Tages-Challenges einer Woche schaffen).
@@ -183,6 +186,22 @@ function tableRng(t) {
     x = Math.imul(x ^ (x >>> 15), x | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
     return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
 }
+// Eigener Zufallsstrom NUR fürs Austeilen geseedeter Spiele:
+// Er wird ausschließlich von nextRound() gezogen. Bot-Profile,
+// Bot-Entscheidungen und Simulationen laufen über tableRng() und
+// können die Kartenfolge dadurch weder verschieben noch
+// zurücksetzen – innerhalb des Spiels zieht jede Runde neue Werte
+// aus dem fortlaufenden Strom (keine Runde wiederholt die Austeilung
+// einer anderen). Die Tages-Challenge nutzt bewusst KEINEN Seed mehr
+// (Dennis, 31.12.2026: jeder Spieler eigene zufällige Kartenfolge);
+// der Mechanismus bleibt für ausdrücklich geseedete Tische bestehen.
+function dealRng(t) {
+  if (!t || !t.seed) return Math.random;
+  if (!t.dealRngState) t.dealRngState = seedFromString(String(t.seed) + '|karten') || 1;
+  return () => { t.dealRngState = (t.dealRngState + 0x6D2B79F5) >>> 0; let x = t.dealRngState;
+    x = Math.imul(x ^ (x >>> 15), x | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+}
 function resolveRng(t, rng) { return rng || tableRng(t); }
 let tableSeq = 0;
 // Leerer Sitzplatz in der Form, wie createTable ihn anlegt. Wird auch
@@ -204,7 +223,9 @@ function blankPlayer(seat) {
 // Ritual, 8 Runden, Aufsteiger) rotiert die Challenge deterministisch
 // nach dem Berlin-Datum durch diesen Pool: Paket, Spielerzahl, Runden,
 // Bot-Stärke und gelegentlich ein Modus-Twist wechseln täglich –
-// gleicher Tag = gleiche Variante für alle Spieler (Seed aus Datum).
+// gleicher Tag = gleiche Variante für alle Spieler (deterministisch
+// aus dem Datum). Die Kartenfolge ist davon getrennt und pro Spieler
+// zufällig (kein Datums-Seed, siehe server.js).
 const DAILY_VARIANTS = [
   { key:'klassik', title:'Der Klassiker', mode:'dennis', playerCount:4, totalRounds:8, difficulty:'schatten' },
   { key:'grunddeck', title:'Grunddeck pur', mode:'basis', playerCount:4, totalRounds:10, difficulty:'schatten' },
@@ -299,8 +320,11 @@ function createTable(opts = {}) {
     trump:null, trumpCard:null, trumpViaFarbwechsel:false, farbTrumpBefore:null, deck:[], trick:[], pot:0,
     lastTrick:null, events:[], eventSeq:0, history:[], trickHistory:[], emotes:[], emoteSeq:0,
     daily, dailyDate: daily ? String(opts.dailyDate || '') : null, seed: opts.seed ? String(opts.seed) : null, rngState: opts.seed ? seedFromString(opts.seed) : null,
-    rematchId:null, series: opts.series && typeof opts.series === 'object' ? opts.series
-      : (opts.seriesGames > 1 ? { games: Math.min(5, Math.max(2, opts.seriesGames|0)), current:1, scores:{}, names:{}, finished:false, winner:null } : null),
+    dealRngState: opts.seed ? (seedFromString(String(opts.seed) + '|karten') || 1) : null,
+    // Turnierserie entfernt (Dennis, 01.01.2027, v130): Spiele sind
+    // immer Einzelspiele – series bleibt dauerhaft null, auch wenn
+    // ein alter Client noch seriesGames mitschickt.
+    rematchId:null, series: null,
     pending:null, version:0, paused:false, pausedBy:null, potWolke:false,
     // Lobby-Führung: hostSeat = Sitz des Gastgebers (Start-Recht +
     // Kennzeichnung). Wandert bei Verlassen nach Beitrittsreihenfolge
@@ -370,9 +394,7 @@ function updateLobbySettings(t, opts = {}) {
     totalRounds, tournament, tournamentStart,
     einfarbig: opts.einfarbig === true, grossmagier: opts.grossmagier === true,
     trumpFirstRound: opts.trumpFirstRound === true });
-  t.series = opts.seriesGames > 1
-    ? { games: Math.min(5, Math.max(2, opts.seriesGames|0)), current: 1, scores: {}, names: {}, finished: false, winner: null }
-    : null;
+  t.series = null; // Turnierserie entfernt (v130): immer Einzelspiel
   // Bereit-System (Dennis): Ändert der Gastgeber die Einstellungen,
   // müssen die Gäste erneut „Bereit“ drücken – alle Status zurück.
   for (const p of t.players)
@@ -555,7 +577,12 @@ function nextRound(t, rng) { rng = resolveRng(t, rng);
   // der Letzter-Stich-Ansicht sichtbar, bis in dieser Runde einer gespielt ist.
   t.trick = []; t.pot = 0; t.werwolfDone = false; t.pending = null; t.trumpViaFarbwechsel = false; t.farbTrumpBefore = null;
   t.playedCards = []; t.voidSuits = {}; // öffentliche Info: gespielte Karten + abgeleitete Fehlfarben
-  const deck = shuffle(buildDeck(t.specials).map(c=>c.id), rng);
+  // Geseedete Spiele: Das Austeilen zieht aus dem eigenen,
+  // fortlaufenden Karten-Strom (dealRng) – unabhängig davon, wie
+  // viele Zufallswerte Bots/Simulationen seit der letzten Runde
+  // verbraucht haben. Ungeseedete Spiele (auch die Tages-Challenge)
+  // bleiben wie bisher zufällig.
+  const deck = shuffle(buildDeck(t.specials).map(c=>c.id), t.seed ? dealRng(t) : rng);
   for (const p of t.players) { p.hand = []; p.bid = null; p.tricks = 0; p.newCardId = null; }
   for (let i=0;i<cardsThisRound(t);i++) for (const p of t.players) p.hand.push(deck.pop());
   t.deck = deck;
@@ -2781,7 +2808,7 @@ function viewFor(t, seat) {
     })),
   };
 }
-module.exports = { BOT_PROFILES, BOT_NAMES, pickBotProfiles, AVATARS, PROFILE_TITLES, PROFILE_COLORS, CARD_BACKS, EMOTES, sendEmote, seedFromString, tableRng, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, knownTricks, buildDeck, normalizeMode, CARDS, cardLabel, createTable, updateLobbySettings, joinTable, startGame, nextRound,
+module.exports = { BOT_PROFILES, BOT_NAMES, pickBotProfiles, AVATARS, PROFILE_TITLES, PROFILE_COLORS, CARD_BACKS, EMOTES, sendEmote, seedFromString, tableRng, dealRng, normalizeProfile, cardsThisRound, SUITS, SUIT_LABEL, SPECIALS, SPECIAL_LABEL, MODES, BID_MODES, DIFFICULTIES, normalizeDifficulty, normalizePaceOptions, TEMPOS, ANNOUNCE_DURATIONS, normalizeBidMode, knownBid, knownTricks, buildDeck, normalizeMode, CARDS, cardLabel, createTable, updateLobbySettings, joinTable, startGame, nextRound,
   DAILY_VARIANTS, dailyVariant,
   chooseTrump, bid, forbiddenBid, legalCards, playCard, diebSwap, tutAck, TUT_SPECIAL_PLAN, TUT_SPECIAL_CHUNKS, finishTrick, collectTrick, wolkeAdjust,
   jongleurPass, botStep, botBid, botPlay, estimateHand, round1WinProb, viewFor, trickResult, ACTION_DELAY, leaveTable };

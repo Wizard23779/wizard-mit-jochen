@@ -5,14 +5,32 @@ const path = require('path');
 const E = require('../engine');
 const R = require('../ranking');
 
-// Tages-Seed: gleiche Verteilung bei gleichem Seed
-function dailyHands(seed) {
-  const t = E.createTable({ daily:true, dailyDate:'2026-12-28', seed, profile:{id:'p1',name:'Dennis'} });
-  E.startGame(t);
-  return { hands:t.players.map(p=>[...p.hand]), trump:t.trumpCard, phase:t.phase, rounds:t.totalRounds };
+// Tages-Challenge OHNE Datums-Seed (Dennis, 31.12.2026): Die Variante
+// des Tages ist für alle gleich (deterministisch aus dem Datum, siehe
+// Varianten-Block unten), aber die Kartenfolge ist für jeden Spieler
+// und jeden Versuch zufällig. Daily-Tische werden deshalb – genau wie
+// vom Server (server.js) – OHNE Seed erzeugt.
+{
+  const dv = E.dailyVariant('2026-12-28');
+  const t = E.createTable({ daily:true, dailyDate:'2026-12-28', dailySpec: dv, profile:{id:'p1',name:'Dennis'} });
+  assert.strictEqual(t.seed, null, 'Daily-Tisch hat keinen Seed');
+  assert.strictEqual(t.rngState, null, 'Daily-Tisch hat keinen Seed-Zustand');
+  assert.strictEqual(t.dealRngState, null, 'Daily-Tisch hat keinen Karten-Seed-Zustand');
+  assert.strictEqual(E.tableRng(t), Math.random, 'Daily-Tisch: Tisch-Zufall ist Math.random');
+  assert.strictEqual(E.dealRng(t), Math.random, 'Daily-Tisch: Austeilen ist Math.random (eigene Folge pro Spieler)');
+  // Der Server darf Daily-Tischen keinen Datums-Seed mehr mitgeben.
+  const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(!/seed:\s*b\.daily/.test(serverSrc), 'server.js setzt für Daily-Tische wieder einen Seed');
+  assert.ok(!serverSrc.includes("'shadowtrick-daily-' + dailyDate"), 'server.js baut wieder einen Datums-Seed für Daily-Tische');
+  // Normale Spiele unverändert ohne Seed.
+  const normal = E.createTable({ profile:{id:'p1',name:'Dennis'} });
+  assert.strictEqual(normal.seed, null, 'normales Spiel hat keinen Seed');
+  assert.strictEqual(normal.rngState, null, 'normales Spiel hat keinen Seed-Zustand');
+  assert.strictEqual(normal.dealRngState, null, 'normales Spiel hat keinen Karten-Seed-Zustand');
+  assert.strictEqual(E.tableRng(normal), Math.random, 'normale Spiele bleiben un-geseedet zufällig');
+  assert.strictEqual(E.dealRng(normal), Math.random, 'Austeilen normaler Spiele bleibt un-geseedet zufällig');
+  console.log('OK Tages-Challenge: kein Datums-Seed – Variante datumsdeterministisch, Kartenfolge pro Spieler zufällig');
 }
-assert.deepStrictEqual(dailyHands('shadowtrick-daily-2026-12-28'), dailyHands('shadowtrick-daily-2026-12-28'));
-assert.strictEqual(dailyHands('x').rounds, 8);
 
 // Tages-Challenge-Varianten (Dennis): Rotation nach Datum – gleicher
 // Tag = gleiche Variante für alle, verschiedene Tage = Abwechslung.
@@ -121,20 +139,26 @@ assert.strictEqual(dailyHands('x').rounds, 8);
     console.log('features.test.js Tages-Challenge: eine pro Tag, Vortag verfällt OK');
   }
   // Wochen-Challenge (v129): Alle 7 Tages-Challenges einer Woche
-  // (Mo–So) schalten die Wochen-Belohnung frei (Kartenrücken +
-  // Titel, dauerhaft), Wochen-Punkte = Summe der Tages-Bestwerte,
-  // Rotation deterministisch.
+  // (Fr–Do; die Challenge-Woche startet am Freitag) schalten die
+  // Wochen-Belohnung frei (Kartenrücken + Titel, dauerhaft),
+  // Wochen-Punkte = Summe der Tages-Bestwerte, Rotation
+  // deterministisch.
   {
-    assert.strictEqual(R.berlinWeekKey('2026-12-28'), '2026-12-28', 'Montag bleibt Montag');
-    assert.strictEqual(R.berlinWeekKey('2027-01-03'), '2026-12-28', 'Sonntag gehört zur selben Woche');
-    assert.strictEqual(R.berlinWeekKey('2027-01-04'), '2027-01-04', 'Nächster Montag = neue Woche');
-    const r0 = R.weeklyRewardFor('2026-12-28'), r1 = R.weeklyRewardFor('2027-01-04'),
-      r2 = R.weeklyRewardFor('2027-01-11'), r3 = R.weeklyRewardFor('2027-01-18');
+    assert.strictEqual(R.berlinWeekKey('2026-12-25'), '2026-12-25', 'Freitag eröffnet die Woche');
+    assert.strictEqual(R.berlinWeekKey('2026-12-31'), '2026-12-25', 'Donnerstag gehört zur selben Freitag-Woche');
+    assert.strictEqual(R.berlinWeekKey('2027-01-01'), '2027-01-01', 'Neuer Freitag = neue Woche');
+    assert.notStrictEqual(R.berlinWeekKey('2026-12-31'), R.berlinWeekKey('2027-01-01'), 'Do 31.12. und Fr 01.01. liegen in verschiedenen Wochen');
+    assert.strictEqual(R.berlinWeekKey('2027-01-07'), '2027-01-01', 'Fr 01.01. und Do 07.01. liegen in derselben Woche');
+    const r0 = R.weeklyRewardFor('2026-12-25'), r1 = R.weeklyRewardFor('2027-01-01'),
+      r2 = R.weeklyRewardFor('2027-01-08'), r3 = R.weeklyRewardFor('2027-01-15');
+    assert.strictEqual(r0.key, 'mondphasen', 'Woche ab Fr 25.12.2026 = Mondphasen (Index 0)');
+    assert.strictEqual(r1.key, 'sternenrunen', 'Woche ab Fr 01.01.2027 = Sternenrunen (Index 1)');
+    assert.strictEqual(r2.key, 'drachenauge', 'Woche ab Fr 08.01.2027 = Drachenauge (Index 2)');
     assert.ok(r0.key !== r1.key && r1.key !== r2.key && r0.key !== r2.key, 'Rotation: 3 verschiedene Wochen-Belohnungen');
     assert.strictEqual(r3.key, r0.key, 'Rotation wiederholt sich nach 3 Wochen');
     const s3 = R.emptyStore();
     R.upsertProfile(s3, { id:'p1', name:'Dennis' });
-    const days = ['2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01','2027-01-02','2027-01-03'];
+    const days = ['2026-12-25','2026-12-26','2026-12-27','2026-12-28','2026-12-29','2026-12-30','2026-12-31'];
     let lastAward = null;
     days.forEach((day, i) => {
       const td = E.createTable({ daily:true, dailyDate:day, seed:'s', profile:{id:'p1',name:'Dennis'} });
@@ -147,7 +171,7 @@ assert.strictEqual(dailyHands('x').rounds, 8);
     assert.ok(unlock, 'Am 7. Tag muss die Wochen-Belohnung freischalten');
     assert.strictEqual(unlock.key, r0.key, 'Freischaltung = Belohnung dieser Woche');
     assert.deepStrictEqual(s3.players.p1.weeklyUnlocks, [r0.key], 'weeklyUnlocks im Profil');
-    const weekEntry = s3.weekly['2026-12-28'].p1;
+    const weekEntry = s3.weekly['2026-12-25'].p1;
     assert.strictEqual(Object.keys(weekEntry.days).length, 7, '7 Tage in der Wochen-Wertung');
     assert.strictEqual(weekEntry.points, 100+110+120+130+140+150+160, 'Wochen-Punkte = Summe der Tages-Bestwerte');
     // Rücken + Titel sind im Profil verfügbar (dauerhaft).
@@ -166,6 +190,57 @@ assert.strictEqual(dailyHands('x').rounds, 8);
     assert.ok(R.WEEKLY_REWARDS.some(r => r.key === ws.reward.key), 'weeklyStatus liefert eine gültige Belohnung');
     assert.ok(Array.isArray(ws.list), 'weeklyStatus liefert eine Liste');
     console.log('features.test.js Wochen-Challenge: 7 Tage → Rücken + Titel, Punkte, Rotation OK');
+  }
+  // Login-Challenge (v129): 3 aufeinanderfolgende Berlin-Tage mit
+  // Profil → Titel „Treuer Schatten" (dauerhaft). Selber Tag zählt
+  // einmal, Lücke setzt auf 1 zurück, Freischaltung exakt bei Tag 3
+  // und nur einmal; Gäste zählen nicht.
+  {
+    const sl = R.emptyStore();
+    R.upsertProfile(sl, { id:'p1', name:'Dennis' });
+    // Gäste / unbekannte Profile: keine Zählung, kein Profil-Eintrag.
+    assert.strictEqual(R.recordLoginChallenge(sl, '', '2026-12-29'), null, 'Gast ohne Profil-ID wird gezählt');
+    assert.strictEqual(R.recordLoginChallenge(sl, 'gibts-nicht', '2026-12-29'), null, 'unbekanntes Profil wird gezählt');
+    assert.strictEqual(R.loginChallengeStatus(sl, '').guest, true, 'Gast-Status ohne Profil');
+    assert.strictEqual(R.loginChallengeStatus(sl, 'p1').daysDone, 0, 'Start bei 0 Tagen');
+    let st = R.recordLoginChallenge(sl, 'p1', '2026-12-29');
+    assert.strictEqual(st.daysDone, 1, 'Tag 1 zählt');
+    assert.strictEqual(st.unlocked, false, 'Tag 1 schaltet noch nichts frei');
+    st = R.recordLoginChallenge(sl, 'p1', '2026-12-29');
+    assert.strictEqual(st.daysDone, 1, 'selber Tag zählt nicht doppelt (idempotent)');
+    assert.strictEqual(st.unlocked, false, 'selber Tag schaltet nichts frei');
+    st = R.recordLoginChallenge(sl, 'p1', '2026-12-30');
+    assert.strictEqual(st.daysDone, 2, 'Folgetag: Serie steigt auf 2');
+    assert.strictEqual(st.done, false, 'Tag 2 noch nicht geschafft');
+    st = R.recordLoginChallenge(sl, 'p1', '2027-01-01'); // 31.12. ausgelassen
+    assert.strictEqual(st.daysDone, 1, 'Lücke setzt die Serie auf 1 zurück');
+    assert.strictEqual(st.done, false, 'nach Lücke nicht geschafft');
+    st = R.recordLoginChallenge(sl, 'p1', '2027-01-02');
+    assert.strictEqual(st.daysDone, 2, 'Serie steigt wieder (Tag 2)');
+    assert.ok(!R.newUnlocksFor(sl, 'p1').some(u => u.id === R.LOGIN_CHALLENGE_UNLOCK_ID), 'vor Tag 3 keine Freischaltung als neu');
+    st = R.recordLoginChallenge(sl, 'p1', '2027-01-03');
+    assert.strictEqual(st.done, true, 'Tag 3: Challenge geschafft');
+    assert.strictEqual(st.daysDone, 3, 'Tag 3: 3 von 3');
+    assert.strictEqual(st.unlocked, true, 'Freischaltung exakt bei Tag 3');
+    st = R.recordLoginChallenge(sl, 'p1', '2027-01-04');
+    assert.strictEqual(st.unlocked, false, 'Freischaltung nur einmal');
+    assert.strictEqual(st.done, true, 'Geschafft bleibt dauerhaft');
+    // Titel ist über denselben Mechanismus wie Wochen-Titel da:
+    // Overlay-Eintrag + Titel-Liste + UNLOCK-Auswahl.
+    assert.ok(R.newUnlocksFor(sl, 'p1').some(u => u.id === R.LOGIN_CHALLENGE_UNLOCK_ID && u.title === 'Treuer Schatten'),
+      'Login-Freischaltung erscheint als neu (Overlay)');
+    const ach = R.achievementsFor(sl, 'p1');
+    assert.ok(ach.unlockedTitles.includes('Treuer Schatten'), 'Titel in unlockedTitles');
+    assert.ok(ach.titles.find(x => x.title === 'Treuer Schatten' && x.unlocked), 'Titel in der Titel-Liste freigeschaltet');
+    R.markUnlocksSeen(sl, 'p1', [R.LOGIN_CHALLENGE_UNLOCK_ID]);
+    assert.ok(!R.newUnlocksFor(sl, 'p1').some(u => u.id === R.LOGIN_CHALLENGE_UNLOCK_ID), 'nach Abhaken nicht mehr neu');
+    // Migrationssicherheit: Altprofil ohne loginChallenge-Feld wird
+    // von ensureStore/ensureProfileProgress sauber normalisiert.
+    const old = R.emptyStore();
+    old.players.p9 = { id:'p9', name:'Alt', categories:{}, achievements:{}, counters:{}, ladder:{ points:20, games:0, wins:0, seconds:0, lasts:0, bestPlace:null } };
+    R.ensureStore(old);
+    assert.deepStrictEqual(old.players.p9.loginChallenge, { streak:0, lastDay:null, done:false }, 'Altprofil bekommt leeren Login-Stand');
+    console.log('features.test.js Login-Challenge: Serie/Lücke/Idempotenz/Freischaltung OK');
   }
   // Freischalt-Overlays: Neue Erfolge sind genau einmal „neu“ – nach
   // dem Als-gesehen-Markieren (serverseitig im Profil) kommen sie
@@ -214,18 +289,61 @@ assert.strictEqual(dailyHands('x').rounds, 8);
   assert.strictEqual(R.heartbeat(store,{id:'p2',name:'Sophia'}).invites[0].tableId, 't123');
 }
 
-// Turnierserie-Struktur
+// Turnierserie entfernt (Dennis, 01.01.2027, v130): Spiele sind
+// immer Einzelspiele – auch mit seriesGames-Wunsch entsteht keine
+// Serie, die Ansicht zeigt series: null.
 {
   const t = E.createTable({ seriesGames:3, profile:{id:'p1',name:'Dennis'} });
-  assert.deepStrictEqual([t.series.games,t.series.current], [3,1]);
-  assert.strictEqual(E.viewFor(t,0).series.games, 3);
+  assert.strictEqual(t.series, null, 'Turnierserie entfernt: createTable darf keine Serie anlegen');
+  assert.strictEqual(E.viewFor(t,0).series, null, 'Turnierserie entfernt: view.series muss null sein');
+}
+
+// Profil-Bereinigung v130 (Dennis): Die zwei Alt-Profile werden beim
+// Store-Laden restlos entfernt (inkl. Freundes-Verweisen), Haupt-
+// profil/Ka05/Luna bleiben unberührt; die Bereinigung läuft einmalig.
+{
+  const store = R.emptyStore();
+  const mk = (id, name) => ({ id, name, avatar: null, title: '', color: '', categories: {} });
+  store.players['p-my9afk82-820bw3v3'] = mk('p-my9afk82-820bw3v3', 'Stichjäger Dennis');
+  store.players['p-my9903ks-h148m15p'] = mk('p-my9903ks-h148m15p', 'Testprofil Jochen');
+  store.players['p-my9ow5l2-7tr4h195'] = mk('p-my9ow5l2-7tr4h195', 'Dennis');
+  store.players['p-mya2meg0-zarjoute'] = mk('p-mya2meg0-zarjoute', 'Ka05');
+  store.players['p-myac3pwy-ceydvyty'] = mk('p-myac3pwy-ceydvyty', 'Luna');
+  store.friends['p-my9ow5l2-7tr4h195'] = ['p-my9afk82-820bw3v3', 'p-mya2meg0-zarjoute'];
+  store.friendRequests.push({ from: 'p-my9903ks-h148m15p', to: 'p-my9ow5l2-7tr4h195', at: 1 });
+  R.ensureStore(store);
+  assert.ok(!store.players['p-my9afk82-820bw3v3'], 'Purge v130: Alt-Profil Stichjäger Dennis nicht entfernt');
+  assert.ok(!store.players['p-my9903ks-h148m15p'], 'Purge v130: Testprofil Jochen nicht entfernt');
+  for (const keep of ['p-my9ow5l2-7tr4h195', 'p-mya2meg0-zarjoute', 'p-myac3pwy-ceydvyty'])
+    assert.ok(store.players[keep], 'Purge v130: geschütztes Profil fehlt: ' + keep);
+  assert.deepStrictEqual(store.friends['p-my9ow5l2-7tr4h195'], ['p-mya2meg0-zarjoute'],
+    'Purge v130: Freundes-Verweis auf Alt-Profil nicht bereinigt');
+  assert.strictEqual(store.friendRequests.length, 0, 'Purge v130: Anfrage des Testprofils nicht bereinigt');
+  assert.strictEqual(store.profilePurgeV130, true, 'Purge v130: Einmal-Flag fehlt');
+}
+
+// Bewohner-Titel (Dennis, v130): Jeder der 27 Bewohner trägt einen
+// Titel aus dem Katalog, deterministisch pro ID zugeordnet.
+{
+  const store = R.emptyStore();
+  R.seedAiResidents(store);
+  const residents = R.aiProfiles(store);
+  assert.strictEqual(residents.length, 27, 'Bewohner-Pool muss 27 sein');
+  for (const p of residents) {
+    assert.ok(p.title && R.AI_RESIDENT_TITLES.includes(p.title),
+      'Bewohner ohne Katalog-Titel: ' + p.id);
+    assert.strictEqual(p.title, R.aiResidentTitle(p.id),
+      'Bewohner-Titel nicht deterministisch: ' + p.id);
+  }
 }
 
 // Client-Marker
 {
   const app = fs.readFileSync(path.join(__dirname,'..','public','app.js'),'utf8');
-  for (const marker of ['menu-daily','prof-achievements','menu-friends','showEmotes','showHistory','requestRematch','next-series','series-games','cardback-grid'])
+  for (const marker of ['menu-daily','prof-achievements','menu-friends','showEmotes','showHistory','requestRematch','cardback-grid'])
     assert.ok(app.includes(marker), 'Client-Marker fehlt: '+marker);
+  for (const gone of ['next-series', 'series-games', 'Turnierserie (mehrere Spiele'])
+    assert.ok(!app.includes(gone), 'Turnierserie-Überrest im Client: '+gone);
   assert.ok(!app.includes('Ansagen. Stiche. Sonderkarten.'), 'Banner-Satz muss raus sein');
 }
 console.log('features.test.js OK');
